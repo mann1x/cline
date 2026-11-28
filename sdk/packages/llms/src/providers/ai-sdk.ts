@@ -38,6 +38,7 @@ import {
 	validateAndReserveBase64Media,
 	validateAndReserveImageMedia,
 	validateImageMedia,
+	withRecentToolImages,
 } from "@cline/shared";
 import {
 	type CallSettings,
@@ -516,19 +517,24 @@ function buildAiSdkRequestMessages(
 		context,
 	);
 	logReasoningReplay(request, context, reasoningHistory);
-	const aiMessages = toAiSdkMessages(request.messages, systemPrompt, {
-		reasoningHistory,
-		...(context.config.toolResultFormat
-			? { toolResultFormat: context.config.toolResultFormat }
-			: {}),
-		supportedInputModalities:
-			context.model.modalities?.input ??
-			(context.model.capabilities
-				? modelSupportsImageInput(context)
-					? ["text", "image"]
-					: ["text"]
-				: undefined),
-	}) as Array<Record<string, unknown>>;
+	// Older tool screenshots stay in the transcript, not in the request.
+	const aiMessages = toAiSdkMessages(
+		withRecentToolImages(request.messages),
+		systemPrompt,
+		{
+			reasoningHistory,
+			...(context.config.toolResultFormat
+				? { toolResultFormat: context.config.toolResultFormat }
+				: {}),
+			supportedInputModalities:
+				context.model.modalities?.input ??
+				(context.model.capabilities
+					? modelSupportsImageInput(context)
+						? ["text", "image"]
+						: ["text"]
+					: undefined),
+		},
+	) as Array<Record<string, unknown>>;
 
 	if (shouldApplyBedrockCachePoint(request, context)) {
 		applyBedrockCachePointToLastUserMessage(aiMessages);

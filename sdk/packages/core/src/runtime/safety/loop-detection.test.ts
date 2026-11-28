@@ -70,6 +70,56 @@ describe("LoopDetectionTracker", () => {
 		expect(kinds).toContain("hard");
 	});
 
+	// GLM, 1795892410937_l8m1l: forward refused, server restarted with
+	// remote_run, the same forward told "nothing about them has changed".
+	it("judges a remote call afresh after a call that can change the terminal", () => {
+		const tracker = new LoopDetectionTracker();
+		const forward = {
+			name: "remote_read",
+			input: { action: "forward", port: 8710, terminal: "solidpc" },
+		};
+		const restart = {
+			name: "remote_run",
+			input: { command: "bash site/restart_http.sh", terminal: "solidpc" },
+		};
+		const kinds: string[] = [];
+		for (let attempt = 0; attempt < 8; attempt += 1) {
+			kinds.push(tracker.inspect(forward).kind);
+			tracker.noteOutcome(false);
+			expect(tracker.inspect(restart).kind).toBe("ok");
+			tracker.noteOutcome(true);
+		}
+		expect(kinds.every((kind) => kind === "ok")).toBe(true);
+	});
+
+	it("leaves repeated remote commands, screenshots and browser steps alone", () => {
+		const tracker = new LoopDetectionTracker();
+		for (const name of ["remote_run", "remote_desktop", "remote_browser"]) {
+			const call = {
+				name,
+				input: { action: "screenshot", terminal: "solidpc" },
+			};
+			for (let attempt = 0; attempt < 8; attempt += 1) {
+				expect(tracker.inspect(call).kind).toBe("ok");
+				tracker.noteOutcome(false);
+			}
+		}
+	});
+
+	it("still stops an unchanged remote call with nothing in between", () => {
+		const tracker = new LoopDetectionTracker();
+		const forward = {
+			name: "remote_read",
+			input: { action: "forward", port: 8710, terminal: "solidpc" },
+		};
+		const kinds: string[] = [];
+		for (let attempt = 0; attempt < 8; attempt += 1) {
+			kinds.push(tracker.inspect(forward).kind);
+			tracker.noteOutcome(false);
+		}
+		expect(kinds).toContain("hard");
+	});
+
 	// User ruling (2026-11-14): a repeat that succeeds is not a mistake, so it
 	// starts no streak of identical calls.
 	it("starts no streak for an identical call that keeps succeeding", () => {

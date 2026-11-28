@@ -1,4 +1,5 @@
 import { toolResultForModel } from "../agent";
+import { withRecentToolImages } from "./tool-images";
 import type { ToolResultFormat } from "./tool-result-text";
 
 /**
@@ -610,11 +611,44 @@ export interface TokenEstimatedRequest {
 	tools?: readonly unknown[];
 }
 
+/**
+ * What one image costs a vision model, in characters of the estimate: about
+ * 1,340 tokens at 3.5 characters a token. Measured 2026-11-28 on
+ * glm-5.3-flash:cloud: a 1280×800 image added 1,336 prompt tokens against
+ * the same request without it (1,379 vs 43), and the model named all five
+ * colour bands in order; without the image it said there was none.
+ *
+ * Its base64 is not what the model reads, and counting it as text is what
+ * compacted GLM three times in twelve minutes (session 1795892410937_l8m1l):
+ * two desktop screenshots, 2.1 MB of base64 each, estimated as 915k tokens of
+ * a request Ollama counted at 51k.
+ */
+export const IMAGE_ESTIMATE_CHARS = 4700;
+const IMAGE_STAND_IN = "i".repeat(IMAGE_ESTIMATE_CHARS);
+
+/**
+ * A `JSON.stringify` replacer for measuring: an image's data is replaced by a
+ * stand-in of what the image costs, everything else is kept.
+ */
+export function imageCostReplacer(_key: string, value: unknown): unknown {
+	if (
+		typeof value === "object" &&
+		value !== null &&
+		(value as { type?: unknown }).type === "image" &&
+		typeof (value as { data?: unknown }).data === "string" &&
+		(value as { data: string }).data.length > IMAGE_ESTIMATE_CHARS
+	) {
+		return { ...value, data: IMAGE_STAND_IN };
+	}
+	return value;
+}
+
 function safeStringify(value: unknown): string {
 	const seen = new WeakSet<object>();
 	try {
 		return (
-			JSON.stringify(value, (_key, nestedValue: unknown) => {
+			JSON.stringify(value, (key, rawValue: unknown) => {
+				const nestedValue = imageCostReplacer(key, rawValue);
 				if (typeof nestedValue === "bigint") {
 					return nestedValue.toString();
 				}
@@ -804,16 +838,22 @@ export function measureRequestInputChars(
 	},
 ): number {
 	const messages = withRenderedToolResults(
-		withSentReasoningOnly(request.messages, options?.reasoningHistory ?? "all"),
+		withSentReasoningOnly(
+			withRecentToolImages(request.messages),
+			options?.reasoningHistory ?? "all",
+		),
 		options?.toolResultFormat,
 	);
 	let serialized: string;
 	try {
-		serialized = JSON.stringify({
-			systemPrompt: request.systemPrompt,
-			messages,
-			tools: request.tools,
-		});
+		serialized = JSON.stringify(
+			{
+				systemPrompt: request.systemPrompt,
+				messages,
+				tools: request.tools,
+			},
+			imageCostReplacer,
+		);
 	} catch {
 		serialized = [
 			safeStringify(request.systemPrompt),

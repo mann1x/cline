@@ -9,6 +9,7 @@ import {
 	CHARS_PER_TOKEN,
 	estimateThinkingTokens,
 	estimateTokens,
+	imageCostReplacer,
 	type MessageWithMetadata,
 	measureRequestInputChars,
 	renderToolResultText,
@@ -1191,10 +1192,12 @@ export function createTokenEstimator(): EstimateMessageTokens {
 			// as in its content -- twice the summary's real size, counted every
 			// time the transcript is measured.
 			// Only the message's own: a content part's metadata may be sent.
+			// An image counts what it costs the model, not its base64.
 			serialized = JSON.stringify(
 				message.metadata === undefined
 					? message
 					: { ...message, metadata: undefined },
+				imageCostReplacer,
 			);
 		} catch {
 			serialized = serializeMessage(message);

@@ -296,6 +296,8 @@ export {
 	estimateRequestInputTokens,
 	estimateThinkingTokens,
 	estimateTokens,
+	IMAGE_ESTIMATE_CHARS,
+	imageCostReplacer,
 	lastObservedRequestTokens,
 	lastOutputCap,
 	measureRequestInputChars,
@@ -311,6 +313,12 @@ export {
 	type TokenEstimatedRequest,
 	thinkingCharsPerToken,
 } from "./llms/tokens";
+export {
+	DROPPED_TOOL_IMAGE_TEXT,
+	droppedToolImageCount,
+	TOOL_IMAGE_WINDOW,
+	withRecentToolImages,
+} from "./llms/tool-images";
 export {
 	asStructuredToolResultEntry,
 	DEFAULT_TOOL_RESULT_FORMAT,

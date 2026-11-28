@@ -835,7 +835,7 @@ export function createRemoteTerminalTools(
 			"Remote terminals:",
 			terminalList,
 			workspaceNote,
-			"A `cd` does not carry over to the next call: pass `cwd` instead. A command still running when `timeout_seconds` is reached keeps running; call again with its `process_id` to wait for it, with `process_id` and `input` to type into it (answer a prompt; end lines with \\n), or with `process_id` and `kill: true` to stop it. `remote_read` with action `processes` lists this conversation's commands. To start a server or GUI program and return at once, use `setsid -f <command> >log 2>&1 </dev/null`: a plain `nohup ... &` keeps this call waiting until timeout_seconds.",
+			"A `cd` does not carry over to the next call: pass `cwd` instead. A command still running when `timeout_seconds` is reached keeps running; call again with its `process_id` to wait for it, with `process_id` and `input` to type into it (answer a prompt; end lines with \\n), or with `process_id` and `kill: true` to stop it. `remote_read` with action `processes` lists this conversation's commands. To start a server and leave it running, run it in the foreground with a short `timeout_seconds` (e.g. 5): the call returns with its `process_id` and the server keeps running, where `remote_read` ports and fetch and forward can see it. Do not detach a server (`setsid`, `nohup ... &`, `disown`): the terminal may stop seeing it, and a `nohup ... &` also keeps this call waiting until timeout_seconds.",
 		].join("\n"),
 		inputSchema: {
 			type: "object",
@@ -1261,7 +1261,7 @@ export function createRemoteTerminalTools(
 					}>("GET", "/ports", common);
 					if (!(listed.ports ?? []).some((entry) => entry.port === port)) {
 						throw new RemoteTerminalError(
-							`Nothing of this account listens on port ${port} on "${terminal.name}"; see action ports. Start the server first.`,
+							`Nothing of this account listens on port ${port} on "${terminal.name}" as far as the terminal can see (action ports). The terminal sees only programs it started and still tracks: start the server with remote_run in the foreground and a short timeout_seconds (it keeps running), not detached with setsid or nohup.`,
 						);
 					}
 					const key = `${terminal.machineId.trim()}:${port}`;
@@ -1314,7 +1314,7 @@ export function createRemoteTerminalTools(
 						/Port not found/.test(new TextDecoder().decode(raw.bytes))
 					) {
 						throw new RemoteTerminalError(
-							`Nothing of this account listens on port ${port} on "${terminal.name}"; see action ports.`,
+							`Nothing of this account listens on port ${port} on "${terminal.name}" as far as the terminal can see (action ports). The terminal sees only programs it started and still tracks: start the server with remote_run in the foreground and a short timeout_seconds (it keeps running), not detached with setsid or nohup.`,
 						);
 					}
 					if (
@@ -1779,6 +1779,57 @@ export function createRemoteTerminalTools(
 		];
 	};
 
+	/**
+	 * The desktop as a JPEG, taken on the terminal, when it can make one and it
+	 * is smaller. Open Terminal answers with a PNG: 0.9-2.1 MB for the XFCE
+	 * desktop with its wallpaper, against about 0.1 MB as JPEG. Every image
+	 * stays in the conversation and travels with each later request, and two
+	 * of those PNGs were 4 MB of every request GLM sent (1795892410937_l8m1l).
+	 */
+	const smallerDesktopShot = async (
+		client: OpenTerminalClient,
+		png: { contentType: string; bytes: Uint8Array },
+		context: AgentToolContext,
+	): Promise<{ contentType: string; bytes: Uint8Array }> => {
+		if (context.metadata?.modelSupportsImages !== true) return png;
+		try {
+			const made = await client.request<ExecResponse>("POST", "/execute", {
+				query: { wait: 15 },
+				body: {
+					command:
+						'f=$(mktemp /tmp/cerebriline-shot-XXXXXX.jpg) && import -window root -quality 75 "$f" 2>/dev/null && chmod 644 "$f" && echo "$f"',
+				},
+				signal: context.signal,
+			});
+			const path = outputText(made).trim().split("\n").pop()?.trim() ?? "";
+			if (
+				made.exit_code !== 0 ||
+				!/^\/tmp\/cerebriline-shot-[A-Za-z0-9]+\.jpg$/.test(path)
+			)
+				return png;
+			// 0644, because Open Terminal's server reads the file as itself: a
+			// 0600 file (what mktemp makes) passes its checks and then arrives
+			// empty -- verified through Open WebUI 2026-11-28, "received 0 of N
+			// bytes", whether it is in /tmp or the account's home.
+			let jpeg: Uint8Array;
+			try {
+				jpeg = await client.download(path, context.signal);
+			} finally {
+				void client
+					.request("POST", "/execute", {
+						query: { wait: 5 },
+						body: { command: `rm -f ${quoteShell(path)}` },
+					})
+					.catch(() => {});
+			}
+			return jpeg.length > 0 && jpeg.length < png.bytes.length
+				? { contentType: "image/jpeg", bytes: jpeg }
+				: png;
+		} catch {
+			return png;
+		}
+	};
+
 	const actionItemSchema = (kinds: string[], withRefs: boolean) => ({
 		type: "object",
 		properties: {
@@ -1810,7 +1861,9 @@ export function createRemoteTerminalTools(
 		required: ["action"],
 	});
 
-	// Where each machine's desktop pointer is, as far as this process moved it.
+	// Where each machine's desktop pointer is: read from the desktop before
+	// each batch (it is shared by every conversation and outlives this
+	// process), else where this process last moved it.
 	// Open Terminal's `xdotool mousemove --sync` waits forever (10 s, then
 	// fails) when the pointer is already at the target, and a new desktop
 	// starts with it in the middle of the screen. Measured on bench-app
@@ -1835,6 +1888,28 @@ export function createRemoteTerminalTools(
 		}
 		pointers.set(machine, at);
 		return actions;
+	};
+
+	/** The pointer as the desktop has it, when xdotool can say. */
+	const readPointer = async (
+		client: OpenTerminalClient,
+		machine: string,
+		signal?: AbortSignal,
+	) => {
+		try {
+			const done = await client.request<ExecResponse>("POST", "/execute", {
+				query: { wait: 10 },
+				body: { command: "xdotool getmouselocation --shell 2>/dev/null" },
+				signal,
+			});
+			const text = outputText(done);
+			const x = /^X=(\d+)$/m.exec(text)?.[1];
+			const y = /^Y=(\d+)$/m.exec(text)?.[1];
+			if (done.exit_code === 0 && x !== undefined && y !== undefined)
+				pointers.set(machine, { x: Number(x), y: Number(y) });
+		} catch {
+			// Keep what this process remembers.
+		}
 	};
 
 	const cleanActions = (actions: unknown): Array<Record<string, unknown>> => {
@@ -2078,24 +2153,22 @@ export function createRemoteTerminalTools(
 					);
 					return screenshotOutput(
 						`[${terminal.name}] desktop. Programs started with remote_run now open on it.`,
-						raw,
+						await smallerDesktopShot(client, raw, context),
 						context,
 					);
 				}
 				case "act": {
+					const actions = cleanActions(input.actions);
+					const machine = terminal.machineId.trim();
+					await readPointer(client, machine, context.signal);
 					const raw = await client.postRaw(
 						"/desktop/action",
-						{
-							actions: avoidPointerHang(
-								terminal.machineId.trim(),
-								cleanActions(input.actions),
-							),
-						},
+						{ actions: avoidPointerHang(machine, actions) },
 						context.signal,
 					);
 					return screenshotOutput(
 						`[${terminal.name}] desktop after the steps`,
-						raw,
+						await smallerDesktopShot(client, raw, context),
 						context,
 					);
 				}

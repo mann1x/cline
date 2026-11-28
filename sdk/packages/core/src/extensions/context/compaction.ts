@@ -13,6 +13,7 @@ import {
 	measureRequestInputChars,
 	measureRequestReasoningChars,
 	type PrepareTurnUsage,
+	withRecentToolImages,
 } from "@cline/shared";
 import { resolveConnectionProviderConfig } from "../../services/llms/handler-factory";
 import {
@@ -977,9 +978,13 @@ export function createContextCompactionPrepareTurn(
 				? "manual"
 				: mode;
 		// The request as it goes out: the pinned head is part of it.
-		const wireMessages = context.pinnedHead?.length
-			? [...context.pinnedHead, ...context.apiMessages]
-			: context.apiMessages;
+		// Older tool screenshots are not sent (withRecentToolImages), so they
+		// are not measured either.
+		const wireMessages = withRecentToolImages(
+			context.pinnedHead?.length
+				? [...context.pinnedHead, ...context.apiMessages]
+				: context.apiMessages,
+		);
 		const apiMessageTokens = wireMessages.reduce(
 			(total: number, message) => total + estimateMessageTokens(message),
 			0,
@@ -1047,7 +1052,7 @@ export function createContextCompactionPrepareTurn(
 			requestReasoningChars,
 			measurementsKey,
 		);
-		const messageInputTokens = context.messages.reduce(
+		const messageInputTokens = withRecentToolImages(context.messages).reduce(
 			(total: number, message) => total + estimateMessageTokens(message),
 			0,
 		);

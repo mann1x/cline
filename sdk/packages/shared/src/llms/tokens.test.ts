@@ -6,6 +6,7 @@ import {
 	consumeContextOverflow,
 	estimateRequestInputTokens,
 	estimateTokens,
+	IMAGE_ESTIMATE_CHARS,
 	lastObservedRequestTokens,
 	lastOutputCap,
 	measureRequestInputChars,
@@ -468,5 +469,26 @@ describe("observeRequestTokens with a dominant reasoning share", () => {
 	it("keeps the count even when it refuses the ratio", () => {
 		observeRequestTokens(400_000, 120_000, 300_000, "s1");
 		expect(lastObservedRequestTokens("s1")).toBe(120_000);
+	});
+});
+
+describe("images in the estimate", () => {
+	// 1795892410937_l8m1l: 2.1 MB of base64 was estimated as 915k tokens.
+	it("counts an image at its fixed cost, not its base64 length", () => {
+		const image = {
+			type: "image",
+			data: "A".repeat(2_000_000),
+			mediaType: "image/png",
+		};
+		const withImage = measureRequestInputChars({
+			messages: [
+				{ role: "user", content: [{ type: "text", text: "look" }, image] },
+			],
+		});
+		const withoutImage = measureRequestInputChars({
+			messages: [{ role: "user", content: [{ type: "text", text: "look" }] }],
+		});
+		expect(withImage - withoutImage).toBeGreaterThan(IMAGE_ESTIMATE_CHARS);
+		expect(withImage - withoutImage).toBeLessThan(IMAGE_ESTIMATE_CHARS + 200);
 	});
 });

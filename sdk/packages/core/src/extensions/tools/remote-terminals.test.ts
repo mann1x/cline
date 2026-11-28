@@ -1471,13 +1471,120 @@ describe("remote browser, desktop and port forward", () => {
 			{ action: "click", x: 639, y: 400 },
 		]);
 		await act([{ action: "click", x: 638, y: 400 }]);
-		const sent = calls.map((call) =>
-			(call.body as { actions: Array<{ x: number }> }).actions.map(
-				(item) => item.x,
-			),
-		);
+		const sent = calls
+			.filter((call) => call.url.pathname.endsWith("/desktop/action"))
+			.map((call) =>
+				(call.body as { actions: Array<{ x: number }> }).actions.map(
+					(item) => item.x,
+				),
+			);
 		// A new desktop starts with the pointer at the centre.
 		expect(sent).toEqual([[639, 638], [637]]);
+	});
+
+	// The desktop is shared and outlives the process: a pointer another run
+	// left at 100,100 hung the next click there (live, 2026-11-28).
+	it("takes the pointer position from the desktop before a batch", async () => {
+		const { calls, fetchImpl } = fakeOpenWebUi((call) =>
+			call.url.pathname.endsWith("/execute") &&
+			String((call.body as { command?: string })?.command).includes(
+				"getmouselocation",
+			)
+				? {
+						json: {
+							id: "x",
+							status: "done",
+							exit_code: 0,
+							output: [
+								{ type: "output", data: "X=100\nY=100\nSCREEN=0\nWINDOW=1\n" },
+							],
+						},
+					}
+				: { bytes: png(1280, 800), contentType: "image/png" },
+		);
+		const tools = createRemoteTerminalTools({
+			getConfig: () => ({ ...CONFIG, desktop: true }),
+			fetchImpl,
+		});
+		await tool(tools, "remote_desktop").execute(
+			{
+				terminal: "bench-app",
+				action: "act",
+				actions: [{ action: "click", x: 100, y: 100 }],
+			},
+			context(seeing),
+		);
+		const sent = calls
+			.filter((call) => call.url.pathname.endsWith("/desktop/action"))
+			.map(
+				(call) => (call.body as { actions: Array<{ x: number }> }).actions[0].x,
+			);
+		expect(sent).toEqual([99]);
+	});
+
+	it("sends the desktop as a JPEG taken on the terminal when it is smaller", async () => {
+		// A JPEG SOF0 header for 1280x800, then padding: smaller than the PNG.
+		const jpeg = new Uint8Array([
+			0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x03, 0x20, 0x05, 0x00, 0x03,
+		]);
+		const bigPng = new Uint8Array(4096);
+		bigPng.set(png(1280, 800));
+		const { calls, fetchImpl } = fakeOpenWebUi((call) => {
+			if (call.url.pathname.endsWith("/desktop/screenshot"))
+				return { bytes: bigPng, contentType: "image/png" };
+			if (call.url.pathname.endsWith("/files/view"))
+				return { bytes: jpeg, contentType: "application/octet-stream" };
+			return {
+				json: {
+					id: "x",
+					status: "done",
+					exit_code: 0,
+					output: [
+						{ type: "output", data: "/tmp/cerebriline-shot-ab12.jpg\n" },
+					],
+				},
+			};
+		});
+		const tools = createRemoteTerminalTools({
+			getConfig: () => ({ ...CONFIG, desktop: true }),
+			fetchImpl,
+		});
+		const out = (await tool(tools, "remote_desktop").execute(
+			{ terminal: "bench-app", action: "screenshot" },
+			context(seeing),
+		)) as unknown as Array<{
+			type: string;
+			mediaType?: string;
+			data?: string;
+			text?: string;
+		}>;
+		expect(out[1]).toMatchObject({ type: "image", mediaType: "image/jpeg" });
+		expect(Buffer.from(out[1].data ?? "", "base64")).toEqual(Buffer.from(jpeg));
+		expect(out[0].text).toContain("1280×800 px");
+		expect(
+			calls.some(
+				(call) =>
+					call.url.searchParams.get("path") ===
+					"/tmp/cerebriline-shot-ab12.jpg",
+			),
+		).toBe(true);
+	});
+
+	it("keeps the PNG when the terminal cannot make a JPEG", async () => {
+		const { fetchImpl } = fakeOpenWebUi((call) =>
+			call.url.pathname.endsWith("/desktop/screenshot")
+				? { bytes: png(1280, 800), contentType: "image/png" }
+				: { json: { id: "x", status: "done", exit_code: 127, output: [] } },
+		);
+		const tools = createRemoteTerminalTools({
+			getConfig: () => ({ ...CONFIG, desktop: true }),
+			fetchImpl,
+		});
+		const out = (await tool(tools, "remote_desktop").execute(
+			{ terminal: "bench-app", action: "screenshot" },
+			context(seeing),
+		)) as unknown as Array<{ type: string; mediaType?: string }>;
+		expect(out[1]).toMatchObject({ type: "image", mediaType: "image/png" });
 	});
 
 	it("forwards a remote port to 127.0.0.1, adding the key and undoing Open WebUI's rewrites", async () => {

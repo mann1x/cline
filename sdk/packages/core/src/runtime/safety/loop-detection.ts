@@ -389,6 +389,26 @@ export const POLLING_TOOL_NAMES: ReadonlySet<string> = new Set([
  */
 export const COMMAND_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"run_commands",
+	// The same, on a remote terminal: a command, a live browser tab, a live
+	// desktop. A screenshot or snapshot sent twice is a later picture.
+	"remote_run",
+	"remote_browser",
+	"remote_desktop",
+]);
+
+/**
+ * Tools that can change a remote terminal. The file stamps that clear a local
+ * verdict cannot see a remote machine, so after one of these every verdict on
+ * a remote call is dropped: "nothing about them has changed" was told to GLM
+ * (session 1795892410937_l8m1l) right after it had restarted the very server
+ * the refused `remote_read forward` was asking about.
+ */
+const REMOTE_CHANGING_TOOL_NAMES: ReadonlySet<string> = new Set([
+	"remote_run",
+	"remote_write",
+	"remote_copy",
+	"remote_browser",
+	"remote_desktop",
 ]);
 
 /**
@@ -629,6 +649,17 @@ export class LoopDetectionTracker {
 	}
 
 	inspect(call: LoopDetectionCall): LoopDetectionVerdict {
+		if (REMOTE_CHANGING_TOOL_NAMES.has(call.name)) {
+			const remoteKeys = new Set(
+				[
+					...this.state.barrenCounts.keys(),
+					...this.state.futileKeys,
+					...this.state.settledKeys,
+					...this.state.futileStrikes.keys(),
+				].filter((key) => key.startsWith("remote_")),
+			);
+			for (const key of remoteKeys) this.forgetVerdicts(key);
+		}
 		if (POLLING_TOOL_NAMES.has(call.name)) {
 			// Not counted, and not an interruption of any other call's run of
 			// repeats either: nothing is recorded for its outcome.
