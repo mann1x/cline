@@ -40,7 +40,7 @@ import { startBrowserProcess } from "./browser-process";
 const SCREENSHOT_TYPE = "png" as const;
 
 /** What the extension's default viewport is, so a screenshot means the same. */
-const DEFAULT_VIEWPORT = { width: 900, height: 600 };
+const DEFAULT_VIEWPORT = { width: 1280, height: 800 };
 
 export interface BrowserViewport {
 	width: number;

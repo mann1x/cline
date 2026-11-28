@@ -14,9 +14,11 @@ export interface BrowserSettings {
 }
 
 export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = {
+	// 1280×800, not upstream's 900×600: GLM misjudged positions in 900×600
+	// screenshots by about 1.12× and read 1280×800 ones 1:1.
 	viewport: {
-		width: 900,
-		height: 600,
+		width: 1280,
+		height: 800,
 	},
 	remoteBrowserEnabled: false,
 	remoteBrowserHost: "http://localhost:9222",

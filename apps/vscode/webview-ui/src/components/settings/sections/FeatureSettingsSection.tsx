@@ -1,4 +1,5 @@
 import { DEFAULT_ATOMIC_PROTOCOL_SETTINGS } from "@shared/AtomicProtocolSettings"
+import { BROWSER_VIEWPORT_PRESETS } from "@shared/BrowserSettings"
 import { UpdateSettingsRequest } from "@shared/proto/cline/state"
 import { VSCodeButton } from "@vscode/webview-ui-toolkit/react"
 import { memo, type ReactNode } from "react"
@@ -297,6 +298,7 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
 		compactionStrategy,
 		editVerificationSettings,
 		toolResultFormat,
+		browserSettings,
 		atomicProtocolSettings,
 		webSearchEnabled,
 		subagentsEnabled,
@@ -453,6 +455,42 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
 									<SelectContent>
 										<SelectItem value="json">JSON</SelectItem>
 										<SelectItem value="text">Text</SelectItem>
+									</SelectContent>
+								</Select>
+							</div>
+							<div className="space-y-2 py-3">
+								<Label className="text-sm font-medium text-foreground">Browser page size</Label>
+								{/* Its settings page was deleted upstream with nothing in its
+								    place, so the size could not be changed at all. GLM read
+								    1280×800 screenshots 1:1 and misjudged positions in 900×600
+								    ones by about 1.12× (1795897838789_ifdbk). */}
+								<p className="text-xs text-muted-foreground">
+									The size of the page the browser tool opens, and of its screenshots. Applies the next time the
+									browser starts.
+								</p>
+								<Select
+									onValueChange={(value) => {
+										const preset = BROWSER_VIEWPORT_PRESETS[value as keyof typeof BROWSER_VIEWPORT_PRESETS]
+										if (preset) updateSetting("browserSettings", { viewport: { ...preset } })
+									}}
+									value={
+										Object.entries(BROWSER_VIEWPORT_PRESETS).find(
+											([, size]) =>
+												size.width === browserSettings?.viewport?.width &&
+												size.height === browserSettings?.viewport?.height,
+										)?.[0] ?? ""
+									}>
+									<SelectTrigger className="w-full">
+										<SelectValue
+											placeholder={`${browserSettings?.viewport?.width ?? "?"}×${browserSettings?.viewport?.height ?? "?"}`}
+										/>
+									</SelectTrigger>
+									<SelectContent>
+										{Object.keys(BROWSER_VIEWPORT_PRESETS).map((name) => (
+											<SelectItem key={name} value={name}>
+												{name}
+											</SelectItem>
+										))}
 									</SelectContent>
 								</Select>
 							</div>
