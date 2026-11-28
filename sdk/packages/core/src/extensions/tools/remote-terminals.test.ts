@@ -1484,6 +1484,25 @@ describe("remote browser, desktop and port forward", () => {
 
 	// The desktop is shared and outlives the process: a pointer another run
 	// left at 100,100 hung the next click there (live, 2026-11-28).
+	it("says remote_write needs a path instead of reporting the folder as not found", async () => {
+		const { calls, fetchImpl } = fakeOpenWebUi(() => done());
+		const tools = createRemoteTerminalTools({
+			getConfig: () => CONFIG,
+			fetchImpl,
+		});
+		await expect(
+			tool(tools, "remote_write").execute(
+				{
+					terminal: "bench-app",
+					action: "replace",
+					edits: [{ old_text: "a", new_text: "b" }],
+				},
+				context(),
+			),
+		).rejects.toThrow(/replace needs `path`/);
+		expect(calls).toHaveLength(0);
+	});
+
 	it("takes the pointer position from the desktop before a batch", async () => {
 		const { calls, fetchImpl } = fakeOpenWebUi((call) =>
 			call.url.pathname.endsWith("/execute") &&

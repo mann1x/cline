@@ -57,6 +57,7 @@ Upstream Cline's own changelog is a separate document and is not reproduced here
   each one 4-5 minutes of council output. An image now counts about 1,340
   tokens, what glm-5.3-flash:cloud was measured to charge for a 1280×800
   screenshot.
+- **`remote_write` without a path says so.** It used to report the conversation folder as "File not found", and GLM concluded relative paths were broken.
 - **Requests carry the latest screenshots, not all of them.** Tool
   screenshots older than the latest 4 to 7 are left out of each request
   (dropped four at a time, so the server's prompt cache is broken rarely)

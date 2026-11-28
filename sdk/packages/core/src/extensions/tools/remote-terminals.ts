@@ -1457,6 +1457,13 @@ export function createRemoteTerminalTools(
 		},
 		execute: async (input, context) => {
 			const { terminal, client } = await resolve(input.terminal);
+			// Required by the schema and still left out: GLM sent a replace with
+			// no path, got Open Terminal's "File not found" for the folder, and
+			// concluded relative paths were broken (1795897838789_ifdbk).
+			if (typeof input.path !== "string" || !input.path.trim())
+				throw new RemoteTerminalError(
+					`${String(input.action)} needs \`path\`: the file to change, relative to this conversation's folder or absolute.`,
+				);
 			const workspace = await workspaceFor(terminal, client, context);
 			const path = inside(workspace, input.path);
 			if (input.action === "write") {
