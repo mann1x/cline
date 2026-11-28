@@ -613,3 +613,77 @@ describe("choosing a browser", () => {
 		});
 	});
 });
+
+describe("element refs", () => {
+	// 1795897838789_ifdbk: GLM read a button at y≈255 in a 900×600 screenshot
+	// whose page had it at 207-248; its coordinate clicks hit the body.
+	const page = {
+		title: "Demo",
+		lines: [
+			'@e1 button "Click me"',
+			'@e2 textbox "Name" value="x"',
+			'heading 1 "Demo"',
+		],
+	};
+	function refDriver(
+		centre: { x: number; y: number } | null = { x: 68, y: 227 },
+	) {
+		return fakeDriver({
+			evaluate: vi.fn(async (script: string) =>
+				script.includes("data-cline-ref=\"' + ref") ? centre : page,
+			),
+		});
+	}
+	const toolWith = (driver: BrowserDriver) =>
+		createBrowserTool({ cwd: CWD, createDriver: () => driver });
+
+	it("lists the page's elements with refs after an action", async () => {
+		const tool = toolWith(refDriver());
+		const out = String(await run(tool, { action: "open", url: "http://x/" }));
+		expect(out).toContain('@e1 button "Click me"');
+		expect(out).toContain('click or type by `ref`, e.g. "@e1"');
+	});
+
+	it("clicks a ref at its element's centre", async () => {
+		const driver = refDriver();
+		const tool = toolWith(driver);
+		await run(tool, { action: "open", url: "http://x/" });
+		await run(tool, { action: "click", ref: "@e1" });
+		expect(driver.click).toHaveBeenCalledWith("68,227");
+	});
+
+	it("types into a ref after clicking it", async () => {
+		const driver = refDriver();
+		const tool = toolWith(driver);
+		await run(tool, { action: "open", url: "http://x/" });
+		await run(tool, { action: "type", ref: "e2", text: "hello" });
+		expect(driver.click).toHaveBeenCalledWith("68,227");
+		expect(driver.type).toHaveBeenCalledWith("hello");
+	});
+
+	it("says a ref is gone instead of clicking anywhere", async () => {
+		const driver = refDriver(null);
+		const tool = toolWith(driver);
+		await run(tool, { action: "open", url: "http://x/" });
+		const out = String(await run(tool, { action: "click", ref: "@e9" }));
+		expect(out).toMatch(/No element @e9 on this page.*snapshot/);
+		expect(driver.click).not.toHaveBeenCalled();
+	});
+
+	it("answers snapshot with the list alone", async () => {
+		const tool = toolWith(refDriver());
+		await run(tool, { action: "open", url: "http://x/" });
+		const out = String(await run(tool, { action: "snapshot" }));
+		expect(out.startsWith("Elements")).toBe(true);
+	});
+
+	it("falls back to coordinates on a browser that cannot evaluate", async () => {
+		const driver = fakeDriver();
+		const tool = toolWith(driver);
+		await run(tool, { action: "open", url: "http://x/" });
+		expect(String(await run(tool, { action: "click", ref: "@e1" }))).toMatch(
+			/no refs: click at a `coordinate`/,
+		);
+		expect(String(await run(tool, { action: "snapshot" }))).toMatch(/no refs/);
+	});
+});

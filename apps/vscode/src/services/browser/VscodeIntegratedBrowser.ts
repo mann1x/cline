@@ -259,6 +259,8 @@ export interface BrowserDriverLike {
 	scrollDown(): Promise<BrowserActionResult>
 	scrollUp(): Promise<BrowserActionResult>
 	closeBrowser(): Promise<unknown>
+	/** Run a script in the open page: what the browser tool's element refs need. */
+	evaluate?(script: string): Promise<unknown>
 }
 
 /**
@@ -345,6 +347,17 @@ export class BrowserWithIntegratedFallback implements BrowserDriverLike {
 	}
 	scrollUp(): Promise<BrowserActionResult> {
 		return this.current().scrollUp()
+	}
+	evaluate(script: string): Promise<unknown> {
+		const current = this.current()
+		if (!current.evaluate) {
+			return Promise.reject(
+				new Error(
+					"VS Code's integrated browser cannot list the page's elements, so there are no refs: click at a `coordinate` instead.",
+				),
+			)
+		}
+		return current.evaluate(script)
 	}
 	async closeBrowser(): Promise<unknown> {
 		const active = this.active

@@ -1,10 +1,52 @@
 import * as fs from "node:fs/promises";
 import { type AgentTool, createTool } from "@cline/shared";
 import {
+	normalizeRef,
+	type PageSnapshot,
+	refCentreScript,
+	renderSnapshot,
+	SNAPSHOT_SCRIPT,
+} from "./browser-refs";
+import {
 	describeDelimiterBalance,
 	findScriptSyntaxError,
 } from "./delimiter-balance";
 import { imageSizeFromBase64, screenshotSizeNote } from "./image-size";
+
+const NO_REFS =
+	"This browser cannot list the page's elements, so there are no refs: click at a `coordinate` instead.";
+
+/** Where the element with `raw` is, as a click coordinate, or why not. */
+async function refCoordinate(
+	session: BrowserDriver,
+	raw: string,
+): Promise<{ coordinate: string } | { error: string }> {
+	const ref = normalizeRef(raw);
+	if (!ref) return { error: `\`ref\` must look like "@e3"; received ${raw}.` };
+	if (!session.evaluate) return { error: NO_REFS };
+	const centre = (await session.evaluate(refCentreScript(ref))) as {
+		x: number;
+		y: number;
+	} | null;
+	if (!centre || !Number.isFinite(centre.x) || !Number.isFinite(centre.y)) {
+		return {
+			error: `No element @${ref} on this page: the page changed or the ref is from an earlier one. Take a \`snapshot\` for the current refs.`,
+		};
+	}
+	return { coordinate: `${centre.x},${centre.y}` };
+}
+
+/** The element list after an action, or nothing when the page cannot say. */
+async function elementsOf(session: BrowserDriver): Promise<string> {
+	if (!session.evaluate) return "";
+	try {
+		return renderSnapshot(
+			(await session.evaluate(SNAPSHOT_SCRIPT)) as PageSnapshot,
+		);
+	} catch {
+		return "";
+	}
+}
 
 /**
  * What a driver reports back from one action.
@@ -59,8 +101,9 @@ Use it after editing any HTML, CSS or JavaScript the page loads, and before repo
 
 Actions:
 - \`open\` — go to \`url\` and report the console output. Launches the browser on first use. A local file is a URL: pass the absolute path and it is converted for you.
-- \`click\` — click at \`coordinate\` ("x,y" in page pixels, from the screenshot).
-- \`type\` — type \`text\` at the current focus.
+- \`snapshot\` — list the page's buttons, links, fields and headings, each clickable one with a ref (\`@e3\`). \`open\`, \`click\` and \`type\` report the same list.
+- \`click\` — click the element with \`ref\` (preferred: it cannot miss), or at \`coordinate\` ("x,y" in page pixels, from the screenshot).
+- \`type\` — type \`text\`: into the element with \`ref\` (clicked first), or at the current focus.
 - \`scroll_down\`, \`scroll_up\` — one viewport.
 - \`close\` — shut the browser down. Do this when finished with it.
 - \`list_browsers\` — list the browsers this machine can open a page in, by id.
@@ -106,6 +149,11 @@ export const BROWSER_TOOL_INPUT_SCHEMA = {
 			description:
 				"For `open`: the page to load. An absolute file path is accepted and converted to a file URL.",
 		},
+		ref: {
+			type: "string",
+			description:
+				'For `click` and `type`: an element ref from the list, e.g. "@e3". Use it instead of `coordinate` whenever the element is listed.',
+		},
 		coordinate: {
 			type: "string",
 			description: 'For `click`: "x,y" in page pixels.',
@@ -120,6 +168,7 @@ export const BROWSER_TOOL_INPUT_SCHEMA = {
 
 export const BROWSER_ACTIONS = [
 	"open",
+	"snapshot",
 	"click",
 	"type",
 	"scroll_down",
@@ -168,6 +217,12 @@ export interface BrowserDriver {
 	scrollDown(): Promise<BrowserActionResult>;
 	scrollUp(): Promise<BrowserActionResult>;
 	closeBrowser(): Promise<unknown>;
+	/**
+	 * Run a script (an expression) in the open page and return its value.
+	 * What element refs are built on; a driver without it offers coordinates
+	 * only.
+	 */
+	evaluate?(script: string): Promise<unknown>;
 }
 
 export interface BrowserToolOptions {
@@ -188,6 +243,7 @@ interface BrowserToolInput {
 	browser?: unknown;
 	url?: unknown;
 	coordinate?: unknown;
+	ref?: unknown;
 	text?: unknown;
 }
 
@@ -533,14 +589,32 @@ export function createBrowserTool(options: BrowserToolOptions): AgentTool {
 				return "Browser closed.";
 			}
 
+			if (action === "snapshot") {
+				if (!driver || !launched) {
+					return "No page is open: `open` one first.";
+				}
+				if (!driver.evaluate) return NO_REFS;
+				try {
+					return renderSnapshot(
+						(await driver.evaluate(SNAPSHOT_SCRIPT)) as PageSnapshot,
+					);
+				} catch (error) {
+					const message =
+						error instanceof Error ? error.message : String(error);
+					return `The page's elements could not be listed: ${message}`;
+				}
+			}
+
 			let result: BrowserActionResult;
 			let target: string | undefined;
+			let acted: BrowserDriver | undefined;
 			try {
 				const session = await ensureLaunched(
 					action === "open"
 						? readString(request.browser)?.toLowerCase()
 						: undefined,
 				);
+				acted = session;
 				switch (action) {
 					case "open": {
 						const url = readString(request.url);
@@ -552,9 +626,16 @@ export function createBrowserTool(options: BrowserToolOptions): AgentTool {
 						break;
 					}
 					case "click": {
+						const ref = readString(request.ref);
+						if (ref !== undefined) {
+							const found = await refCoordinate(session, ref);
+							if ("error" in found) return found.error;
+							result = await session.click(found.coordinate);
+							break;
+						}
 						const coordinate = readString(request.coordinate);
 						if (!coordinate || !/^\s*\d+\s*,\s*\d+\s*$/.test(coordinate)) {
-							return '`click` needs a `coordinate` of the form "x,y" in page pixels.';
+							return '`click` needs a `ref` from the element list (e.g. "@e3") or a `coordinate` of the form "x,y" in page pixels.';
 						}
 						result = await session.click(coordinate.replace(/\s+/g, ""));
 						break;
@@ -563,6 +644,12 @@ export function createBrowserTool(options: BrowserToolOptions): AgentTool {
 						const text = readString(request.text);
 						if (text === undefined) {
 							return "`type` needs `text` to type.";
+						}
+						const ref = readString(request.ref);
+						if (ref !== undefined) {
+							const found = await refCoordinate(session, ref);
+							if ("error" in found) return found.error;
+							await session.click(found.coordinate);
 						}
 						result = await session.type(text);
 						break;
@@ -587,7 +674,10 @@ export function createBrowserTool(options: BrowserToolOptions): AgentTool {
 				options.readFile ?? ((filePath) => fs.readFile(filePath, "utf-8")),
 				options.onError,
 			);
-			const text = located ? `${rendered}\n\n${located}` : rendered;
+			const elements = acted ? await elementsOf(acted) : "";
+			const text = [rendered, located, elements]
+				.filter((part) => part)
+				.join("\n\n");
 
 			// A screenshot is only worth its tokens to a model that can see it.
 			// The metadata defaults to true when a model declares no capabilities

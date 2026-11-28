@@ -626,6 +626,14 @@ export class BrowserSession {
 		}
 	}
 
+	/** Run a script in the open page; the browser tool's element refs are built on it. */
+	async evaluate(script: string): Promise<unknown> {
+		if (!this.page) {
+			throw new Error("No page is open: `open` one first.")
+		}
+		return this.page.evaluate(script)
+	}
+
 	async navigateToUrl(url: string): Promise<BrowserActionResult> {
 		this.browserActions.push(`navigate: url`)
 

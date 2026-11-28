@@ -1162,6 +1162,7 @@ export {
 	wasAdopted,
 } from "./extensions/browser/browser-process";
 export {
+	type BrowserViewport,
 	type ChromeBrowserDriverOptions,
 	chromeCandidates,
 	createChromeBrowserDriver,
@@ -1170,6 +1171,7 @@ export {
 	loadPuppeteer,
 	MissingChromeError,
 	type PuppeteerLoader,
+	storedBrowserViewport,
 } from "./extensions/browser/chrome-browser-driver";
 export {
 	type ChromeRenderDriverOptions,

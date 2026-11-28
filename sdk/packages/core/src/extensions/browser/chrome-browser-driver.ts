@@ -1,4 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { resolveClineDataDir } from "@cline/shared/storage";
 import type {
 	BrowserActionResult,
 	BrowserChoice,
@@ -39,6 +41,40 @@ const SCREENSHOT_TYPE = "png" as const;
 
 /** What the extension's default viewport is, so a screenshot means the same. */
 const DEFAULT_VIEWPORT = { width: 900, height: 600 };
+
+export interface BrowserViewport {
+	width: number;
+	height: number;
+}
+
+/**
+ * The viewport the person chose in the extension's browser settings, which
+ * the CLI shares through `globalState.json`. This driver used 900×600 whatever
+ * was chosen; GLM misjudged positions in those screenshots by about 1.12×
+ * where it read 1280×800 ones 1:1 (1795897838789_ifdbk).
+ */
+export function storedBrowserViewport(
+	globalStatePath = join(resolveClineDataDir(), "globalState.json"),
+): BrowserViewport | undefined {
+	try {
+		const state = JSON.parse(readFileSync(globalStatePath, "utf8")) as {
+			browserSettings?: { viewport?: { width?: unknown; height?: unknown } };
+		};
+		const viewport = state.browserSettings?.viewport;
+		const width = Number(viewport?.width);
+		const height = Number(viewport?.height);
+		return Number.isInteger(width) &&
+			Number.isInteger(height) &&
+			width >= 200 &&
+			height >= 200 &&
+			width <= 4096 &&
+			height <= 4096
+			? { width, height }
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
 
 /**
  * How a page is waited for, as the extension's `BrowserSession` waits: until
@@ -115,7 +151,7 @@ interface PuppeteerPage {
 	content: () => Promise<string>;
 	url: () => string;
 	screenshot: (options: Record<string, unknown>) => Promise<string | Buffer>;
-	evaluate: (fn: (delta: number) => void, delta: number) => Promise<unknown>;
+	evaluate: (fn: unknown, ...args: unknown[]) => Promise<unknown>;
 	mouse: { click: (x: number, y: number) => Promise<void> };
 	keyboard: { type: (text: string) => Promise<void> };
 	on: (event: string, handler: (payload: unknown) => void) => void;
@@ -189,6 +225,11 @@ export interface ChromeBrowserDriverOptions {
 	 * fallback browser used. Never the model; a host without one stays quiet.
 	 */
 	warn?: (message: string) => void;
+	/**
+	 * The page size. Defaults to the browser settings' viewport (read at each
+	 * launch, so a change applies to the next one), else 900×600.
+	 */
+	viewport?: BrowserViewport;
 }
 
 export const DEFAULT_CHROME_ARGS = [
@@ -237,6 +278,7 @@ export function createChromeBrowserDriver(
 	/** What the next launch starts: a listed browser id, or the default. */
 	let requested: string | undefined;
 	let browserName: string | undefined;
+	let viewport: BrowserViewport = options?.viewport ?? DEFAULT_VIEWPORT;
 
 	/** The executable for `requested`, or for the default. */
 	function resolveExecutable(): { executablePath: string; id: LocalBrowserId } {
@@ -280,6 +322,7 @@ export function createChromeBrowserDriver(
 		if (page) {
 			return page;
 		}
+		viewport = options?.viewport ?? storedBrowserViewport() ?? DEFAULT_VIEWPORT;
 		const puppeteer = (await loadPuppeteer(
 			options?.loadPuppeteer,
 		)) as PuppeteerLike;
@@ -301,7 +344,7 @@ export function createChromeBrowserDriver(
 					{
 						executablePath: path,
 						chromiumArgs: options?.args ?? DEFAULT_CHROME_ARGS,
-						defaultViewport: DEFAULT_VIEWPORT,
+						defaultViewport: viewport,
 						timeout: options?.launchTimeoutMs ?? 30_000,
 					},
 				);
@@ -478,8 +521,12 @@ export function createChromeBrowserDriver(
 				await current.keyboard.type(text);
 			});
 		},
-		scrollDown: () => scrollBy(DEFAULT_VIEWPORT.height),
-		scrollUp: () => scrollBy(-DEFAULT_VIEWPORT.height),
+		scrollDown: () => scrollBy(viewport.height),
+		scrollUp: () => scrollBy(-viewport.height),
+		async evaluate(script: string) {
+			if (!page) throw new Error("No page is open: `open` one first.");
+			return page.evaluate(script);
+		},
 		async closeBrowser() {
 			const closing = browser;
 			browser = undefined;
