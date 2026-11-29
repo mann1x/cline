@@ -177,6 +177,15 @@ did). So:
 
 ### The hub as a native service
 
+**What the service is for** (owner, 2026-11-29): it hosts the hub, and with
+it the communications (the connectors and the session directory) **and,
+once the standalone app exists, the unattended and scheduled agent runs**.
+The hub already has the pieces for that last part: `schedule.*` (cron, with
+`act`, `plan` and `yolo` modes), `run.enqueue` and its run queue, and
+`cron.event.*`. So the service is the machine's agent runtime, not only a
+message relay, and is designed for that from phase 1: it runs as the user,
+it survives logoff and reboot, and it drains a running turn on stop.
+
 When **Keep messaging running in the background** or **Start
 automatically** is on, the hub runs as an OS service. The same service is the
 host for the standalone app later, so whichever product enables it first
@@ -451,6 +460,74 @@ rough and assume one developer.
 - Decide then whether VS Code sessions should move into the hub process for
   good, with the window serving editor capabilities through capability
   requests. That is upstream's direction, and the larger change.
+
+## Phase 0 findings (2026-11-29)
+
+Run in the spool tree at `c266e9742b` (Cerebriline CLI 3.0.70, core
+0.0.92), with an isolated hub on solidPC (`CEREBRILINE_DIR` pointed at a
+spool folder) and checks on pandorum (Windows 10 22H2).
+
+**Confirmed**
+
+- **The session bridge needs no hub protocol change for requests.** A
+  client registered as `cerebriline-vscode` published a session the hub had
+  never seen (`client.update` metadata). A second client found it with
+  `client.list` and sent `capability.request` (`session.send`) addressed to
+  the first. The window received it, answered with `capability.respond`, and
+  the requester had the payload about 1 ms later. Any client may open a
+  capability request (`handlers/capability-handlers.ts`,
+  `handleCapabilityRequest`), and an unfiltered subscriber receives requests
+  for session ids the hub does not know (`hub-server-transport.ts`,
+  `publish`). Only the target client may answer (`capability_wrong_client`).
+- **The local hub is authenticated.** A client without the token in the
+  discovery record (`locks/hub/production.json`, mode 0600) is refused at
+  the WebSocket upgrade. The hub binds to 127.0.0.1.
+- **One hub per machine** behind the OS instance lock
+  (`production.json.instance.lock`), as designed.
+- **Both Windows runtimes can run the hub.** The hub's SQLite is the
+  runtime's built-in one (`node:sqlite`, or `bun:sqlite` under Bun).
+  pandorum's system Node v26.11 and VS Code's Electron 43.8 (Node v24.22,
+  `ELECTRON_RUN_AS_NODE=1`) both open it.
+- **The extension and the hub read the same `providers.json`** (the shared
+  data directory), so profiles and providers carry over to hub-run sessions.
+- **pandorum's account** is a Microsoft account with a password, local
+  administrator. A user-account service is possible there.
+
+**Gaps found, for phase 1 and 2**
+
+1. **Progress does not reach the requester.** When a client opens the
+   request, `handleCapabilityRequest` passes no `onProgress`, so the window's
+   `capability.progress` frames are dropped. Streaming a turn to the chat
+   needs a small change in our fork: forward progress to the requesting
+   client as an event.
+2. **The vsix has no hub daemon.** The extension runs local and never
+   shipped `hub/daemon/entry`. Phase 1 adds the daemon bundle to the vsix
+   (and staging copies it out).
+3. **The daemon entry must be a file.** The bundled CLI (`dist/index.js`)
+   spawns `./entry.js` next to itself, which the bundle never emits
+   (`Module not found …/dist/entry.js`). Only the compiled Bun binary works,
+   because it embeds the entry. The staged hub needs its entry emitted as a
+   file.
+4. **Hub-run sessions do not run what the plugin runs.** The providers are
+   shared, but the extension's session setup (prompt templates, output
+   budget, guards and the rest, in `cline-session-factory.ts`) is not applied
+   by the CLI or the hub. This is the owner's ruling "an SDK session must run
+   what the plugin runs" (ol-121), and it has to hold for unattended and
+   scheduled runs too.
+5. **The Chat SDK is behind**: 4.23 in our lockfile, 4.45 published.
+
+**Pending, needs the owner**
+
+- **The service proof on pandorum.** The spike service
+  (`cerebriline-hub-spike.exe`, Rust on `windows-service`, cross-compiled on
+  solidPC) and its probe are staged in `%USERPROFILE%\.cline-spike`.
+  `install-spike.ps1`, run elevated, asks for the Windows password in a
+  Windows dialog and installs it as the user. The probe records the account,
+  session, profile, `HKCU`, `~/.cline`, DPAPI, Node with SQLite, git and SSH
+  as the service sees them. Start and stop from an unelevated token are then
+  tested over SSH. `uninstall-spike.ps1` removes it.
+- **A live Telegram run** needs a **test bot** (not the Hermes bot: a second
+  poller on its token would take Hermes offline).
 
 ## Tests
 
