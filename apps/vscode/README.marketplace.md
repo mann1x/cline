@@ -54,6 +54,14 @@ was served from cache and from a shared pool, failed tool calls are counted, and
 **Sampling per agent.** Spawn tools take an optional `temperature` and `seed`
 (offset per agent in a fan-out); leave them out and the model's sampler applies.
 
+**Remote terminals.** The model works on Open Terminal machines through your
+Open WebUI: runs commands, reads, writes and copies files, picking the machine by
+name. Each conversation has a folder of its own on each machine, a read-only tab
+per machine shows every command as it runs, and you can open a shell of your own
+there. Opt-in: a Chrome tab and a Linux desktop on the machine, and a port
+forwarded to your computer. Approvals follow your local settings.
+[Guide](https://github.com/mann1x/cline/blob/main/docs/features/open-terminal.mdx).
+
 **Compaction Council.** A compaction summary becomes the session, so it is
 reviewed before it replaces anything. The writer produces a present-tense replay
 that cites tool calls instead of copying them and quotes you verbatim. Two fresh
@@ -147,8 +155,10 @@ approvals, agents and swarms, web requests and other pipelines, kept as JSON in
 until you approve it, and each command inside a run still goes through your
 auto-approve settings. Edit them in the Board tab with a form per step, review
 the model's changes line by line, follow runs step by step, and retry, skip,
-re-run or stop them. A task on the board can be done by a pipeline. No server,
-no container. Off by default (Settings > Features > Pipelines).
+re-run or stop them. **Run** starts an approved pipeline from the Board, and a
+run that ends while the conversation is idle wakes it with the result (or only
+on failure, with `wakeOn`). A task on the board can be done by a pipeline. No
+server, no container. Off by default (Settings > Features > Pipelines).
 [Guide](https://github.com/mann1x/cline/blob/main/docs/features/pipelines.mdx).
 
 **Built-in skills.** Twenty skills ship with the extension. Seventeen are
@@ -157,7 +167,8 @@ run, a test-driven set (`tdd-wizard` and three more), a spec-driven set after
 Get Shit Done (`sdd-wizard` and six more, with the plan kept in a database
 behind one tool), the librarian, and browser automation through the Playwright
 MCP server. Three are on: `media-images`, `media-audio` and `media-video`, which
-tell the model what it can make and which tool fits the job.
+tell the model what it can make and which tool fits the job. The play button
+on a skill starts every new conversation with it.
 [Guide](https://github.com/mann1x/cline/blob/main/docs/customization/skills.mdx).
 
 **Jev on your own server.** Jev, the outside scoring model, can run from any
@@ -171,7 +182,9 @@ and a conversation open in one window cannot be changed from another.
 a second monitor; files and diffs still open in the main window.
 
 **Conversation history.** Tag conversations and filter by `#tag`, see what model
-and settings a session ran with, and check its size on disk.
+and settings a session ran with, and check its size on disk. The task header
+shows where the time went: the last turn, working time, time waiting on you and
+the total, kept with the conversation.
 
 **An atomic transaction protocol.** Edits land as a transaction with a readable
 base revision, a `restore_file` escape hatch, and an approved completion check.
@@ -180,7 +193,9 @@ declaring success on files that did not parse.
 
 **Tools instead of shell guesswork.** `check_file` (lint one file without
 triggering a project build), `ask_lsp` (go-to-definition instead of a grep plus
-four file reads), `list_files`, `browser`, and a delimiter scan that names the
+four file reads), `list_files`, `browser` (clicks by element ref, not by a
+guessed coordinate), `grep`, `sed` and `awk` in process on every platform and
+lenient where the intent is clear, and a delimiter scan that names the
 unbalanced line.
 
 **Guards against measured failure modes.** A reasoning-loop guard, a

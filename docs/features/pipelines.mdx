@@ -26,7 +26,7 @@ In the CLI: `--pipelines` or `CLINE_PIPELINES=1`.
 
 1. **The model writes a pipeline** and saves it with `pipeline save`. The file goes to `.cerebriline/pipelines/<name>.pipeline.json`, versioned with your repository.
 2. **A saved pipeline is a proposal.** Nothing runs until you approve it. Approve it in the [Board tab](/features/board-tab#approve-what-the-model-proposed), or with **Cerebriline: Approve Pipeline** from the command palette. The model can't approve its own pipeline, and any later change to the file needs approving again. `pipeline test` runs any version, without side effects (see [Testing](#testing)).
-3. **A run happens in the background.** The model starts it with `pipeline run` and carries on; it is told when the run ends, or waits for it with `pipeline wait`.
+3. **A run happens in the background.** The model starts it with `pipeline run`, or you start it with **Run** on the Board tab, and the conversation carries on; the model is told when the run ends, or waits for it with `pipeline wait`. If the conversation is idle when a run ends, it is woken: the model gets a turn with the result, as if you had sent it. `wakeOn: "failure"` wakes it only for a run that fails.
 4. **Every command and tool inside a run is still asked for** under your auto-approve settings, as if the model had called it directly. A web request (`http` step) asks you every time unless the `pipeline_http` policy approves it.
 5. **A run lives on the task board.** A run for a task acts on that task: its approvals and waits ask there, and the task moves on when the run ends. A run with no task puts a task on the board only while it waits for your approval or answer.
 6. **A run is journalled** under `.cerebriline/pipeline-runs/`. A run cut off by a reload is picked up when its conversation is opened again. A stopped or failed run can be resumed, or run again from one step.
@@ -76,7 +76,10 @@ Open the Board tab, pick **verify** under Pipelines, read it, and press **Approv
 | `inputs` | | The values a run is given: `{ "<name>": { "type", "description", "default", "required" } }`. `type` is `string`, `number`, `boolean`, `object` or `array`. |
 | `maxParallel` | | At most this many steps run at once (4 when absent). |
 | `onFailure` | | Another pipeline started when a run of this one fails, with the inputs `run`, `pipeline`, `node` and `error`. |
+| `wakeOn` | | When an idle conversation is woken by the end of a run: `"end"` (when absent: every run that finishes or fails) or `"failure"` (only a run that fails). A stopped run, a test and a run started by another pipeline wake nothing. |
 | `nodes` | yes | The steps. |
+
+A field the engine does not read is refused when the pipeline is saved, with where it belongs if it is a field of another level (`wakeOn` on a step, for instance).
 
 ### Every step
 

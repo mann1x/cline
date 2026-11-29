@@ -91,13 +91,13 @@ and use tools with human-in-the-loop approval.
 
 Build your own AI agents and integrations powered by the same engine that runs the CLI, Kanban, VS Code extension, and JetBrains plugin. Custom tools, multi-agent teams, connectors, scheduled automations, and more.
 
-<!--
 ```
-npm install @cline/sdk
+npm install @cerebriline/sdk
 ```
--->
 
-<a href="#placeholder">Documentation</a>
+Published with every release, beside `@cerebriline/ui` (the React UI, the Board tab included) and `@cerebriline/taskboard` (the task board and pipelines on their own, for any agent loop).
+
+<a href="docs/sdk/guides/embedding-the-task-board.mdx">Embedding the task board</a>
 <br><br>
 
 </td>
@@ -229,13 +229,17 @@ Cerebriline reads your project structure, understands the relationships between 
 
 Cerebriline executes commands directly in your terminal and watches the output in real time. Install packages, run build scripts, execute tests, deploy applications, manage databases. For long-running processes like dev servers, Cerebriline continues working in the background and reacts to new output as it appears, catching compile errors, test failures, and server crashes as they happen.
 
+## Remote Terminals
+
+With **Use remote terminals** on, the model works on [Open Terminal](https://github.com/open-webui/open-terminal) machines through your Open WebUI: `remote_run`, `remote_read`, `remote_write` and `remote_copy`, picking the machine by name ("run the benchmark on bench-app"). Every machine Open WebUI lets you use is offered by itself. Each conversation works in a folder of its own on each machine, so conversations can share one. A read-only tab per machine in the Terminal panel shows every command as it runs, **Open a Shell on a Remote Terminal** gives you your own, and two opt-in tools add a Chrome tab (`remote_browser`) and a Linux desktop (`remote_desktop`) on the machine; a port there can be forwarded to your computer. They ask for approval under the same settings as local commands, reads and edits. Guide: [`docs/features/open-terminal.mdx`](docs/features/open-terminal.mdx).
+
 ## Plan and Act
 
 Toggle between Plan mode and Act mode. In Plan mode, Cerebriline explores your codebase, asks clarifying questions, and lays out a strategy. Once you're aligned, switch to Act mode and Cerebriline executes the plan. Every file edit and terminal command requires your approval, so you stay in control of what actually changes. Or toggle auto-approve and let Cerebriline run autonomously.
 
 ## Rules and Skills
 
-Define project-specific rules in `.clinerules` files that guide how Cerebriline works in your codebase: coding standards, architecture conventions, deployment procedures, testing requirements. Rules are picked up automatically by the CLI, VS Code extension, and JetBrains plugin. Use skills to let the model load specific rules when needed.
+Define project-specific rules in `.clinerules` files that guide how Cerebriline works in your codebase: coding standards, architecture conventions, deployment procedures, testing requirements. Rules are picked up automatically by the CLI, VS Code extension, and JetBrains plugin. Use skills to let the model load specific rules when needed. The play button on a skill starts every new conversation with it, optionally with a first message of its own.
 
 ## Works With Every Model
 
@@ -640,11 +644,11 @@ Every conversation has a task board: the model plans the request as tasks with `
 
 ## Board Tab
 
-**Cerebriline: Open Board** (or **Open board** in the chat's title bar) opens an editor tab that draws the board as cards, and lets you do to it everything the model can: start, finish, cancel and delete tasks, set priority, wire dependencies by dragging one card to another, add steps, add and resolve gates, and have a task done by a pipeline. The model is told about every change you make. The tab lists this conversation's board, three drafts you can build before a conversation and start one from, the boards of the workspace's ten newest conversations, and the boards saved in Memory: copy any of them to another (Add or Replace), save it in Memory, export it to a file and load it back. Guide: [`docs/features/board-tab.mdx`](docs/features/board-tab.mdx).
+**Cerebriline: Open Board** (or **Open board** in the chat's title bar) opens an editor tab that draws the board as cards, and lets you do to it everything the model can: start, finish, cancel and delete tasks, set priority, wire dependencies by dragging one card to another, add steps, add and resolve gates, and have a task done by a pipeline. The model is told about every change you make. The rail's **Boards** and **Pipelines** tabs keep their own scroll. The tab lists this conversation's board, three drafts you can build before a conversation and start one from, the boards of the workspace's ten newest conversations, and the boards saved in Memory: copy any of them to another (Add or Replace), save it in Memory, export it to a file and load it back. Guide: [`docs/features/board-tab.mdx`](docs/features/board-tab.mdx).
 
 ## Pipelines
 
-Reusable workflows the model writes with the `pipeline` tool and Cerebriline runs in the background: commands, tool calls, values, `if` and `switch` branches, merges, loops over a list, waits, approvals, checks, sub-agents and configured agents (with JSON answers), swarms, web requests and other pipelines, with retries, error branches and a failure pipeline. They are JSON files in `.cerebriline/pipelines/`, versioned with your repository. A saved pipeline is a proposal: only a version you approve runs, and every command inside a run still goes through your auto-approve settings. `pipeline test` runs one with pinned results and no side effects. The Board tab edits them with a form per step (help on hover, completion for tools, agents, steps and expressions), shows the model's changes line by line against the version you approved, and follows each run step by step, with Retry, Skip, Re-run and Stop. A run cut off by a reload picks up when its conversation is reopened. No server, no container. Off by default: **Settings > Features > Pipelines**, or `--pipelines`. Guide, with examples of what to ask: [`docs/features/pipelines.mdx`](docs/features/pipelines.mdx).
+Reusable workflows the model writes with the `pipeline` tool and Cerebriline runs in the background: commands, tool calls, values, `if` and `switch` branches, merges, loops over a list, waits, approvals, checks, sub-agents and configured agents (with JSON answers), swarms, web requests and other pipelines, with retries, error branches and a failure pipeline. They are JSON files in `.cerebriline/pipelines/`, versioned with your repository. A saved pipeline is a proposal: only a version you approve runs, and every command inside a run still goes through your auto-approve settings. `pipeline test` runs one with pinned results and no side effects. The Board tab edits them with a form per step (help on hover, completion for tools, agents, steps and expressions), shows the model's changes line by line against the version you approved, and follows each run step by step, with Retry, Skip, Re-run and Stop. **Run** starts an approved pipeline in the open conversation, asking for its inputs, and a run that ends while the conversation is idle wakes it with the result (`wakeOn: "failure"` wakes it only for a failure). With no step picked, the inspector edits the pipeline's own name, description, wake-up, failure pipeline and steps at once. A run cut off by a reload picks up when its conversation is reopened. No server, no container. Off by default: **Settings > Features > Pipelines**, or `--pipelines`. Guide, with examples of what to ask: [`docs/features/pipelines.mdx`](docs/features/pipelines.mdx).
 
 ## Built-in Skills
 
@@ -674,6 +678,8 @@ A 27B model on a local server fails in ways a frontier model does not, and often
 - **Questions recommend an option.** When the model asks you to choose, it marks the option it would pick and lists it first. Optionally, **Jev** scores the options before they reach you.
 - **Output you can account for.** Every request's output is split into thinking, answer text and tool-call arguments, and the log records each tool call's arguments as the model sent them.
 - **Generated images reach you on text-only models.** The model gets a text result and the chat shows the image.
+- **`grep`, `sed` and `awk` in the dialect models write**, in process on every platform. Where the intent is unambiguous they accept it: an unpaired `)` in a pattern is the character, a script in shell quotes or as a whole `sed -n -E '…' file` command line is taken as the script, `sed` groups commands, and `awk` has user-defined functions. A refusal says what to write instead.
+- **Browser clicks by element ref.** The page's buttons, links and fields are listed with refs (`@e3`), and a click by ref lands on the element, where a misread screenshot would miss.
 
 ## Models
 
@@ -695,6 +701,7 @@ Cerebriline is developed and measured against these models, published by the sam
 - **Tags.** Right-click a conversation to tag it, then type `#tag` in the history search or click a chip to filter, with **Any / All**. The home view's recent list shows tags too.
 - **What a session ran with.** Rest on a history row to see its provider, model, context window, output budget, reasoning and sampler. Credentials are never recorded.
 - **Size on disk** splits a conversation into its transcript, its agents' transcripts and their overlays. Delete removes all of it.
+- **Where the time went.** Beside the task's close button: the last turn, working time, time the model waited on you, and the total (`45m / 1h43m / 2h02m / 3h45m`). Kept with the conversation, so a resume carries on; hover explains each.
 - **News.** The home view shows this fork's own announcements when there are any.
 
 ## Several Windows, and the Chat in Its Own
