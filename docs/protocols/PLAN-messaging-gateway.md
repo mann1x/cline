@@ -565,10 +565,13 @@ and a task to @cerebriline_bot.
   model planned, created `hello.txt`, read it back and ran `check_file`;
   Cerebriline's guards ran (the unchecked-edit reminder, the end-of-run
   nudge).
-- **Only the last assistant text reached the chat.** The real answer came
-  before the end-of-run nudge, and the connector delivered only the model's
-  reply to the nudge ("The task is finished…", 167 characters). Delivery must
-  send the turn's answer, not its last message.
+- **All three got answers** (`/help`, `/whereami`, the task), confirmed on
+  the owner's phone. But **the turn's text segments are glued together with
+  no separator**: "…create the file.Done — …", "…nothing to fix.The task is
+  finished: …". The answer, the text after `check_file`, and the reply to
+  the end-of-run nudge all ran into one paragraph. Delivery must keep the
+  segments apart (a blank line, or one message each). An internal nudge's
+  reply should be folded in or dropped, not presented as part of the answer.
 - **No approval was asked**, though the session had `autoApproveTools:
   false`: the CLI's default policy let the edit through. The connector's
   policy (the user's setting, `ask` by default) has to govern every tool.
