@@ -15,6 +15,12 @@ import {
 	shouldIncludeConnectorField,
 } from "@cline/shared";
 import { withConnectorStore } from "@cline/shared/db";
+import {
+	connectorSecretKey,
+	deleteConnectorSecret,
+	readConnectorSecret,
+	writeConnectorSecret,
+} from "@cline/shared/storage";
 import { listActiveConnectors } from "../../../services/connectors/active-connectors";
 import { getActiveConnectorSupervisor } from "../../../services/connectors/connector-supervisor";
 import { captureToolUsage } from "../../../services/telemetry/core-events";
@@ -39,6 +45,25 @@ function normalizeStringRecord(value: unknown): Record<string, string> {
 		}
 	}
 	return entries;
+}
+
+/** The value of the last of `flags` in `args` (`-k v` or `--bot-token=v`). */
+function secretFromArgs(
+	args: readonly string[],
+	flags: string[],
+): string | undefined {
+	let found: string | undefined;
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index] ?? "";
+		const inline = flags.find((flag) => arg.startsWith(`${flag}=`));
+		if (inline) {
+			found = arg.slice(inline.length + 1);
+		} else if (flags.includes(arg)) {
+			found = args[index + 1];
+			index += 1;
+		}
+	}
+	return found?.trim() ? found.trim() : undefined;
 }
 
 function listConfiguredConnectors(): ConfiguredConnectorRecord[] {
@@ -107,7 +132,30 @@ function configureConnector(payload: unknown): ConnectorChannelsResponse {
 	}
 
 	const values = normalizeStringRecord(payload.values);
+	// Credentials go to the vault. One left out of this call keeps the value
+	// already there, so changing another setting does not ask for it again.
+	for (const field of platform.fields) {
+		if (!field.secret) continue;
+		const given = values[field.flag]?.trim();
+		if (given) {
+			writeConnectorSecret(
+				channel,
+				connectorSecretKey.field(field.flag),
+				given,
+			);
+		}
+		values[field.flag] = given
+			? given
+			: (readConnectorSecret(channel, connectorSecretKey.field(field.flag)) ??
+				"");
+	}
 	const fieldValues = buildActiveConnectorFieldValues(platform, values);
+	const storedValues = Object.fromEntries(
+		Object.entries(fieldValues).filter(
+			([flag]) =>
+				!platform.fields.some((field) => field.secret && field.flag === flag),
+		),
+	);
 
 	const securityInput = isRecord(payload.security) ? payload.security : {};
 	const securityEnabled = securityInput.enabled === true;
@@ -137,10 +185,27 @@ function configureConnector(payload: unknown): ConnectorChannelsResponse {
 		store.upsertConfig({
 			channel,
 			type: channel,
-			values: fieldValues,
+			values: storedValues,
 			security,
-			updateConnectArgs: (existing) =>
-				mergeConnectorConnectArgs(
+			updateConnectArgs: (existing) => {
+				// A connection saved by the CLI may carry its token in its
+				// arguments. The merge drops that flag, so the token moves to the
+				// vault under the instance first; its reconnect reads it there.
+				for (const field of platform.fields) {
+					if (!field.secret) continue;
+					const token = secretFromArgs(existing.connection.connectArgs, [
+						field.flag,
+						...(field.aliases ?? []),
+					]);
+					if (token) {
+						writeConnectorSecret(
+							channel,
+							connectorSecretKey.instance(existing.connection.instanceId),
+							token,
+						);
+					}
+				}
+				return mergeConnectorConnectArgs(
 					platform,
 					existing.connection.connectArgs,
 					configuredConnectArgs,
@@ -148,7 +213,8 @@ function configureConnector(payload: unknown): ConnectorChannelsResponse {
 						replaceSecurityArgs:
 							existing.config?.security?.enabled === true || security.enabled,
 					},
-				),
+				);
+			},
 		}),
 	);
 	return connectorChannelsPayload();
@@ -163,6 +229,13 @@ function deleteConnectorConfig(payload: unknown): ConnectorChannelsResponse {
 		throw new Error("channel is required");
 	}
 	withConnectorStore((store) => store.deleteConfig(channel));
+	// The configuration's own credentials; instances keep theirs.
+	const platform = CONNECTOR_PLATFORMS.find((entry) => entry.id === channel);
+	for (const field of platform?.fields ?? []) {
+		if (field.secret) {
+			deleteConnectorSecret(channel, connectorSecretKey.field(field.flag));
+		}
+	}
 	return connectorChannelsPayload();
 }
 

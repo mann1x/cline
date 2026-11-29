@@ -1,3 +1,10 @@
+export {
+	connectorSecretKey,
+	deleteConnectorSecret,
+	readConnectorSecret,
+	resolveConnectorVaultPath,
+	writeConnectorSecret,
+} from "./connector-vault";
 export { resolveExistingFilePath } from "./path-resolution";
 export {
 	AGENT_CONFIG_DIRECTORY_NAME,

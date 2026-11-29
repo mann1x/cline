@@ -7,6 +7,7 @@ import {
 	type ConnectorConnectionRecord,
 	withConnectorStore,
 } from "@cline/shared/db";
+import { connectorSecretKey, readConnectorSecret } from "@cline/shared/storage";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	type ConnectorSupervisor,
@@ -99,8 +100,12 @@ describe("connector hub handlers", () => {
 			expect.objectContaining({ id: "telegram", type: "telegram" }),
 		]);
 
+		// The token is in the vault, never in the store's values.
 		const persisted = readPersistedConnector("telegram");
-		expect(persisted?.values["-k"]).toBe("123456:fake-token");
+		expect(persisted?.values["-k"]).toBeUndefined();
+		expect(
+			readConnectorSecret("telegram", connectorSecretKey.field("-k")),
+		).toBe("123456:fake-token");
 		expect(persisted?.security).toEqual({
 			enabled: true,
 			values: { userId: "123456789" },
@@ -148,18 +153,24 @@ describe("connector hub handlers", () => {
 		});
 
 		const persisted = readPersistedConnection("telegram", "old_bot");
+		// Never a token in the arguments: the rotated one is the configured
+		// secret, the old one moved from the arguments to the instance's entry.
 		expect(persisted?.connectArgs).toEqual([
 			"--provider",
 			"openrouter",
 			"--cwd",
 			"/workspace",
 			"--no-tools",
-			"-k",
-			"123456:rotated-token",
 			"--allowed-user-id",
 			"987654321",
 		]);
 		expect(persisted?.enabled).toBe(false);
+		expect(
+			readConnectorSecret("telegram", connectorSecretKey.field("-k")),
+		).toBe("123456:rotated-token");
+		expect(
+			readConnectorSecret("telegram", connectorSecretKey.instance("old_bot")),
+		).toBe("123456:old-token");
 	});
 
 	it("saves dashboard config without rewriting multiple persisted instances", () => {
@@ -183,9 +194,10 @@ describe("connector hub handlers", () => {
 		expect(response.configured).toEqual([
 			expect.objectContaining({ id: "telegram", type: "telegram" }),
 		]);
-		expect(readPersistedConnectorValues("telegram")).toEqual({
-			"-k": "123456:dashboard-token",
-		});
+		expect(readPersistedConnectorValues("telegram")).toEqual({});
+		expect(
+			readConnectorSecret("telegram", connectorSecretKey.field("-k")),
+		).toBe("123456:dashboard-token");
 		expect(
 			withConnectorStore((store) =>
 				store
@@ -261,12 +273,17 @@ describe("connector hub handlers", () => {
 
 		expect(response.configured).toEqual([]);
 		expect(readPersistedConnector("telegram")).toBeUndefined();
+		// The CLI connection keeps reconnecting: its token moved from its
+		// arguments to its own vault entry, which deleting the config leaves.
 		expect(readPersistedConnection("telegram", "cline_bot")).toEqual(
-			expect.objectContaining({
-				connectArgs: ["-k", "123456:fake-token"],
-				enabled: true,
-			}),
+			expect.objectContaining({ connectArgs: [], enabled: true }),
 		);
+		expect(
+			readConnectorSecret("telegram", connectorSecretKey.instance("cline_bot")),
+		).toBe("123456:fake-token");
+		expect(
+			readConnectorSecret("telegram", connectorSecretKey.field("-k")),
+		).toBeUndefined();
 	});
 
 	it("validates only included conditional connector fields", () => {

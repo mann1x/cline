@@ -308,14 +308,9 @@ describe("telegramConnector", () => {
 		).resolves.toBe(0);
 
 		// Never the token: stored for the bot, read back by the reconnect.
-		const secretPath = join(
-			dataDir,
-			"connectors",
-			"telegram",
-			"resolved_bot.secret",
-		);
+		const vaultPath = join(dataDir, "connectors", "vault.json");
 		if (process.platform !== "win32") {
-			expect(statSync(secretPath).mode & 0o777).toBe(0o600);
+			expect(statSync(vaultPath).mode & 0o777).toBe(0o600);
 		}
 		expect(
 			(

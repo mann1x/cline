@@ -660,7 +660,7 @@ class TelegramConnector extends ConnectorBase<
 			process.env.TELEGRAM_BOT_TOKEN?.trim() ||
 			// Started without the flag (a reconnect, the hub's child): the token
 			// stored when the connector was set up.
-			this.loadSecret(botUsername);
+			this.loadSecret(botUsername, "-k");
 		if (!botToken) {
 			throw new Error("connect telegram requires -k/--bot-token <token>");
 		}

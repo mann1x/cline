@@ -1,18 +1,19 @@
 import {
-	chmodSync,
 	closeSync,
 	existsSync,
-	mkdirSync,
 	openSync,
 	readdirSync,
-	readFileSync,
 	readSync,
 	statSync,
-	writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { resolveClineDataDir } from "@cline/core";
 import { isSupervisedConnectorProcess } from "@cline/shared";
+import {
+	connectorSecretKey,
+	readConnectorSecret,
+	writeConnectorSecret,
+} from "@cline/shared/storage";
 import { Command, CommanderError } from "commander";
 import {
 	CONNECT_ALREADY_RUNNING_EXIT_CODE,
@@ -208,40 +209,34 @@ export abstract class ConnectorBase<Options, State>
 		return { args, ...(secret?.trim() ? { secret: secret.trim() } : {}) };
 	}
 
-	private secretPath(instanceId: string): string {
-		return this.resolveConnectorPath(`${this.sanitizeKey(instanceId)}.secret`);
+	/** Keeps the credential for `instanceId` in the connector vault. */
+	storeSecret(instanceId: string, secret: string): void {
+		writeConnectorSecret(
+			this.name,
+			connectorSecretKey.instance(instanceId),
+			secret,
+		);
 	}
 
 	/**
-	 * Keeps the credential for `instanceId`: owner-only (0600), in the data
-	 * directory beside the connector's state, as `secrets.json` keeps provider
-	 * keys. The vault of the messaging gateway's phase 1 replaces this.
+	 * The credential for `instanceId`, or the one configured for this channel
+	 * (`connector.configure`, the Messaging settings) under `configFlag`.
 	 */
-	storeSecret(instanceId: string, secret: string): void {
-		const path = this.secretPath(instanceId);
-		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(path, `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
-		try {
-			chmodSync(path, 0o600);
-		} catch {
-			// Windows keeps the profile's ACL; there is no mode to set.
-		}
-	}
-
-	loadSecret(instanceId: string | undefined): string | undefined {
-		if (!instanceId?.trim()) {
-			return undefined;
-		}
-		try {
-			const parsed = JSON.parse(
-				readFileSync(this.secretPath(instanceId), "utf8"),
-			);
-			return typeof parsed?.secret === "string" && parsed.secret.trim()
-				? parsed.secret.trim()
-				: undefined;
-		} catch {
-			return undefined;
-		}
+	loadSecret(
+		instanceId: string | undefined,
+		configFlag?: string,
+	): string | undefined {
+		return (
+			(instanceId?.trim()
+				? readConnectorSecret(
+						this.name,
+						connectorSecretKey.instance(instanceId.trim()),
+					)
+				: undefined) ??
+			(configFlag
+				? readConnectorSecret(this.name, connectorSecretKey.field(configFlag))
+				: undefined)
+		);
 	}
 
 	resolveInstanceId(rawArgs: string[]): string | undefined {

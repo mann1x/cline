@@ -59,6 +59,12 @@ export interface ConnectorFieldDef {
 	initialValue?: string;
 	options?: Array<{ value: string; label: string; hint?: string }>;
 	includeWhen?: ConnectorFieldCondition;
+	/**
+	 * A credential. Its value goes to the connector vault, never into the
+	 * store's values or the connect arguments; the connector reads it from
+	 * the vault. Set only where the connector does (Telegram so far).
+	 */
+	secret?: boolean;
 }
 
 export type ConnectorFieldCondition = {
@@ -164,6 +170,10 @@ export function buildConnectorConnectArgs(
 	const args: string[] = [];
 	for (const field of platform.fields) {
 		if (!shouldIncludeConnectorField(field, fieldValues)) {
+			continue;
+		}
+		if (field.secret) {
+			// The vault carries it; an argument list never does.
 			continue;
 		}
 		const value = fieldValues[field.flag] ?? "";
@@ -318,6 +328,7 @@ export const CONNECTOR_PLATFORMS: ConnectorPlatformDef[] = [
 				label: "Bot token",
 				placeholder: "7123456789:AAH...",
 				required: true,
+				secret: true,
 				help: [
 					"Open Telegram and start a chat with @BotFather",
 					"Send /newbot and follow the prompts",
