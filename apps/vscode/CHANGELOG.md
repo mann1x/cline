@@ -81,6 +81,20 @@ Upstream Cline's own changelog is a separate document and is not reproduced here
   tasks go on the board you pick (Add or Replace when it has tasks already)
   and the Board shows it. Before, the plan was only saved as a file, with a
   notice that was easy to miss.
+- **Board: a pipeline's own settings in the inspector.** With no step
+  picked, the inspector edits the pipeline itself: name, description, when
+  a run wakes the conversation, the pipeline to run on failure, and how many
+  steps run at once. A new name renames the file when you save (after a
+  confirm that names any pipeline still pointing at the old name); its
+  versions move along. Before, these were only in the JSON, and a new name
+  was refused.
+- **Pipelines refuse fields nothing reads.** A field in the wrong place
+  (`wakeOn` inside a step) or misspelled (`wakeon`, `deafult`) used to be
+  ignored; the check now names it and says where it belongs, so the Board
+  shows it as a problem before Save.
+- **Board rail: Boards and Pipelines tabs.** The rail has a pinned
+  Boards | Pipelines strip: boards scroll on their own, and pipelines and
+  their runs are together under the other tab. It follows what you open.
 - **Board: dropdowns follow the theme.** The board picker the Board shows
   when it is narrow, and its other dropdowns, were drawn white on a dark
   theme.

@@ -20,6 +20,7 @@ import {
 	Inspector,
 	type InspectorSubject,
 	type NodeEdit,
+	type PipelineEdit,
 	type RunAction,
 	type TaskEdit,
 } from "./Inspector.js";
@@ -244,7 +245,10 @@ export function BoardViewer({ transport }: BoardViewerProps) {
 	}, [source, board, definition, run]);
 
 	const subject: InspectorSubject | undefined = useMemo(() => {
-		if (!selected) return undefined;
+		if (!selected)
+			return source?.kind === "pipeline" && definition
+				? { kind: "pipeline", definition }
+				: undefined;
 		if (source?.kind === "board") {
 			const card = graph.nodes.find((node) => node.id === selected)?.data;
 			if (card?.kind === "gate") {
@@ -413,6 +417,26 @@ export function BoardViewer({ transport }: BoardViewerProps) {
 				}
 			: undefined;
 
+	const pipelineEdit: PipelineEdit | undefined =
+		editable && source?.kind === "pipeline" && definition
+			? {
+					onApply: (fields) =>
+						change((current) => {
+							const {
+								description: _d,
+								wakeOn: _w,
+								onFailure: _f,
+								maxParallel: _m,
+								...rest
+							} = current;
+							return { ...rest, ...fields, nodes: current.nodes };
+						}),
+					pipelines: (data?.pipelines ?? [])
+						.filter((candidate) => candidate.slug !== pipeline?.slug)
+						.map((candidate) => candidate.name),
+				}
+			: undefined;
+
 	const definitionEdit: DefinitionEdit | undefined =
 		editable && pipeline && definition
 			? {
@@ -553,6 +577,9 @@ export function BoardViewer({ transport }: BoardViewerProps) {
 		if (reply.ok) {
 			setDraft(undefined);
 			setNotice({ ok: true, lines: ["Saved and approved."] });
+			// A rename: the file has a new name, and the tab shows it.
+			if (reply.pipeline && reply.pipeline !== draft.slug)
+				setPending({ kind: "pipeline", slug: reply.pipeline });
 		}
 	};
 
@@ -589,6 +616,15 @@ export function BoardViewer({ transport }: BoardViewerProps) {
 		});
 
 	const kind = source?.kind;
+	// The rail's pinned tabs follow what is shown: a board opens Boards, a
+	// pipeline or a run opens Pipelines; a click on a tab browses the other.
+	const [railTab, setRailTab] = useState<"boards" | "pipelines">(
+		kind === "pipeline" || kind === "run" ? "pipelines" : "boards",
+	);
+	useEffect(() => {
+		if (kind === "board") setRailTab("boards");
+		else if (kind === "pipeline" || kind === "run") setRailTab("pipelines");
+	}, [kind]);
 	const tabList = kind ? TABS[kind] : [];
 	const tab: Tab =
 		(kind && tabs[kind] && tabList.includes(tabs[kind] as Tab)
@@ -824,103 +860,140 @@ export function BoardViewer({ transport }: BoardViewerProps) {
 			/>
 			<div className={`bv-body${withInspector ? " bv-with-inspector" : ""}`}>
 				<nav aria-label="Boards, pipelines and runs" className="bv-rail">
-					{boardEntries.length > 0 ? (
-						<BoardList
-							active={kind === "board" ? activeBoard : undefined}
-							entries={boardEntries}
-							onShow={showBoard}
-						/>
-					) : (
-						<>
-							<div className="bv-rail-heading">
-								{boardDraft ? "Next conversation" : "Conversation"}
-							</div>
-							<button
-								aria-current={kind === "board"}
-								className="bv-source"
-								onClick={() => show({ kind: "board" })}
-								type="button"
-							>
-								<span className="bv-source-name">Board</span>
-								<span className="bv-source-meta">
-									{board
-										? `${board.tasks.length} task${board.tasks.length === 1 ? "" : "s"}${boardDraft ? " · draft" : ""}`
-										: boardDraft
-											? "Add tasks for your next conversation"
-											: "No board yet"}
-								</span>
-							</button>
-						</>
-					)}
-					<div className="bv-rail-heading">
-						Pipelines
+					<div aria-label="Show" className="bv-rail-tabs" role="tablist">
 						<button
-							className="bv-row-button bv-rail-action"
-							disabled={busy}
-							onClick={newPipeline}
+							aria-selected={railTab === "boards"}
+							className="bv-rail-tab"
+							onClick={() => setRailTab("boards")}
+							role="tab"
 							type="button"
 						>
-							+ New
+							Boards
+						</button>
+						<button
+							aria-selected={railTab === "pipelines"}
+							className="bv-rail-tab"
+							onClick={() => setRailTab("pipelines")}
+							role="tab"
+							type="button"
+						>
+							Pipelines
 						</button>
 					</div>
-					{data.pipelines.length === 0 && (
-						<div className="bv-rail-empty">None in .cerebriline/pipelines</div>
-					)}
-					{data.pipelines.map((candidate) => {
-						const runs = data.runs.filter((entry) =>
-							runBelongsTo(entry, candidate),
-						).length;
-						const state = !candidate.valid
-							? "does not validate"
-							: candidate.isApproved
-								? "approved"
-								: candidate.approved
-									? "changed since approval"
-									: "not approved";
-						return (
-							<button
-								aria-current={
-									kind === "pipeline" &&
-									source?.kind === "pipeline" &&
-									source.slug === candidate.slug
-								}
-								className="bv-source"
-								key={candidate.slug}
-								onClick={() => show({ kind: "pipeline", slug: candidate.slug })}
-								type="button"
-							>
-								<span className="bv-source-name">{candidate.name}</span>
-								<span className="bv-source-meta">
-									{draft?.slug === candidate.slug ? "unsaved edit · " : ""}
-									{state}
-									{runs > 0 ? ` · ${runs} run${runs === 1 ? "" : "s"}` : ""}
-								</span>
-							</button>
-						);
-					})}
-					<div className="bv-rail-heading">Runs</div>
-					{data.runs.length === 0 && (
-						<div className="bv-rail-empty">No runs yet</div>
-					)}
-					{data.runs.map((candidate) => (
-						<button
-							aria-current={
-								source?.kind === "run" && source.id === candidate.id
-							}
-							className="bv-source"
-							key={candidate.id}
-							onClick={() => show({ kind: "run", id: candidate.id })}
-							type="button"
-						>
-							<span className="bv-source-name bv-mono">{candidate.id}</span>
-							<span className="bv-chip" data-status={candidate.status}>
-								{candidate.status}
-							</span>
-							<span className="bv-source-meta">
-								{ago(candidate.endedAt ?? candidate.startedAt)}
-							</span>
-						</button>
-					))}
+					<div className="bv-rail-scroll" role="tabpanel">
+						{railTab === "boards" &&
+							(boardEntries.length > 0 ? (
+								<BoardList
+									active={kind === "board" ? activeBoard : undefined}
+									entries={boardEntries}
+									onShow={showBoard}
+								/>
+							) : (
+								<>
+									<div className="bv-rail-heading">
+										{boardDraft ? "Next conversation" : "Conversation"}
+									</div>
+									<button
+										aria-current={kind === "board"}
+										className="bv-source"
+										onClick={() => show({ kind: "board" })}
+										type="button"
+									>
+										<span className="bv-source-name">Board</span>
+										<span className="bv-source-meta">
+											{board
+												? `${board.tasks.length} task${board.tasks.length === 1 ? "" : "s"}${boardDraft ? " · draft" : ""}`
+												: boardDraft
+													? "Add tasks for your next conversation"
+													: "No board yet"}
+										</span>
+									</button>
+								</>
+							))}
+						{railTab === "pipelines" && (
+							<>
+								<div className="bv-rail-heading">
+									Pipelines
+									<button
+										className="bv-row-button bv-rail-action"
+										disabled={busy}
+										onClick={newPipeline}
+										type="button"
+									>
+										+ New
+									</button>
+								</div>
+								{data.pipelines.length === 0 && (
+									<div className="bv-rail-empty">
+										None in .cerebriline/pipelines
+									</div>
+								)}
+								{data.pipelines.map((candidate) => {
+									const runs = data.runs.filter((entry) =>
+										runBelongsTo(entry, candidate),
+									).length;
+									const state = !candidate.valid
+										? "does not validate"
+										: candidate.isApproved
+											? "approved"
+											: candidate.approved
+												? "changed since approval"
+												: "not approved";
+									return (
+										<button
+											aria-current={
+												kind === "pipeline" &&
+												source?.kind === "pipeline" &&
+												source.slug === candidate.slug
+											}
+											className="bv-source"
+											key={candidate.slug}
+											onClick={() =>
+												show({ kind: "pipeline", slug: candidate.slug })
+											}
+											type="button"
+										>
+											<span className="bv-source-name">{candidate.name}</span>
+											<span className="bv-source-meta">
+												{draft?.slug === candidate.slug
+													? "unsaved edit · "
+													: ""}
+												{state}
+												{runs > 0
+													? ` · ${runs} run${runs === 1 ? "" : "s"}`
+													: ""}
+											</span>
+										</button>
+									);
+								})}
+								<div className="bv-rail-heading">Runs</div>
+								{data.runs.length === 0 && (
+									<div className="bv-rail-empty">No runs yet</div>
+								)}
+								{data.runs.map((candidate) => (
+									<button
+										aria-current={
+											source?.kind === "run" && source.id === candidate.id
+										}
+										className="bv-source"
+										key={candidate.id}
+										onClick={() => show({ kind: "run", id: candidate.id })}
+										type="button"
+									>
+										<span className="bv-source-name bv-mono">
+											{candidate.id}
+										</span>
+										<span className="bv-chip" data-status={candidate.status}>
+											{candidate.status}
+										</span>
+										<span className="bv-source-meta">
+											{ago(candidate.endedAt ?? candidate.startedAt)}
+										</span>
+									</button>
+								))}
+							</>
+						)}
+					</div>
 				</nav>
 				<main
 					className={`bv-main${tab === "workflow" ? " bv-main-canvas" : ""}`}
@@ -951,6 +1024,7 @@ export function BoardViewer({ transport }: BoardViewerProps) {
 							busy={busy}
 							nodeEdit={nodeEdit}
 							onOpenRun={openRun}
+							pipelineEdit={pipelineEdit}
 							pipelines={data.pipelines
 								.filter((candidate) => candidate.valid)
 								.map((candidate) => candidate.name)}
@@ -1004,7 +1078,6 @@ function BoardList({
 	];
 	return (
 		<>
-			<div className="bv-rail-heading">Boards</div>
 			{groups.map((group) => {
 				const members = entries.filter((entry) => entry.kind === group.kind);
 				if (members.length === 0) return null;

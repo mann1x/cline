@@ -23,6 +23,7 @@ export interface ViewerPipelineDefinition {
 	description?: string;
 	inputs?: Record<string, unknown>;
 	onFailure?: string;
+	wakeOn?: "end" | "failure";
 	maxParallel?: number;
 	nodes: ViewerPipelineNode[];
 }

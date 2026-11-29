@@ -43,6 +43,78 @@ const REQUIRED: Partial<Record<NodeType, string[]>> = {
 	pipeline: ["pipeline"],
 };
 
+/** The pipeline's own fields: anything else at the top level is a mistake. */
+const PIPELINE_FIELDS = [
+	"name",
+	"description",
+	"inputs",
+	"maxParallel",
+	"onFailure",
+	"wakeOn",
+	"nodes",
+] as const;
+
+/** Every node's fields, then each type's own (model.ts). */
+const NODE_BASE_FIELDS = [
+	"id",
+	"type",
+	"after",
+	"name",
+	"description",
+	"idempotent",
+	"timeout",
+	"pin",
+	"retry",
+	"onError",
+];
+const NODE_FIELDS: Record<NodeType, string[]> = {
+	tool: ["tool", "input"],
+	command: ["command", "cwd", "allowFailure"],
+	set: ["fields", "items", "keepInput"],
+	if: ["when"],
+	switch: ["on", "cases"],
+	merge: ["mode", "key"],
+	loop: ["over", "parallel", "body"],
+	wait: ["gate"],
+	approval: ["message"],
+	check: ["command", "when", "message"],
+	agent: ["task", "agent", "instructions", "json"],
+	swarm: ["instructions", "tasks", "task", "count"],
+	http: ["url", "method", "headers", "body", "allowFailure"],
+	pipeline: ["pipeline", "inputs"],
+};
+const INPUT_FIELDS = ["type", "description", "default", "required"];
+
+/** A field nothing reads, with where it belongs when it belongs somewhere. */
+function unknownNodeFields(
+	raw: Record<string, unknown>,
+	where: string,
+	type: NodeType,
+): string[] {
+	const own = new Set([...NODE_BASE_FIELDS, ...NODE_FIELDS[type]]);
+	const errors: string[] = [];
+	for (const key of Object.keys(raw)) {
+		if (own.has(key)) continue;
+		if ((PIPELINE_FIELDS as readonly string[]).includes(key)) {
+			errors.push(
+				`${where}: "${key}" is a field of the pipeline, not of a node: put it at the top level, beside "name" and "nodes"`,
+			);
+			continue;
+		}
+		const elsewhere = NODE_TYPES.filter((other) =>
+			NODE_FIELDS[other].includes(key),
+		);
+		errors.push(
+			`${where}: a ${type} node has no "${key}"${
+				elsewhere.length > 0
+					? ` (it is a field of ${elsewhere.join(", ")} nodes)`
+					: ""
+			}; its fields are ${[...NODE_FIELDS[type], ...NODE_BASE_FIELDS.slice(2)].join(", ")}`,
+		);
+	}
+	return errors;
+}
+
 const HTTP_METHODS = [
 	"GET",
 	"HEAD",
@@ -86,6 +158,7 @@ function nodeErrors(
 			`${where}: a loop body is one ${[...LOOP_BODY_TYPES].join(", ")} node, not "${type}"`,
 		);
 	}
+	errors.push(...unknownNodeFields(raw, where, type));
 	for (const field of REQUIRED[type] ?? []) {
 		if (raw[field] === undefined || raw[field] === "") {
 			errors.push(`${where}: a ${type} node needs "${field}"`);
@@ -279,8 +352,34 @@ export function validatePipeline(
 	if (typeof value.name !== "string" || !value.name.trim()) {
 		errors.push('"name" is required');
 	}
+	for (const key of Object.keys(value)) {
+		if ((PIPELINE_FIELDS as readonly string[]).includes(key)) continue;
+		const nodeField =
+			NODE_BASE_FIELDS.includes(key) ||
+			NODE_TYPES.some((type) => NODE_FIELDS[type].includes(key));
+		errors.push(
+			nodeField
+				? `"${key}" is a node's field, not the pipeline's: put it inside the node's entry in "nodes"`
+				: `"${key}" is not a pipeline field; the fields are ${PIPELINE_FIELDS.join(", ")}`,
+		);
+	}
 	if (value.inputs !== undefined && !isObject(value.inputs)) {
 		errors.push('"inputs" is an object of input names');
+	} else if (isObject(value.inputs)) {
+		for (const [name, spec] of Object.entries(value.inputs)) {
+			if (!isObject(spec)) {
+				errors.push(
+					`input "${name}" is an object: {type?, description?, default?, required?}`,
+				);
+				continue;
+			}
+			for (const key of Object.keys(spec)) {
+				if (!INPUT_FIELDS.includes(key))
+					errors.push(
+						`input "${name}" has no "${key}"; its fields are ${INPUT_FIELDS.join(", ")}`,
+					);
+			}
+		}
 	}
 	if (
 		value.maxParallel !== undefined &&

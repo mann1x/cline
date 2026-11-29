@@ -319,6 +319,99 @@ export function savePipeline(
 	};
 }
 
+/**
+ * The pipelines that name `name`: their `onFailure`, or a pipeline step
+ * (in a loop body too). A rename leaves these pointing at nothing.
+ */
+export function pipelinesNaming(workspaceRoot: string, name: string): string[] {
+	const wanted = pipelineSlug(name);
+	const names = (value: unknown) =>
+		typeof value === "string" && pipelineSlug(value) === wanted;
+	return listPipelines(workspaceRoot)
+		.filter((file) => {
+			const definition = file.definition;
+			if (!definition || pipelineSlug(definition.name) === wanted) return false;
+			if (names(definition.onFailure)) return true;
+			return definition.nodes.some(
+				(node) =>
+					(node.type === "pipeline" && names(node.pipeline)) ||
+					(node.type === "loop" &&
+						node.body.type === "pipeline" &&
+						names(node.body.pipeline)),
+			);
+		})
+		.map((file) => file.name);
+}
+
+/**
+ * The person's edit renames a pipeline: its name gives the file its name,
+ * so the new name is a new file. Written as the person's (approved), its
+ * kept versions move along, and the old file and its approval go. Refused
+ * when the old file changed since `base`, or the new name is taken.
+ */
+export function renamePipeline(
+	workspaceRoot: string,
+	fromSlug: string,
+	definition: unknown,
+	base: string,
+	now: () => Date = () => new Date(),
+): SaveOutcome {
+	const checked = validatePipeline(definition);
+	if (!checked.ok || !checked.pipeline)
+		return { ok: false, errors: checked.errors };
+	const dir = pipelinesDir(workspaceRoot);
+	const from = join(dir, `${fromSlug}${PIPELINE_FILE_SUFFIX}`);
+	if (!existsSync(from))
+		return { ok: false, errors: [`No pipeline file ${fromSlug} any more.`] };
+	const current = pipelineHash(readFileSync(from, "utf8"));
+	if (current !== base) {
+		return {
+			ok: false,
+			errors: [
+				`${fromSlug}${PIPELINE_FILE_SUFFIX} changed since version ${base} (it is ${current} now): reload it and rename again.`,
+			],
+		};
+	}
+	const toSlug = pipelineSlug(checked.pipeline.name);
+	if (toSlug === fromSlug)
+		return savePipeline(workspaceRoot, checked.pipeline, base, {
+			by: "person",
+			now,
+		});
+	if (existsSync(join(dir, `${toSlug}${PIPELINE_FILE_SUFFIX}`))) {
+		return {
+			ok: false,
+			errors: [
+				`A pipeline file ${toSlug}${PIPELINE_FILE_SUFFIX} exists already: pick another name.`,
+			],
+		};
+	}
+	// The history first, so the new file's first version lands beside it.
+	const oldVersions = versionsDir(workspaceRoot, fromSlug);
+	const newVersions = versionsDir(workspaceRoot, toSlug);
+	const moved = existsSync(oldVersions) && !existsSync(newVersions);
+	if (moved) renameSync(oldVersions, newVersions);
+	const saved = savePipeline(workspaceRoot, checked.pipeline, undefined, {
+		by: "person",
+		now,
+	});
+	if (!saved.ok) {
+		// Nothing renamed: the history goes back with the old file.
+		if (moved && existsSync(newVersions)) renameSync(newVersions, oldVersions);
+		return saved;
+	}
+	unlinkSync(from);
+	const approvals = readApprovals(workspaceRoot);
+	if (approvals[fromSlug]) {
+		delete approvals[fromSlug];
+		writeAtomic(
+			join(dir, APPROVALS_FILE),
+			`${JSON.stringify(approvals, null, "\t")}\n`,
+		);
+	}
+	return saved;
+}
+
 /** The person approves the file's current version: it may run. */
 export function approvePipeline(
 	workspaceRoot: string,

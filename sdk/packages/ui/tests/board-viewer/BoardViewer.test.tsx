@@ -7,6 +7,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -237,6 +238,9 @@ describe("the board viewer", () => {
 	it("keeps what the person picked across a refresh, and opens a pipeline's file", () => {
 		render(<BoardViewer transport={transport} />);
 		send(data);
+		// The rail opens on Boards; pipelines and runs are under its other tab.
+		expect(screen.queryByRole("button", { name: "+ New" })).toBeNull();
+		fireEvent.click(screen.getByRole("tab", { name: "Pipelines" }));
 		fireEvent.click(
 			screen
 				.getAllByRole("button", { name: /release/ })
@@ -553,6 +557,53 @@ describe("the board viewer", () => {
 				"Draft 2",
 			),
 		);
+		// The rail follows: from Pipelines (a pipeline was shown) to Boards.
+		expect(
+			screen.getByRole("tab", { name: "Boards" }).getAttribute("aria-selected"),
+		).toBe("true");
+	});
+
+	it("edits the pipeline's own fields in the inspector when no step is picked", async () => {
+		render(<BoardViewer transport={transport} />);
+		send({ ...data, focus: { pipeline: "release" } });
+		const inspector = await screen.findByRole("complementary", {
+			name: "Inspector",
+		});
+		expect(within(inspector).getByText("Pipeline")).toBeTruthy();
+		fireEvent.change(
+			within(inspector).getByRole("textbox", { name: "Pipeline description" }),
+			{ target: { value: "Builds and ships" } },
+		);
+		fireEvent.change(
+			within(inspector).getByRole("combobox", {
+				name: "Wake the conversation",
+			}),
+			{ target: { value: "failure" } },
+		);
+		fireEvent.change(
+			within(inspector).getByRole("textbox", { name: "Steps at once" }),
+			{ target: { value: "0" } },
+		);
+		const apply = within(inspector).getByRole("button", {
+			name: "Apply to the draft",
+		}) as HTMLButtonElement;
+		expect(apply.disabled).toBe(true);
+		fireEvent.change(
+			within(inspector).getByRole("textbox", { name: "Steps at once" }),
+			{ target: { value: "2" } },
+		);
+		fireEvent.click(apply);
+		expect(screen.getByText("unsaved edit")).toBeTruthy();
+		await waitFor(() => expect(sentOf("boardViewer/validate")).toHaveLength(1));
+		expect(sentOf("boardViewer/validate").at(-1)).toMatchObject({
+			definition: {
+				name: "release",
+				description: "Builds and ships",
+				wakeOn: "failure",
+				maxParallel: 2,
+				nodes: [{ id: "build" }, { id: "ship" }],
+			},
+		});
 	});
 
 	it("offers no Run for a version that is not approved", () => {
@@ -980,6 +1031,7 @@ describe("the board viewer", () => {
 	it("makes a new pipeline and opens it", async () => {
 		render(<BoardViewer transport={transport} />);
 		send(data);
+		fireEvent.click(screen.getByRole("tab", { name: "Pipelines" }));
 		fireEvent.click(screen.getByRole("button", { name: "+ New" }));
 		expect(sentOf("boardViewer/newPipeline")).toHaveLength(1);
 		answer("boardViewer/newPipeline", {

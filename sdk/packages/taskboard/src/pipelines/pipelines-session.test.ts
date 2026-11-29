@@ -420,6 +420,39 @@ describe("a run's end wakes an idle conversation (wakeOn)", () => {
 		});
 	});
 
+	it("a field in the wrong place, or one nothing reads, is refused with where it belongs", () => {
+		const misplaced = {
+			name: "P",
+			nodes: [
+				{ id: "start", type: "set", fields: {}, wakeOn: "failure" },
+				{ id: "go", type: "command", command: "make", tool: "x", colour: 1 },
+			],
+			command: "make",
+			wakeon: "failure",
+			inputs: { who: { type: "string", deafult: "me" } },
+		};
+		const errors = validatePipeline(misplaced).errors;
+		expect(errors).toEqual(
+			expect.arrayContaining([
+				'node "start": "wakeOn" is a field of the pipeline, not of a node: put it at the top level, beside "name" and "nodes"',
+				expect.stringContaining(
+					'node "go": a command node has no "tool" (it is a field of tool nodes)',
+				),
+				expect.stringContaining(
+					'node "go": a command node has no "colour"; its fields are command, cwd, allowFailure',
+				),
+				'"command" is a node\'s field, not the pipeline\'s: put it inside the node\'s entry in "nodes"',
+				expect.stringContaining(
+					'"wakeon" is not a pipeline field; the fields are name, description, inputs, maxParallel, onFailure, wakeOn, nodes',
+				),
+				'input "who" has no "deafult"; its fields are type, description, default, required',
+			]),
+		);
+		expect(errors).toHaveLength(6);
+		// Every field the model names is still taken.
+		expect(validatePipeline(simple).ok).toBe(true);
+	});
+
 	it('the validator takes "end" and "failure" and nothing else', () => {
 		expect(validatePipeline({ ...simple, wakeOn: "failure" }).ok).toBe(true);
 		expect(validatePipeline({ ...simple, wakeOn: "always" }).errors).toContain(

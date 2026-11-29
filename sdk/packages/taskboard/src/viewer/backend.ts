@@ -20,12 +20,15 @@ import {
 	findPipeline,
 	foldJournal,
 	listPipelines,
+	PIPELINE_FILE_SUFFIX,
 	PIPELINE_RUNS_DIR,
 	type PipelineDefinition,
 	pipelineSlug,
+	pipelinesNaming,
 	pipelineToTemplate,
 	readJournal,
 	rejectPipeline,
+	renamePipeline,
 	savePipeline,
 	validatePipeline,
 } from "../pipelines";
@@ -484,22 +487,33 @@ export function createBoardBackend(options: BoardBackendOptions): BoardBackend {
 	};
 
 	/** The person's edit: saved and approved, as their own edits are. */
-	const save = (
+	const save = async (
 		root: string,
 		slug: string,
 		base: string,
 		definition: unknown,
-	): Outcome => {
+	): Promise<Outcome> => {
 		const checked = validatePipeline(definition);
 		if (!checked.ok || !checked.pipeline)
 			return { ok: false, errors: checked.errors };
-		if (pipelineSlug(checked.pipeline.name) !== slug) {
-			return {
-				ok: false,
-				errors: [
-					`The name gives the file its name: "${checked.pipeline.name}" would be a new file, not this one. Keep the name, or rename the file.`,
-				],
-			};
+		const to = pipelineSlug(checked.pipeline.name);
+		if (to !== slug) {
+			// The name gives the file its name: a new name is a rename.
+			const old = findPipeline(root, slug)?.name ?? slug;
+			const naming = pipelinesNaming(root, old);
+			const answer = await ui.confirm(
+				`Rename ${old} to ${checked.pipeline.name}? Its file becomes ${to}${PIPELINE_FILE_SUFFIX} and keeps its versions; its earlier runs keep the old name.${
+					naming.length > 0
+						? ` ${naming.join(", ")} still name${naming.length === 1 ? "s" : ""} ${old} (onFailure or a pipeline step): change ${naming.length === 1 ? "it" : "them"} too.`
+						: ""
+				}`,
+				"Rename",
+			);
+			if (answer !== "Rename") return { ok: false };
+			const renamed = renamePipeline(root, slug, checked.pipeline, base);
+			return renamed.ok
+				? { ok: true, pipeline: renamed.file.slug }
+				: { ok: false, errors: renamed.errors };
 		}
 		const saved = savePipeline(root, checked.pipeline, base, { by: "person" });
 		return saved.ok ? { ok: true } : { ok: false, errors: saved.errors };

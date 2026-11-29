@@ -2,7 +2,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { approvePipeline, findPipeline, savePipeline, TaskGraphStore } from "@cline/core"
-import { type BoardEditAction, BoardSlots, draftKey, type RecentBoard, type SavedBoardEntry } from "@cline/taskboard"
+import {
+	type BoardEditAction,
+	BoardSlots,
+	draftKey,
+	type RecentBoard,
+	readApprovals,
+	type SavedBoardEntry,
+} from "@cline/taskboard"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 /**
@@ -15,6 +22,8 @@ const ui = vi.hoisted(() => ({
 	receive: undefined as ((message: unknown) => void) | undefined,
 	posted: [] as unknown[],
 	warning: undefined as string | undefined,
+	/** Every warning (confirm) the panel showed, newest last. */
+	warnings: [] as string[],
 	input: undefined as string | undefined,
 	/** The label the person picks in a quick pick; none: cancelled. */
 	pick: undefined as string | undefined,
@@ -53,7 +62,10 @@ vi.mock("vscode", () => {
 				onDidDispose: event,
 				reveal: () => {},
 			}),
-			showWarningMessage: async () => ui.warning,
+			showWarningMessage: async (text: string) => {
+				ui.warnings.push(text)
+				return ui.warning
+			},
 			showInputBox: async () => ui.input,
 			showQuickPick: async (items: { label: string }[]) => {
 				ui.picks.push(items.map((item) => item.label))
@@ -192,9 +204,12 @@ describe("the board viewer's requests", () => {
 		expect(stale.errors?.join(" ")).toContain("changed since version")
 	})
 
-	it("refuses a save that renames the pipeline, which would write another file", async () => {
+	it("refuses a rename onto a name another pipeline has, and keeps both files", async () => {
 		const first = savePipeline(root, deploy("make up"))
 		if (!first.ok) throw new Error("not saved")
+		const other = savePipeline(root, { ...deploy("make other"), name: "ship" })
+		if (!other.ok) throw new Error("not saved")
+		ui.warning = "Rename"
 		const reply = await request({
 			type: "boardViewer/save",
 			slug: "deploy",
@@ -202,8 +217,9 @@ describe("the board viewer's requests", () => {
 			definition: { ...deploy("make up"), name: "ship" },
 		})
 		expect(reply.ok).toBe(false)
-		expect(reply.errors?.[0]).toContain("would be a new file")
-		expect(existsSync(join(root, ".cerebriline", "pipelines", "ship.pipeline.json"))).toBe(false)
+		expect(reply.errors?.[0]).toContain("ship.pipeline.json exists already")
+		expect(readFileSync(other.file.path, "utf8")).toBe(other.file.text)
+		expect(existsSync(first.file.path)).toBe(true)
 	})
 
 	it("approves only the version the person looked at, and only when they confirm", async () => {
@@ -223,6 +239,36 @@ describe("the board viewer's requests", () => {
 			ok: true,
 		})
 		expect(findPipeline(root, "deploy")?.isApproved).toBe(true)
+	})
+
+	it("renames a pipeline when the person's edit gives it a new name, once confirmed", async () => {
+		const first = savePipeline(root, deploy("make up"), undefined, { by: "person" })
+		if (!first.ok) throw new Error("not saved")
+		savePipeline(root, { name: "notify", nodes: [{ id: "n", type: "pipeline", pipeline: "deploy" }] }, undefined, {
+			by: "person",
+		})
+		const renamed = { ...deploy("make up"), name: "ship it" }
+
+		ui.warning = undefined
+		expect(
+			await request({ type: "boardViewer/save", slug: "deploy", base: first.file.hash, definition: renamed }),
+		).toMatchObject({
+			ok: false,
+		})
+		expect(findPipeline(root, "deploy")).toBeDefined()
+
+		ui.warning = "Rename"
+		const reply = (await request({
+			type: "boardViewer/save",
+			slug: "deploy",
+			base: first.file.hash,
+			definition: renamed,
+		})) as { ok: boolean; pipeline?: string }
+		expect(reply).toMatchObject({ ok: true, pipeline: "ship-it" })
+		expect(existsSync(join(root, ".cerebriline", "pipelines", "deploy.pipeline.json"))).toBe(false)
+		expect(findPipeline(root, "ship it")).toMatchObject({ slug: "ship-it", isApproved: true })
+		expect(readApprovals(root).deploy).toBeUndefined()
+		expect(ui.warnings.at(-1)).toContain("notify still names deploy")
 	})
 
 	it("rejects a proposal back to the approved version", async () => {

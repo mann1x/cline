@@ -7,6 +7,7 @@ import {
 	formatDuration,
 	type ViewerEvent,
 	type ViewerNodeState,
+	type ViewerPipelineDefinition,
 	type ViewerPipelineNode,
 	type ViewerReply,
 	type ViewerRunOp,
@@ -28,6 +29,8 @@ export type InspectorSubject =
 			run?: { id: string; status: string; parent?: string };
 	  }
 	| { kind: "task"; task: ViewerSnapshotTask }
+	/** A pipeline's own fields, with no step selected. */
+	| { kind: "pipeline"; definition: ViewerPipelineDefinition }
 	| { kind: "gate"; spec: string; status: string; task: string };
 
 const MAX_TEXT = 6000;
@@ -70,6 +73,22 @@ const Pair = ({ label, children }: { label: string; children: ReactNode }) => (
 	</>
 );
 
+/** The pipeline's own fields, as the inspector edits them. */
+export interface PipelineFields {
+	name: string;
+	description?: string;
+	wakeOn?: "end" | "failure";
+	onFailure?: string;
+	maxParallel?: number;
+}
+
+/** Editing the pipeline's own fields: applied to the draft, saved with it. */
+export interface PipelineEdit {
+	onApply: (fields: PipelineFields) => void;
+	/** The other pipelines, for onFailure. */
+	pipelines: string[];
+}
+
 /** Editing a pipeline node: its JSON replaces it in the draft. Returns why it did not, or undefined. */
 export interface NodeEdit {
 	onApply: (json: string) => string | undefined;
@@ -102,6 +121,7 @@ export function Inspector({
 	runAction,
 	busy = false,
 	pipelines = [],
+	pipelineEdit,
 }: {
 	subject: InspectorSubject;
 	onOpenRun: (run: string) => void;
@@ -112,8 +132,23 @@ export function Inspector({
 	busy?: boolean;
 	/** The workspace's pipelines a task can be done by (their names). */
 	pipelines?: string[];
+	pipelineEdit?: PipelineEdit;
 }) {
 	switch (subject.kind) {
+		case "pipeline":
+			return (
+				<PipelineInspector
+					definition={subject.definition}
+					edit={pipelineEdit}
+					key={JSON.stringify([
+						subject.definition.name,
+						subject.definition.description,
+						subject.definition.wakeOn,
+						subject.definition.onFailure,
+						subject.definition.maxParallel,
+					])}
+				/>
+			);
 		case "node":
 			return (
 				<NodeInspector
@@ -152,6 +187,175 @@ export function Inspector({
 				</div>
 			);
 	}
+}
+
+/** The pipeline's own fields: what runs it, how a run ends for the conversation. */
+function PipelineInspector({
+	definition,
+	edit,
+}: {
+	definition: ViewerPipelineDefinition;
+	edit?: PipelineEdit;
+}) {
+	const [name, setName] = useState(definition.name);
+	const [description, setDescription] = useState(definition.description ?? "");
+	const [wakeOn, setWakeOn] = useState<"end" | "failure">(
+		definition.wakeOn === "failure" ? "failure" : "end",
+	);
+	const [onFailure, setOnFailure] = useState(definition.onFailure ?? "");
+	const [maxParallel, setMaxParallel] = useState(
+		definition.maxParallel !== undefined ? String(definition.maxParallel) : "",
+	);
+	const inputs = Object.keys(definition.inputs ?? {});
+	const parallel = maxParallel.trim() === "" ? undefined : Number(maxParallel);
+	const parallelBad =
+		parallel !== undefined && !(Number.isInteger(parallel) && parallel >= 1);
+	const fields: PipelineFields = {
+		name: name.trim(),
+		...(description.trim() ? { description: description.trim() } : {}),
+		...(wakeOn === "failure" ? { wakeOn } : {}),
+		...(onFailure ? { onFailure } : {}),
+		...(parallel !== undefined && !parallelBad
+			? { maxParallel: parallel }
+			: {}),
+	};
+	const unchanged =
+		fields.name === definition.name &&
+		(fields.description ?? "") === (definition.description ?? "") &&
+		(fields.wakeOn ?? "end") === (definition.wakeOn ?? "end") &&
+		(fields.onFailure ?? "") === (definition.onFailure ?? "") &&
+		fields.maxParallel === definition.maxParallel;
+	const choices = [
+		...new Set([
+			...(edit?.pipelines ?? []),
+			...(definition.onFailure ? [definition.onFailure] : []),
+		]),
+	];
+	if (!edit) {
+		return (
+			<div>
+				<div className="bv-title">{definition.name}</div>
+				<dl className="bv-kv">
+					{definition.description && (
+						<Pair label="Description">{definition.description}</Pair>
+					)}
+					<Pair label="Wakes the conversation">
+						{definition.wakeOn === "failure"
+							? "only when a run fails"
+							: "when a run ends"}
+					</Pair>
+					<Pair label="On failure">{definition.onFailure ?? "nothing"}</Pair>
+					<Pair label="Steps at once">{definition.maxParallel ?? 4}</Pair>
+					<Pair label="Inputs">
+						{inputs.length ? inputs.join(", ") : "none"}
+					</Pair>
+				</dl>
+			</div>
+		);
+	}
+	return (
+		<form
+			className="bv-form bv-form-stacked"
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (fields.name && !parallelBad) edit.onApply(fields);
+			}}
+		>
+			<div className="bv-title">Pipeline</div>
+			<div className="bv-note">
+				Its own settings. Select a step on the canvas to edit the step.
+			</div>
+			<label
+				className="bv-field-label"
+				title="A new name renames the file when you save"
+			>
+				Name
+				<input
+					aria-label="Pipeline name"
+					className="bv-input"
+					onChange={(event) => setName(event.target.value)}
+					value={name}
+				/>
+			</label>
+			<label className="bv-field-label">
+				Description
+				<textarea
+					aria-label="Pipeline description"
+					className="bv-input bv-textarea"
+					onChange={(event) => setDescription(event.target.value)}
+					placeholder="What it does, for the person and the model"
+					rows={3}
+					value={description}
+				/>
+			</label>
+			<label
+				className="bv-field-label"
+				title="A run that ends while its conversation is idle gives the model a turn with the outcome (wakeOn)"
+			>
+				Wake the conversation
+				<select
+					aria-label="Wake the conversation"
+					className="bv-input"
+					onChange={(event) =>
+						setWakeOn(event.target.value === "failure" ? "failure" : "end")
+					}
+					value={wakeOn}
+				>
+					<option value="end">When a run ends</option>
+					<option value="failure">Only when a run fails</option>
+				</select>
+			</label>
+			<label
+				className="bv-field-label"
+				title="A pipeline started when a run of this one fails, with the inputs run, pipeline, node and error (onFailure)"
+			>
+				On failure, run
+				<select
+					aria-label="On failure, run"
+					className="bv-input"
+					onChange={(event) => setOnFailure(event.target.value)}
+					value={onFailure}
+				>
+					<option value="">Nothing</option>
+					{choices.map((choice) => (
+						<option key={choice} value={choice}>
+							{choice}
+						</option>
+					))}
+				</select>
+			</label>
+			<label
+				className="bv-field-label"
+				title="At most this many steps run at once (maxParallel)"
+			>
+				Steps at once
+				<input
+					aria-label="Steps at once"
+					className="bv-input"
+					inputMode="numeric"
+					onChange={(event) => setMaxParallel(event.target.value)}
+					placeholder="4"
+					value={maxParallel}
+				/>
+			</label>
+			{parallelBad && (
+				<div className="bv-error">
+					A whole number of at least 1, or empty for 4.
+				</div>
+			)}
+			<div className="bv-note">
+				Inputs: {inputs.length ? inputs.join(", ") : "none"}. Edit them in
+				Definition.
+			</div>
+			<button
+				className="bv-button bv-primary"
+				disabled={unchanged || !fields.name || parallelBad}
+				type="submit"
+			>
+				Apply to the draft
+			</button>
+		</form>
+	);
 }
 
 function NodeEditor({
