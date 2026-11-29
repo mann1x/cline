@@ -272,26 +272,57 @@ describe("telegram bot username resolution", () => {
 		expect(__test__.readTelegramBotId("not-a-token")).toBeUndefined();
 	});
 
-	it("uses the configured username without calling Telegram", async () => {
-		const fetchImpl = vi.fn(async () => {
-			throw new Error("unexpected fetch");
-		});
-
+	it("checks the configured username against the token's bot, and refuses another bot", async () => {
+		const options = {
+			botToken: "123:test",
+			botUsername: "@configured_bot",
+			cwd: "/tmp/work",
+			mode: "act" as const,
+			interactive: true,
+			enableTools: true,
+			rpcAddress: "127.0.0.1:0",
+		};
+		const answer = (username: string) =>
+			vi.fn(
+				async () =>
+					new Response(JSON.stringify({ ok: true, result: { username } })),
+			);
 		await expect(
-			__test__.resolveTelegramBotUsername(
-				{
-					botToken: "123:test",
-					botUsername: "@configured_bot",
-					cwd: "/tmp/work",
-					mode: "act",
-					interactive: true,
-					enableTools: true,
-					rpcAddress: "127.0.0.1:0",
-				},
-				fetchImpl,
-			),
+			__test__.resolveTelegramBotUsername(options, answer("Configured_Bot")),
 		).resolves.toBe("configured_bot");
-		expect(fetchImpl).not.toHaveBeenCalled();
+		// pandorum, 2026-11-29: the Hermes bot's token under our bot's name.
+		await expect(
+			__test__.resolveTelegramBotUsername(options, answer("mannix_omv_bot")),
+		).rejects.toThrow(
+			"This token belongs to @mannix_omv_bot, not @configured_bot. Refusing to poll another bot",
+		);
+	});
+
+	it("registers the commands /help lists as the bot's menu", async () => {
+		const fetchImpl = vi.fn(async () => new Response("{}"));
+		await __test__.registerTelegramCommandMenu(
+			"123:test",
+			fetchImpl,
+			"https://t",
+		);
+		const [url, init] = fetchImpl.mock.calls[0] as unknown as [
+			string,
+			RequestInit,
+		];
+		expect(url).toBe("https://t/bot123:test/setMyCommands");
+		const { commands } = JSON.parse(String(init.body)) as {
+			commands: { command: string; description: string }[];
+		};
+		expect(commands[0]).toEqual({
+			command: "sessions",
+			description: "List the conversations on this machine",
+		});
+		expect(commands.find((entry) => entry.command === "use")?.description).toBe(
+			"<n|id> · Continue a listed conversation here",
+		);
+		expect(
+			commands.every((entry) => /^[a-z0-9_]{1,32}$/.test(entry.command)),
+		).toBe(true);
 	});
 
 	it("fetches the username from Telegram getMe when omitted", async () => {

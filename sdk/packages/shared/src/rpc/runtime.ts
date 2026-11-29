@@ -48,6 +48,14 @@ export interface ChatStartSessionRequest extends ChatRuntimeConfig {
 	model: string;
 	source?: string;
 	interactive?: boolean;
+	/** The endpoint, for everything that asks the server a question. */
+	baseUrl?: string;
+	/**
+	 * Provider settings laid over the stored entry (core's
+	 * `CoreSessionConfig.providerSettingsOverlay`): what a named profile says
+	 * about the window, the sampler and the rest.
+	 */
+	providerSettingsOverlay?: Record<string, unknown>;
 }
 
 export interface ChatStartSessionArtifacts {

@@ -221,9 +221,19 @@ function readStoredProviderSettings(
 	config: CoreSessionConfig,
 	providerSettingsManager: ProviderSettingsManager,
 ): ProviderSettings | undefined {
-	return config.storedProviderSettings === "ignore"
-		? undefined
-		: providerSettingsManager.getProviderSettings(config.providerId);
+	if (config.storedProviderSettings === "ignore") {
+		return undefined;
+	}
+	const stored = providerSettingsManager.getProviderSettings(config.providerId);
+	const overlay = config.providerSettingsOverlay;
+	if (!overlay || typeof overlay !== "object" || Array.isArray(overlay)) {
+		return stored;
+	}
+	return {
+		...(stored ?? {}),
+		...(overlay as Partial<ProviderSettings>),
+		provider: config.providerId,
+	} as ProviderSettings;
 }
 
 function buildProviderConfig(

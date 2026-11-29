@@ -10,7 +10,7 @@ import { isUnusableSessionError } from "@cline/core";
 import type { GeneratedMedia } from "@cline/shared";
 import type { SentMessage, Thread } from "chat";
 import type { CliLoggerAdapter } from "../logging/adapter";
-import { buildUserInputMessage, resolveSystemPrompt } from "../runtime/prompt";
+import { buildUserInputMessage } from "../runtime/prompt";
 import {
 	type ChatCommandHost,
 	type ChatCommandState,
@@ -28,10 +28,16 @@ import {
 	truncateConnectorText,
 } from "./runtime-turn";
 import {
+	describeBinding,
+	formatSessionListing,
+	pickListedSession,
+} from "./session-directory";
+import {
 	buildThreadStartRequest,
 	clearSession,
 	forgetThreadSession,
 	getOrCreateSessionId,
+	resolveConnectorSystemPrompt,
 } from "./session-runtime";
 import {
 	type ConnectorMuteTarget,
@@ -650,10 +656,10 @@ export async function handleConnectorUserTurn<
 					input.bindingsPath,
 					input.baseStartRequest,
 				);
-				const systemPrompt = await resolveSystemPrompt({
+				const systemPrompt = await resolveConnectorSystemPrompt({
 					cwd: next.cwd,
+					base: input.baseStartRequest,
 					explicitSystemPrompt: input.explicitSystemPrompt,
-					providerId: input.baseStartRequest.provider,
 					rules: input.systemRules,
 				});
 				const nextState = {
@@ -886,6 +892,96 @@ export async function handleConnectorUserTurn<
 					`muted=${threadMuted ? "true" : "false"}`,
 					`cwd=${effectiveCurrent.cwd || input.baseStartRequest.cwd}`,
 					`workspaceRoot=${effectiveCurrent.workspaceRoot || input.baseStartRequest.workspaceRoot}`,
+				].join("\n");
+			},
+			listSessions: async () => {
+				const current = await loadThreadState(
+					input.thread,
+					input.bindingsPath,
+					input.baseStartRequest,
+				);
+				const rows = await input.client.listSessions({ limit: 100 });
+				return formatSessionListing(
+					rows,
+					current.sessionId?.trim(),
+					Date.now(),
+				);
+			},
+			useSession: async (reference) => {
+				const rows = await input.client.listSessions({ limit: 100 });
+				const picked = pickListedSession(rows, reference);
+				if ("error" in picked) {
+					return picked.error;
+				}
+				const current = await loadThreadState(
+					input.thread,
+					input.bindingsPath,
+					input.baseStartRequest,
+				);
+				// Rebinding leaves the conversation this chat was in running: it
+				// stays on the hub and /use takes it back.
+				const cwd =
+					picked.session.cwd?.trim() ||
+					picked.session.workspaceRoot?.trim() ||
+					current.cwd;
+				await persistMergedThreadState(
+					input.thread,
+					input.bindingsPath,
+					{
+						...current,
+						sessionId: picked.session.sessionId,
+						...(cwd ? { cwd } : {}),
+						...(picked.session.workspaceRoot?.trim()
+							? { workspaceRoot: picked.session.workspaceRoot.trim() }
+							: {}),
+					} as TState,
+					input.errorLabel,
+				);
+				input.logger.core.log("Connector thread bound to a listed session", {
+					transport: input.transport,
+					threadId: input.thread.id,
+					sessionId: picked.session.sessionId,
+				});
+				return describeBinding(picked.session);
+			},
+			status: async () => {
+				const current = await loadThreadState(
+					input.thread,
+					input.bindingsPath,
+					input.baseStartRequest,
+				);
+				const effectiveCurrent = applyForcedToolDisable(
+					current,
+					input.forceDisableTools,
+				);
+				const sessionId = current.sessionId?.trim();
+				const row = sessionId
+					? await input.client.getSession(sessionId).catch(() => undefined)
+					: undefined;
+				const base = input.baseStartRequest;
+				const readOnly = base.toolPolicies?.["*"]?.enabled === false;
+				const autoApprove =
+					effectiveCurrent.autoApproveTools ?? base.autoApproveTools === true;
+				const provider =
+					typeof row?.metadata?.provider === "string"
+						? row.metadata.provider
+						: base.provider;
+				const model =
+					typeof row?.metadata?.model === "string"
+						? row.metadata.model
+						: base.model;
+				const title =
+					typeof row?.metadata?.title === "string"
+						? row.metadata.title
+						: undefined;
+				return [
+					`model: ${provider} / ${model}`,
+					`approvals: ${readOnly ? "read-only" : autoApprove ? "auto (yolo on)" : "ask"}`,
+					`tools: ${effectiveCurrent.enableTools === false ? "off" : "on"}`,
+					`folder: ${effectiveCurrent.cwd || base.cwd || base.workspaceRoot}`,
+					sessionId
+						? `conversation: ${title ? `"${title}" · ` : ""}${row?.status ?? "not on the hub"}`
+						: "conversation: none yet; your next message starts one",
 				].join("\n");
 			},
 			schedule: {

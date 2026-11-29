@@ -46,6 +46,10 @@ export type ConnectTelegramOptions = {
 	enableTools: boolean;
 	rpcAddress: string;
 	hookCommand?: string;
+	/** A saved profile to run on; unset runs the extension's model for `mode`. */
+	profile?: string;
+	/** How chat-started sessions treat tool calls; `ask` when unset. */
+	approvals?: "ask" | "auto" | "read-only";
 };
 
 export type TelegramConnectorState = {

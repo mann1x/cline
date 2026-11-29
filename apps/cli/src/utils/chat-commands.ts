@@ -48,6 +48,13 @@ export type ChatCommandContext = {
 		input: MuteCommandInput,
 	) => Promise<string | undefined> | string | undefined;
 	describe?: () => Promise<string> | string;
+	/** The conversations on this machine's hub, numbered as `/use` takes them. */
+	listSessions?: () => Promise<string> | string;
+	/** Bind this chat to a listed conversation, by number or id. */
+	useSession?: (reference: string) => Promise<string> | string;
+	/** The bound conversation: model, profile, approvals, folder, state. */
+	status?: () => Promise<string> | string;
+
 	fork?: () =>
 		| Promise<ForkSessionResult | undefined>
 		| ForkSessionResult
@@ -274,27 +281,78 @@ function usage(text: string): string {
 	return `Usage: ${text}`;
 }
 
+/**
+ * The commands a chat offers, in menu order. Telegram's `/` menu and `/help`
+ * are both built from this list, so the two cannot disagree.
+ */
+export const CONNECTOR_MENU_COMMANDS: ReadonlyArray<{
+	command: string;
+	description: string;
+	usage?: string;
+}> = [
+	{
+		command: "sessions",
+		description: "List the conversations on this machine",
+	},
+	{
+		command: "use",
+		usage: "<n|id>",
+		description: "Continue a listed conversation here",
+	},
+	{
+		command: "new",
+		usage: "[folder]",
+		description: "Start a fresh conversation (in a folder)",
+	},
+	{
+		command: "status",
+		description: "Model, profile, approvals and folder of this chat",
+	},
+	{ command: "abort", description: "Stop the current task" },
+	{ command: "cwd", usage: "<path>", description: "Change the working folder" },
+	{
+		command: "tools",
+		usage: "[on|off|toggle]",
+		description: "Allow file and shell tools",
+	},
+	{
+		command: "yolo",
+		usage: "[on|off|toggle]",
+		description: "Approve tool calls without asking",
+	},
+	{
+		command: "schedule",
+		usage: "create/list/trigger/delete",
+		description: "Scheduled runs",
+	},
+	{ command: "whereami", description: "Thread and delivery details" },
+	{
+		command: "mute",
+		usage: "[target]",
+		description: "Ignore this chat until /unmute",
+	},
+	{
+		command: "unmute",
+		usage: "[target]",
+		description: "Listen to this chat again",
+	},
+	{ command: "help", description: "Show the commands" },
+	{ command: "exit", description: "Stop this connector" },
+];
+
 function formatHelp(state: ChatCommandState): string {
 	return [
-		"Cline connector commands:",
-		"/help or /start - show this help",
-		"/new or /clear - start a fresh session",
-		"/whereami - show thread, cwd, tools, and yolo state",
-		"/tools [on|off|toggle] - allow repo/file/shell tools",
-		"/yolo [on|off|toggle] - auto-approve tool use",
-		"/cwd <path> - change working directory",
-		"/schedule create/list/trigger/delete - manage scheduled workflows",
-		"/abort - stop the current task",
-		"/mute [target] - ignore this thread or target until /unmute",
-		"/unmute [target] - resume processing this thread or target",
-		"/exit - stop this connector",
+		"Commands:",
+		...CONNECTOR_MENU_COMMANDS.map(
+			(entry) =>
+				`/${entry.command}${entry.usage ? ` ${entry.usage}` : ""} - ${entry.description}`,
+		),
 		"",
-		`Current state: tools=${state.enableTools ? "on" : "off"}, yolo=${state.autoApproveTools ? "on" : "off"}, muted=${state.threadMuted ? "true" : "false"}`,
+		`This chat: tools=${state.enableTools ? "on" : "off"}, yolo=${state.autoApproveTools ? "on" : "off"}, muted=${state.threadMuted ? "true" : "false"}`,
 		state.toolsLocked
 			? "Tool controls are locked because this connector was started with --no-tools."
 			: undefined,
 		"Send normal text to ask a question or assign a task.",
-		"When tools are on, I can inspect files, edit code, run commands/tests, and help prepare PRs.",
 	]
 		.filter((line): line is string => line !== undefined)
 		.join("\n");
@@ -315,9 +373,62 @@ function createDefaultChatCommandHost(): ChatCommandHost {
 		.register("command", {
 			names: ["/clear", "/new"],
 			isAvailable: (context) => typeof context.reset === "function",
-			run: async (_parsed, context) => {
+			run: async ({ trimmed, state }, context) => {
+				const path = trimmed.replace(/^\S+\s*/, "").trim();
+				if (path) {
+					// A conversation in another folder, hosted by the hub: no VS
+					// Code window needed. The folder change ends the old binding.
+					const nextCwd = resolve(state.cwd, path);
+					const fileStat = await stat(nextCwd).catch(() => undefined);
+					if (!fileStat?.isDirectory()) {
+						await context.reply(`Not a folder: ${nextCwd}`);
+						return;
+					}
+					await context.setState({
+						...state,
+						cwd: nextCwd,
+						workspaceRoot: resolveWorkspaceRoot(nextCwd),
+					});
+					await context.reset?.();
+					await context.reply(
+						`Started a fresh conversation in ${nextCwd}. Your next message begins it.`,
+					);
+					return;
+				}
 				await context.reset?.();
 				await context.reply("Started a fresh session.");
+			},
+		})
+		.register("command", {
+			names: ["/sessions"],
+			isAvailable: (context) => typeof context.listSessions === "function",
+			run: async (_parsed, context) => {
+				const listing = await context.listSessions?.();
+				if (listing) {
+					await context.reply(listing);
+				}
+			},
+		})
+		.register("command", {
+			names: ["/use"],
+			isAvailable: (context) => typeof context.useSession === "function",
+			run: async ({ args }, context) => {
+				const reference = args.join(" ").trim();
+				if (!reference) {
+					await context.reply(usage("/use <n|id> (numbers from /sessions)"));
+					return;
+				}
+				await context.reply(await context.useSession!(reference));
+			},
+		})
+		.register("command", {
+			names: ["/status"],
+			isAvailable: (context) => typeof context.status === "function",
+			run: async (_parsed, context) => {
+				const status = await context.status?.();
+				if (status) {
+					await context.reply(status);
+				}
 			},
 		})
 		.register("command", {

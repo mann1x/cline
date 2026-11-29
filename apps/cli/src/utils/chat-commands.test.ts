@@ -31,22 +31,89 @@ describe("chat commands", () => {
 
 			expect(handled).toBe(true);
 			expect(reply).toHaveBeenCalledWith(
-				expect.stringContaining("Cline connector commands:"),
+				expect.stringContaining("Commands:\n/sessions"),
 			);
 			expect(reply).toHaveBeenCalledWith(
-				expect.stringContaining("Current state: tools=on, yolo=off"),
+				expect.stringContaining("This chat: tools=on, yolo=off"),
 			);
 			expect(reply).toHaveBeenCalledWith(
 				expect.stringContaining(
-					"/schedule create/list/trigger/delete - manage scheduled workflows",
+					"/use <n|id> - Continue a listed conversation here",
 				),
 			);
 			expect(reply).toHaveBeenCalledWith(
 				expect.stringContaining(
-					"When tools are on, I can inspect files, edit code, run commands/tests, and help prepare PRs.",
+					"/schedule create/list/trigger/delete - Scheduled runs",
 				),
 			);
 		}
+	});
+
+	it("lists conversations, binds one, and reports the chat's status", async () => {
+		const reply = vi.fn(async () => undefined);
+		const useSession = vi.fn(async (ref: string) => `bound ${ref}`);
+		const context = {
+			enabled: true,
+			getState: async () => ({
+				enableTools: true,
+				autoApproveTools: false,
+				cwd: "/tmp",
+				workspaceRoot: "/tmp",
+			}),
+			setState: async () => undefined,
+			reply,
+			listSessions: async () => "Conversations:\n1. idle",
+			useSession,
+			status: async () => "model: xollama / v6",
+		};
+		expect(await maybeHandleChatCommand("/sessions", context)).toBe(true);
+		expect(reply).toHaveBeenLastCalledWith("Conversations:\n1. idle");
+		expect(await maybeHandleChatCommand("/use 2", context)).toBe(true);
+		expect(useSession).toHaveBeenCalledWith("2");
+		expect(reply).toHaveBeenLastCalledWith("bound 2");
+		expect(await maybeHandleChatCommand("/use", context)).toBe(true);
+		expect(useSession).toHaveBeenCalledTimes(1);
+		expect(reply).toHaveBeenLastCalledWith(
+			expect.stringMatching(/\/use <n\|id>/),
+		);
+		expect(await maybeHandleChatCommand("/status", context)).toBe(true);
+		expect(reply).toHaveBeenLastCalledWith("model: xollama / v6");
+	});
+
+	it("/new <folder> moves the chat to that folder and starts afresh", async () => {
+		const reply = vi.fn(async () => undefined);
+		const setState = vi.fn(async () => undefined);
+		const reset = vi.fn(async () => undefined);
+		const { mkdtemp } = await import("node:fs/promises");
+		const { tmpdir } = await import("node:os");
+		const { join } = await import("node:path");
+		const folder = await mkdtemp(join(tmpdir(), "chat-new-"));
+		const context = {
+			enabled: true,
+			getState: async () => ({
+				enableTools: true,
+				autoApproveTools: false,
+				cwd: "/",
+				workspaceRoot: "/",
+			}),
+			setState,
+			reset,
+			reply,
+		};
+		expect(await maybeHandleChatCommand(`/new ${folder}`, context)).toBe(true);
+		expect(setState).toHaveBeenCalledWith(
+			expect.objectContaining({ cwd: folder }),
+		);
+		expect(reset).toHaveBeenCalledTimes(1);
+		expect(reply).toHaveBeenLastCalledWith(
+			`Started a fresh conversation in ${folder}. Your next message begins it.`,
+		);
+		await maybeHandleChatCommand(`/new ${folder}/missing`, context);
+		expect(reply).toHaveBeenLastCalledWith(`Not a folder: ${folder}/missing`);
+		expect(reset).toHaveBeenCalledTimes(1);
+		await maybeHandleChatCommand("/new", context);
+		expect(reset).toHaveBeenCalledTimes(2);
+		expect(setState).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not handle bot-suffixed commands addressed to another bot", async () => {
@@ -90,7 +157,7 @@ describe("chat commands", () => {
 
 		expect(await maybeHandleChatCommand("/help@clinebot", context)).toBe(true);
 		expect(reply).toHaveBeenCalledWith(
-			expect.stringContaining("Cline connector commands:"),
+			expect.stringContaining("Commands:\n/sessions"),
 		);
 	});
 

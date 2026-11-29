@@ -1,4 +1,3 @@
-import { homedir } from "node:os";
 import { join } from "node:path";
 import {
 	describeResolvedPromptTemplate,
@@ -10,6 +9,7 @@ import {
 	isOllamaNativeProvider,
 	type RenderedPromptTemplate,
 } from "@cline/shared";
+import { resolveClineDataDir } from "@cline/shared/storage";
 
 /**
  * Which prompt template this CLI session is on.
@@ -31,11 +31,10 @@ import {
 
 /** `<data dir>/templates`, matching the extension's own resolution. */
 function resolveGlobalTemplateDirectory(): string {
-	const explicit = process.env.CLINE_DATA_DIR?.trim();
-	const dataDir =
-		explicit ||
-		join(process.env.CLINE_DIR?.trim() || join(homedir(), ".cline"), "data");
-	return join(dataDir, PROMPT_TEMPLATES_DIRECTORY_NAME);
+	// The shared resolver: CEREBRILINE_DIR, `~/.cerebriline` before `~/.cline`.
+	// This read CLINE_DIR and `~/.cline` only, so on a machine whose data lives
+	// in `~/.cerebriline` (pandorum) the CLI never saw the user's templates.
+	return join(resolveClineDataDir(), PROMPT_TEMPLATES_DIRECTORY_NAME);
 }
 
 /** `<workspace>/.clinerules/templates`, committed with the project. */

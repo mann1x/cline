@@ -43,6 +43,12 @@ export interface HubSessionRow {
 	status?: string;
 	metadata?: Record<string, unknown>;
 	messagesPath?: string;
+	workspaceRoot?: string;
+	cwd?: string;
+	/** Epoch millis. */
+	createdAt?: number;
+	/** Epoch millis. */
+	updatedAt?: number;
 }
 
 export interface HubStreamEvent {
@@ -115,6 +121,18 @@ function extractSessionRow(
 				? metadata.messagesPath
 				: undefined,
 		metadata,
+		...(typeof session.workspaceRoot === "string"
+			? { workspaceRoot: session.workspaceRoot }
+			: {}),
+		...(typeof session.cwd === "string" ? { cwd: session.cwd } : {}),
+		...(typeof session.createdAt === "number" &&
+		Number.isFinite(session.createdAt)
+			? { createdAt: session.createdAt }
+			: {}),
+		...(typeof session.updatedAt === "number" &&
+		Number.isFinite(session.updatedAt)
+			? { updatedAt: session.updatedAt }
+			: {}),
 	};
 }
 
@@ -338,6 +356,10 @@ export class HubSessionClient {
 				workspaceRoot: request.workspaceRoot,
 				systemPrompt: request.systemPrompt ?? "",
 				mode: request.mode ?? "act",
+				...(request.baseUrl ? { baseUrl: request.baseUrl } : {}),
+				...(request.providerSettingsOverlay
+					? { providerSettingsOverlay: request.providerSettingsOverlay }
+					: {}),
 				rules: request.rules,
 				maxIterations: request.maxIterations,
 				timeoutSeconds: request.timeoutSeconds,

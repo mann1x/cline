@@ -19,6 +19,8 @@ vi.mock("@cline/core", async () => {
 		await vi.importActual<typeof import("@cline/core")>("@cline/core");
 	return {
 		...actual,
+		// No server in a unit test: the /api/show primer answers nothing.
+		primeDeclaredNumCtx: vi.fn(async () => undefined),
 		ProviderSettingsManager: class {
 			getLastUsedProviderSettings(options?: unknown) {
 				return mockGetLastUsedProviderSettings(options);
@@ -62,6 +64,15 @@ vi.mock("../commands/auth", async () => {
 	};
 });
 
+// Hermetic: never this machine's own extension state.
+vi.mock("./session-profile", async () => {
+	const actual =
+		await vi.importActual<typeof import("./session-profile")>(
+			"./session-profile",
+		);
+	return { ...actual, readExtensionGlobalState: () => undefined };
+});
+
 import {
 	buildConnectorStartRequest,
 	buildThreadStartRequest,
@@ -76,6 +87,71 @@ describe("buildConnectorStartRequest", () => {
 	afterEach(() => {
 		vi.clearAllMocks();
 		delete process.env.OPENROUTER_API_KEY;
+	});
+
+	it("runs the extension's Act model with its profile's settings, and asks for tools", async () => {
+		// pandorum, 2026-11-29: the connector ran the provider that last wrote
+		// providers.json (ollama, the escalation profile's cloud model).
+		mockGetLastUsedProviderSettings.mockReturnValue({ provider: "ollama" });
+		mockGetProviderSettings.mockImplementation((id: string) =>
+			id === "xollama"
+				? { provider: "xollama", baseUrl: "http://pandorum:22434" }
+				: { provider: "ollama", model: "glm-5.3-flash:cloud" },
+		);
+		mockGetProviderCollection.mockReturnValue({ provider: { env: [] } });
+		mockResolveSystemPrompt.mockResolvedValue("system");
+		const log = vi.fn();
+		const request = await buildConnectorStartRequest({
+			options: { cwd: "/w", mode: "act", enableTools: true, apiKey: "k" },
+			io: { writeln: vi.fn(), writeErr: vi.fn() },
+			loggerConfig: { enabled: false, level: "info", destination: "stdout" },
+			systemRules: "Rules",
+			log,
+			readGlobalState: () => ({
+				actModeApiProvider: "xollama",
+				actModeApiModelId: "omnimerge-v6",
+				apiConfigurationProfiles: JSON.stringify([
+					{
+						name: "pandorumx - v6",
+						updatedAt: 1,
+						snapshot: {
+							mode: { apiProvider: "xollama", apiModelId: "omnimerge-v6" },
+							providerConfig: { contextWindow: 96000 },
+						},
+					},
+				]),
+				activeApiConfigurationProfile: JSON.stringify({
+					act: "pandorumx - v6",
+				}),
+			}),
+		});
+		expect(request).toMatchObject({
+			provider: "xollama",
+			model: "omnimerge-v6",
+			baseUrl: "http://pandorum:22434",
+			providerSettingsOverlay: { contextWindow: 96000 },
+			autoApproveTools: false,
+			toolPolicies: { "*": { autoApprove: false } },
+		});
+		expect(log).toHaveBeenCalledWith(
+			expect.stringContaining(
+				'xollama / omnimerge-v6 (act profile "pandorumx - v6"), approvals ask',
+			),
+		);
+		await expect(
+			buildConnectorStartRequest({
+				options: {
+					cwd: "/w",
+					mode: "act",
+					enableTools: true,
+					provider: "ollama",
+					profile: "pandorumx - v6",
+				},
+				io: { writeln: vi.fn(), writeErr: vi.fn() },
+				loggerConfig: { enabled: false, level: "info", destination: "stdout" },
+				systemRules: "Rules",
+			}),
+		).rejects.toThrow(/--profile or --provider, not both/);
 	});
 
 	it("falls back to provider env vars when persisted settings have no api key", async () => {
@@ -247,6 +323,28 @@ describe("buildThreadStartRequest", () => {
 		).toBe(false);
 	});
 
+	it("follows /yolo with the policies, except on a read-only connector", () => {
+		const ask = { ...base, toolPolicies: { "*": { autoApprove: false } } };
+		expect(buildThreadStartRequest(ask, {}).toolPolicies).toEqual({
+			"*": { autoApprove: false },
+		});
+		expect(
+			buildThreadStartRequest(ask, { autoApproveTools: true }).toolPolicies,
+		).toEqual({ "*": { autoApprove: true } });
+		const readOnly = {
+			...base,
+			toolPolicies: {
+				"*": { enabled: false, autoApprove: false },
+				read_files: { enabled: true, autoApprove: true },
+			},
+		};
+		const yolo = buildThreadStartRequest(readOnly, { autoApproveTools: true });
+		expect(yolo.toolPolicies).toEqual(readOnly.toolPolicies);
+		expect(yolo.autoApproveTools).toBe(false);
+		// No policies on the base (another host): left to autoApproveTools.
+		expect(buildThreadStartRequest(base, {}).toolPolicies).toBeUndefined();
+	});
+
 	it("CLINE_TEAMMATES=1 on the connector process opts its threads in", async () => {
 		mockGetLastUsedProviderSettings.mockReturnValue({ provider: "anthropic" });
 		mockGetProviderSettings.mockReturnValue({ provider: "anthropic" });
@@ -258,6 +356,7 @@ describe("buildThreadStartRequest", () => {
 				io: { writeln: vi.fn(), writeErr: vi.fn() },
 				loggerConfig: { enabled: false, level: "info", destination: "stdout" },
 				systemRules: "Rules",
+				readGlobalState: () => undefined,
 			});
 		const previous = process.env.CLINE_TEAMMATES;
 		try {

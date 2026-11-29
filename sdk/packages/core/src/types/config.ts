@@ -991,6 +991,17 @@ export interface CoreSessionConfig
 	 */
 	storedProviderSettings?: "merge" | "ignore";
 	/**
+	 * Provider settings laid over the stored entry, field by field, before the
+	 * session resolves anything from it: the window, the sampler, the base URL,
+	 * the output budget. A host that runs a session on a named profile passes
+	 * the profile's entry here, so that profile, not whichever one last wrote
+	 * providers.json, decides those numbers. Fields it does not carry still
+	 * come from the stored entry (the API key, for one: profiles hold none).
+	 * Ignored with `storedProviderSettings: "ignore"`, which wants nothing
+	 * stored at all.
+	 */
+	providerSettingsOverlay?: Record<string, unknown>;
+	/**
 	 * Called once the session's configuration is final, before its first
 	 * request is sent. See `ResolvedSessionConfig`.
 	 *

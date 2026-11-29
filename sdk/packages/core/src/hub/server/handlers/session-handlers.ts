@@ -226,6 +226,38 @@ function stripServerOwnedSessionMetadata(
 	return sanitized;
 }
 
+/**
+ * The tool policies a hub session starts with. Explicit policies win. Without
+ * them, `autoApproveTools` decides both ways: `true` approves every tool, and
+ * `false` asks for every tool. An unlisted tool is enabled and auto-approved
+ * by the agent loop's default, so leaving `false` without a policy approved
+ * everything: a Telegram connector session that said "ask" (pandorum,
+ * 2026-11-29) edited a file without asking. Absent stays absent, for callers
+ * that rely on the loop's default.
+ */
+export function resolveSessionToolPolicies(
+	toolPolicies: unknown,
+	runtimeOptions: Record<string, unknown>,
+): Record<string, { autoApprove?: boolean; enabled?: boolean }> | undefined {
+	if (
+		toolPolicies &&
+		typeof toolPolicies === "object" &&
+		!Array.isArray(toolPolicies)
+	) {
+		return JSON.parse(JSON.stringify(toolPolicies)) as Record<
+			string,
+			{ autoApprove?: boolean; enabled?: boolean }
+		>;
+	}
+	if (runtimeOptions.autoApproveTools === true) {
+		return { "*": { autoApprove: true } };
+	}
+	if (runtimeOptions.autoApproveTools === false) {
+		return { "*": { autoApprove: false } };
+	}
+	return undefined;
+}
+
 export function resolveSessionAutoApproveTools(
 	toolPolicies: unknown,
 	runtimeOptions: Record<string, unknown>,
@@ -481,17 +513,10 @@ export async function handleSessionCreate(
 				sessionConfig?.teamName ??
 				(typeof metadata.teamName === "string" ? metadata.teamName : undefined),
 		},
-		toolPolicies:
-			payload.toolPolicies &&
-			typeof payload.toolPolicies === "object" &&
-			!Array.isArray(payload.toolPolicies)
-				? (JSON.parse(JSON.stringify(payload.toolPolicies)) as Record<
-						string,
-						{ autoApprove?: boolean; enabled?: boolean }
-					>)
-				: runtimeOptions.autoApproveTools === true
-					? { "*": { autoApprove: true } }
-					: undefined,
+		toolPolicies: resolveSessionToolPolicies(
+			payload.toolPolicies,
+			runtimeOptions,
+		),
 	});
 	logHubMessage("info", "session.create.start_session.end", {
 		...baseLogContext,
@@ -771,17 +796,10 @@ export async function handleSessionRestore(
 								? metadata.teamName
 								: undefined),
 					},
-					toolPolicies:
-						payload.toolPolicies &&
-						typeof payload.toolPolicies === "object" &&
-						!Array.isArray(payload.toolPolicies)
-							? (JSON.parse(JSON.stringify(payload.toolPolicies)) as Record<
-									string,
-									{ autoApprove?: boolean; enabled?: boolean }
-								>)
-							: runtimeOptions.autoApproveTools === true
-								? { "*": { autoApprove: true } }
-								: undefined,
+					toolPolicies: resolveSessionToolPolicies(
+						payload.toolPolicies,
+						runtimeOptions,
+					),
 				};
 			},
 			startSession: (startInput) => ctx.sessionHost.startSession(startInput),

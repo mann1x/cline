@@ -12,6 +12,7 @@ import { Chat, ConsoleLogger, type Thread } from "chat";
 import type { Command } from "commander";
 import type { CliLoggerAdapter } from "../../logging/adapter";
 import { createCliLoggerAdapter } from "../../logging/adapter";
+import { CONNECTOR_MENU_COMMANDS } from "../../utils/chat-commands";
 import {
 	ensureCliHubServer,
 	parseHubEndpointOverride,
@@ -31,6 +32,7 @@ import {
 	type PendingConnectorApproval,
 	truncateConnectorText,
 } from "../runtime-turn";
+import { parseConnectorApprovals } from "../session-profile";
 import {
 	buildConnectorStartRequest,
 	readSessionReplyText,
@@ -148,15 +150,60 @@ async function fetchTelegramBotUsername(
 	return username;
 }
 
+/**
+ * The bot this token belongs to, checked against the one configured.
+ *
+ * A configured name used to be taken on trust, and the background child is
+ * always started with one. On pandorum (2026-11-29) a token copied from the
+ * wrong bot started this connector polling Hermes's bot: two pollers on one
+ * token fight over getUpdates, and Hermes spent 17 minutes and all five of its
+ * conflict retries getting its bot back. Telegram is asked every time; a token
+ * for another bot is refused before anything polls.
+ */
 async function resolveTelegramBotUsername(
 	options: ConnectTelegramOptions,
 	fetchImpl?: FetchLike,
 ): Promise<string> {
 	const configured = normalizeTelegramBotUsername(options.botUsername ?? "");
-	if (configured) {
-		return configured;
+	const actual = await fetchTelegramBotUsername(options.botToken, fetchImpl);
+	if (configured && configured.toLowerCase() !== actual.toLowerCase()) {
+		throw new Error(
+			`This token belongs to @${actual}, not @${configured}. Refusing to poll another bot: a second poller on a token takes the first one offline.`,
+		);
 	}
-	return fetchTelegramBotUsername(options.botToken, fetchImpl);
+	return configured || actual;
+}
+
+/**
+ * Puts the commands in the bot's `/` menu (Telegram's setMyCommands), the
+ * list `/help` prints. A bot keeps its menu until it is set again, so this
+ * runs at each start.
+ */
+async function registerTelegramCommandMenu(
+	botToken: string,
+	fetchImpl: FetchLike = fetch,
+	apiBaseUrl = TELEGRAM_API_BASE,
+): Promise<void> {
+	const commands = CONNECTOR_MENU_COMMANDS.map((entry) => ({
+		command: entry.command,
+		description: (entry.usage
+			? `${entry.usage} · ${entry.description}`
+			: entry.description
+		).slice(0, 256),
+	}));
+	const response = await fetchImpl(
+		`${apiBaseUrl}/bot${botToken}/setMyCommands`,
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ commands }),
+		},
+	);
+	if (!response.ok) {
+		throw new Error(
+			`Telegram setMyCommands failed (${response.status} ${response.statusText})`,
+		);
+	}
 }
 
 async function stopSessionsForBot(
@@ -185,6 +232,7 @@ async function buildTelegramStartRequest(
 		io,
 		loggerConfig,
 		systemRules: TELEGRAM_SYSTEM_RULES,
+		log: (message) => io.writeln(message),
 	});
 }
 
@@ -483,6 +531,14 @@ class TelegramConnector extends ConnectorBase<
 				.option("--cwd <path>", "Workspace / cwd for runtime")
 				.option("--mode <act|plan>", "Agent mode", "act")
 				.option("-i, --interactive", "Keep connector in foreground")
+				.option(
+					"--profile <name>",
+					"Saved profile to run on (default: the extension's Act/Plan model)",
+				)
+				.option(
+					"--approvals <ask|auto|read-only>",
+					"Tool calls in chat sessions: ask (default), auto, or read-only",
+				)
 				.option("--no-tools", "Disable tools for Telegram sessions")
 				// Retained so existing invocations and persisted autostart arguments
 				// keep parsing; tools are on unless --no-tools is passed.
@@ -531,6 +587,8 @@ class TelegramConnector extends ConnectorBase<
 			rpcAddress?: string;
 			hookCommand?: string;
 			allowedUserId?: string;
+			profile?: string;
+			approvals?: string;
 		}>();
 		const botUsername =
 			normalizeTelegramBotUsername(opts.botUsername ?? "") ||
@@ -562,6 +620,8 @@ class TelegramConnector extends ConnectorBase<
 			mode: this.parseMode(opts.mode),
 			interactive: Boolean(opts.interactive),
 			enableTools: opts.tools !== false,
+			...(opts.profile?.trim() ? { profile: opts.profile.trim() } : {}),
+			approvals: parseConnectorApprovals(opts.approvals),
 			rpcAddress:
 				opts.rpcAddress?.trim() ||
 				process.env.CLINE_RPC_ADDRESS?.trim() ||
@@ -1084,6 +1144,14 @@ class TelegramConnector extends ConnectorBase<
 		);
 
 		await bot.initialize();
+		await registerTelegramCommandMenu(options.botToken).then(
+			() => loggerAdapter.core.log("Telegram command menu registered"),
+			(error) =>
+				loggerAdapter.core.log("Telegram command menu not registered", {
+					severity: "warn",
+					error: error instanceof Error ? error.message : String(error),
+				}),
+		);
 		const stopTaskUpdateStream =
 			startConnectorTaskUpdateRelay<TelegramThreadState>({
 				client,
@@ -1230,6 +1298,7 @@ export const __test__ = {
 	createTelegramSlashCommandHandler,
 	fetchTelegramBotUsername,
 	readTelegramBotId,
+	registerTelegramCommandMenu,
 	resolveTelegramBotUsername,
 	resolveTelegramParticipant,
 	findBindingForThread: (

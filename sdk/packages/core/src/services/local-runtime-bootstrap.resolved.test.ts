@@ -74,6 +74,26 @@ describe("what a session was built with", () => {
 		);
 	});
 
+	it("lays a profile's entry over the stored one, field by field", async () => {
+		// A connector session on a named profile: its window and sampler, not
+		// whichever profile last wrote providers.json; the stored entry still
+		// supplies what the profile does not carry.
+		const { resolvedConfig, providerConfig } = await bootstrap({
+			providerSettingsOverlay: {
+				contextWindow: 96_000,
+				sampling: { temperature: 0.6 },
+			},
+		}).run;
+		expect(resolvedConfig.contextWindow).toBe(96_000);
+		expect(resolvedConfig.sampling).toEqual({ temperature: 0.6 });
+		expect(providerConfig.baseUrl).toBe("http://stored.test/v1");
+		const ignored = await bootstrap({
+			storedProviderSettings: "ignore",
+			providerSettingsOverlay: { contextWindow: 96_000 },
+		}).run;
+		expect(ignored.resolvedConfig.contextWindow).not.toBe(96_000);
+	});
+
 	it("builds from the host's configuration alone when told to", async () => {
 		const { run, getProviderSettings } = bootstrap({
 			storedProviderSettings: "ignore",

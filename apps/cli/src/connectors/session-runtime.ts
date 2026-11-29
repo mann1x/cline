@@ -4,9 +4,11 @@ import {
 	HubSessionClient,
 	Llms,
 	ProviderSettingsManager,
+	primeDeclaredNumCtx,
 	SqliteSessionStore,
 } from "@cline/core";
-import { CLINE_DEFAULT_MODEL_ID } from "@cline/shared";
+import { CLINE_DEFAULT_MODEL_ID, isOllamaNativeProvider } from "@cline/shared";
+import { resolveClineDataDir } from "@cline/shared/storage";
 import type { Thread } from "chat";
 import {
 	ensureOAuthProviderApiKey,
@@ -16,6 +18,7 @@ import {
 } from "../commands/auth";
 import type { CliLoggerAdapter } from "../logging/adapter";
 import { resolveSystemPrompt } from "../runtime/prompt";
+import { resolveCliPromptTemplate } from "../runtime/prompt-template";
 import { resolveCliSessionMetadata } from "../utils/enterprise";
 import { resolveWorkspaceRoot } from "../utils/helpers";
 import { teammatesRequested } from "../utils/team-command";
@@ -26,6 +29,12 @@ import {
 	readSessionReplyText,
 } from "./common";
 import { dispatchConnectorHook } from "./hooks";
+import {
+	type ConnectorApprovals,
+	connectorToolPolicies,
+	readExtensionGlobalState,
+	resolveConnectorModelChoice,
+} from "./session-profile";
 import {
 	type ConnectorThreadState,
 	loadThreadState,
@@ -56,19 +65,50 @@ export async function buildConnectorStartRequest(input: {
 		systemPrompt?: string;
 		mode: "act" | "plan";
 		enableTools: boolean;
+		/** A saved profile to run on; unset runs what a VS Code window runs. */
+		profile?: string;
+		/** The user's approval policy for this connector; `ask` when unset. */
+		approvals?: ConnectorApprovals;
 	};
 	io: ConnectIo;
 	loggerConfig: RuntimeLoggerConfig;
 	systemRules: string;
 	defaultModel?: string;
+	/** The extension's global state; read from the data directory when unset. */
+	readGlobalState?: () => Record<string, unknown> | undefined;
+	/** Where the session's choice is reported. */
+	log?: (message: string) => void;
 }): Promise<ChatStartSessionRequest> {
 	const providerSettingsManager = new ProviderSettingsManager();
-	const lastUsedProviderSettings =
-		providerSettingsManager.getLastUsedProviderSettings({
-			isClinePassEnabled: true,
-		});
+	const explicitProvider = input.options.provider?.trim();
+	const namedProfile = input.options.profile?.trim();
+	if (explicitProvider && namedProfile) {
+		throw new Error("connect accepts --profile or --provider, not both");
+	}
+	// The extension's choice first: the mode's provider and model, or the named
+	// profile. `--provider` is the CLI user's own word and skips it.
+	const choice = explicitProvider
+		? undefined
+		: resolveConnectorModelChoice({
+				state: (
+					input.readGlobalState ??
+					(() => readExtensionGlobalState(resolveClineDataDir()))
+				)(),
+				mode: input.options.mode,
+				profile: namedProfile,
+				sharedEntry: (id) =>
+					providerSettingsManager.getProviderSettings(
+						normalizeProviderId(id),
+					) as Record<string, unknown> | undefined,
+			});
+	const lastUsedProviderSettings = choice
+		? undefined
+		: providerSettingsManager.getLastUsedProviderSettings({
+				isClinePassEnabled: true,
+			});
 	const provider = normalizeProviderId(
-		input.options.provider?.trim() ||
+		explicitProvider ||
+			choice?.provider ||
 			lastUsedProviderSettings?.provider ||
 			"cline",
 	);
@@ -97,12 +137,7 @@ export async function buildConnectorStartRequest(input: {
 	}
 
 	const cwd = input.options.cwd;
-	const systemPrompt = await resolveSystemPrompt({
-		cwd,
-		explicitSystemPrompt: input.options.systemPrompt,
-		providerId: provider,
-		rules: input.systemRules,
-	});
+	const workspaceRoot = resolveWorkspaceRoot(cwd);
 	// Providers without a bundled catalog (e.g. a local Ollama server that has
 	// not been queried yet) expose a "default" placeholder instead of a model.
 	const providerDefaultModel = (await Llms.getProviderCollection(provider))
@@ -111,17 +146,56 @@ export async function buildConnectorStartRequest(input: {
 		providerDefaultModel && providerDefaultModel !== "default"
 			? providerDefaultModel
 			: undefined;
+	const model =
+		input.options.model?.trim() ||
+		choice?.model ||
+		selectedProviderSettings?.model ||
+		input.defaultModel ||
+		usableProviderDefault ||
+		CLINE_DEFAULT_MODEL_ID;
+	const baseUrl =
+		choice?.baseUrl ||
+		(typeof selectedProviderSettings?.baseUrl === "string"
+			? selectedProviderSettings.baseUrl
+			: undefined);
+
+	// The prompt template a window would use for this model. Its family comes
+	// from the server's /api/show, cached in this process, so ask once first.
+	if (isOllamaNativeProvider(provider)) {
+		await primeDeclaredNumCtx(baseUrl, model, fetch).catch(() => undefined);
+	}
+	const renderedTemplate = resolveCliPromptTemplate({
+		providerId: provider,
+		modelId: model,
+		workspaceRoot,
+		baseUrl,
+		log: input.log,
+		warn: input.log,
+	});
+	const systemPrompt = await resolveSystemPrompt({
+		cwd,
+		explicitSystemPrompt: input.options.systemPrompt,
+		providerId: provider,
+		rules: input.systemRules,
+		mode: input.options.mode,
+		basePrompt: renderedTemplate?.system,
+	});
+	const approvals = input.options.approvals ?? "ask";
+	input.log?.(
+		`[connector] session runs ${provider} / ${model}` +
+			(choice?.profileName
+				? ` (${choice.origin === "profile" ? "profile" : `${input.options.mode} profile`} "${choice.profileName}")`
+				: choice
+					? ` (the extension's ${input.options.mode} model)`
+					: "") +
+			`, approvals ${approvals}`,
+	);
 
 	return {
-		workspaceRoot: resolveWorkspaceRoot(cwd),
+		workspaceRoot,
 		cwd,
 		provider,
-		model:
-			input.options.model?.trim() ||
-			selectedProviderSettings?.model ||
-			input.defaultModel ||
-			usableProviderDefault ||
-			CLINE_DEFAULT_MODEL_ID,
+		model,
 		mode: input.options.mode,
 		apiKey,
 		systemPrompt,
@@ -129,8 +203,41 @@ export async function buildConnectorStartRequest(input: {
 		enableTools: input.options.enableTools,
 		// The CLI's opt-in: `CLINE_TEAMMATES=1` on the connector process.
 		enableTeams: teammatesRequested({}),
-		autoApproveTools: false,
+		autoApproveTools: approvals === "auto",
+		toolPolicies: connectorToolPolicies(approvals),
+		...(baseUrl ? { baseUrl } : {}),
+		...(choice?.providerSettingsOverlay
+			? { providerSettingsOverlay: choice.providerSettingsOverlay }
+			: {}),
 	};
+}
+
+/**
+ * The system prompt for a connector thread in `cwd`, on the start request's
+ * model: the same template the start request was built with. Re-resolving
+ * without it (a `/cwd`, `/tools` or `/yolo` change) put the thread on the
+ * built-in prompt.
+ */
+export async function resolveConnectorSystemPrompt(input: {
+	cwd: string;
+	base: ChatStartSessionRequest;
+	explicitSystemPrompt?: string;
+	rules: string;
+}): Promise<string> {
+	const rendered = resolveCliPromptTemplate({
+		providerId: input.base.provider,
+		modelId: input.base.model,
+		workspaceRoot: resolveWorkspaceRoot(input.cwd),
+		baseUrl: input.base.baseUrl,
+	});
+	return resolveSystemPrompt({
+		cwd: input.cwd,
+		explicitSystemPrompt: input.explicitSystemPrompt,
+		providerId: input.base.provider,
+		rules: input.rules,
+		mode: input.base.mode,
+		basePrompt: rendered?.system,
+	});
 }
 
 export function buildThreadStartRequest<TState extends ConnectorThreadState>(
@@ -138,14 +245,21 @@ export function buildThreadStartRequest<TState extends ConnectorThreadState>(
 	state: TState,
 ): ChatStartSessionRequest {
 	const enableTools = state.enableTools ?? base.enableTools;
+	const autoApproveTools = state.autoApproveTools ?? base.autoApproveTools;
+	// `/yolo` changes the thread's state; the policies follow it. A read-only
+	// connector (the user's setting) stays read-only whatever the chat says.
+	const readOnly = base.toolPolicies?.["*"]?.enabled === false;
 	return {
 		...base,
 		enableTools,
+		...(base.toolPolicies && !readOnly
+			? { toolPolicies: { "*": { autoApprove: autoApproveTools === true } } }
+			: {}),
 		enableSpawn: enableTools,
 		// Teammates are opt-in, as in VS Code and the CLI: tools alone do not
 		// bring the eighteen team tools into every connector request.
 		enableTeams: enableTools !== false && base.enableTeams === true,
-		autoApproveTools: state.autoApproveTools ?? base.autoApproveTools,
+		autoApproveTools: readOnly ? false : autoApproveTools,
 		cwd: state.cwd || base.cwd,
 		workspaceRoot: state.workspaceRoot || base.workspaceRoot,
 		systemPrompt: state.systemPrompt || base.systemPrompt,

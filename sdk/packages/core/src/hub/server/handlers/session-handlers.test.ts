@@ -4,6 +4,7 @@ import {
 	readHubUserContext,
 	readSessionConnectionUpdate,
 	resolveSessionAutoApproveTools,
+	resolveSessionToolPolicies,
 	selectSessionTools,
 } from "./session-handlers";
 
@@ -114,6 +115,38 @@ describe("readSessionConnectionUpdate", () => {
 		expect(updates.reasoningEffort).toBeUndefined();
 		expect(Object.hasOwn(updates, "thinkingBudgetTokens")).toBe(true);
 		expect(updates.thinkingBudgetTokens).toBeUndefined();
+	});
+});
+
+describe("resolveSessionToolPolicies", () => {
+	it("asks for every tool when the session says autoApproveTools false", () => {
+		// pandorum, 2026-11-29: a Telegram connector session (false, no
+		// policies) edited a file without asking, since an unlisted tool is
+		// auto-approved by the agent loop's default.
+		expect(
+			resolveSessionToolPolicies(undefined, { autoApproveTools: false }),
+		).toEqual({
+			"*": { autoApprove: false },
+		});
+	});
+
+	it("approves every tool for true, keeps explicit policies, and leaves absent alone", () => {
+		expect(
+			resolveSessionToolPolicies(undefined, { autoApproveTools: true }),
+		).toEqual({
+			"*": { autoApprove: true },
+		});
+		const explicit = {
+			"*": { autoApprove: false },
+			read_files: { autoApprove: true },
+		};
+		const resolved = resolveSessionToolPolicies(explicit, {
+			autoApproveTools: true,
+		});
+		expect(resolved).toEqual(explicit);
+		expect(resolved).not.toBe(explicit);
+		expect(resolveSessionToolPolicies(undefined, {})).toBeUndefined();
+		expect(resolveSessionToolPolicies(["x"], {})).toBeUndefined();
 	});
 });
 
