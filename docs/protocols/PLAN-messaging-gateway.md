@@ -617,6 +617,34 @@ and a task to @cerebriline_bot.
 
 - **The reboot test** above, last.
 
+## Phase 1 progress
+
+Done (2026-11-29, live on pandorum's spike connector):
+
+- **Authorization fails closed** (4745f9c6de): a hook that cannot run or
+  answer denies. A built-in allowlist is checked in-process; Telegram's
+  `--allowed-user-id id[,id…]` fills it (no more sh/jq/grep hook), and
+  Telegram refuses to start with neither an allowlist nor a hook.
+- **Replies keep their parts apart** (4745f9c6de): a blank line between a
+  turn's assistant messages.
+- **The token stays off command lines and saved arguments** (8ddbce3028):
+  a connector declares its credential flag; `connect` strips it from what it
+  saves or hands to the hub and stores it owner-only per instance, read back
+  by a start without the flag. Checked live: no `cline.exe` command line on
+  pandorum carries the token.
+
+Next, in order:
+
+1. Approvals and `ask_question` as buttons (Telegram inline keyboard), and a
+   409 from Telegram stops the connector instead of fighting for the token.
+2. `connectors.json` and the vault (DPAPI on Windows when it works for the
+   service's logon; the reboot test answers that), with `cline connect`
+   reading it.
+3. The `CerebrilineHub` service from the spike: installer with one UAC
+   prompt, filtered token, HOME, drain on stop, staged runtime, upgrade
+   hand-over; then the Linux unit and the macOS LaunchDaemon.
+4. The Messaging tab in VS Code Settings.
+
 ## Tests
 
 - **Contract tests** on the gateway, independent of platform: one inbound
