@@ -91,10 +91,12 @@ Upstream Cline's own changelog is a separate document and is not reproduced here
 - **Pipelines refuse fields nothing reads.** A field in the wrong place
   (`wakeOn` inside a step) or misspelled (`wakeon`, `deafult`) used to be
   ignored; the check now names it and says where it belongs, so the Board
-  shows it as a problem before Save.
+  shows it as a problem before Save. A file that does not validate can be
+  fixed in the Definition tab's JSON editor, which opens on its text.
 - **Board rail: Boards and Pipelines tabs.** The rail has a pinned
   Boards | Pipelines strip: boards scroll on their own, and pipelines and
-  their runs are together under the other tab. It follows what you open.
+  their runs are together under the other tab, each list keeping its
+  scroll. It follows what you open.
 - **Board: dropdowns follow the theme.** The board picker the Board shows
   when it is narrow, and its other dropdowns, were drawn white on a dark
   theme.

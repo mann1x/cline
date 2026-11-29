@@ -320,14 +320,16 @@ export function BoardViewer({ transport }: BoardViewerProps) {
 			if (!pipeline) return;
 			setNotice(undefined);
 			setDraft((current) => {
+				// A file that does not validate starts its draft from its JSON as it is.
+				const from = pipeline.definition ?? fileDefinition(pipeline.text);
 				const start =
 					current?.slug === pipeline.slug
 						? current
-						: pipeline.definition
+						: from
 							? {
 									slug: pipeline.slug,
 									base: pipeline.hash,
-									definition: pipeline.definition,
+									definition: from,
 								}
 							: undefined;
 				return start
@@ -437,10 +439,11 @@ export function BoardViewer({ transport }: BoardViewerProps) {
 				}
 			: undefined;
 
+	// The JSON is editable even when the file does not validate: that is how it gets fixed.
 	const definitionEdit: DefinitionEdit | undefined =
-		editable && pipeline && definition
+		pipeline && (drafting || !draft) && (definition || !pipeline.valid)
 			? {
-					definition,
+					...(definition ? { definition } : { text: pipeline.text }),
 					onApply: (json) => {
 						let parsed: unknown;
 						try {
@@ -880,119 +883,123 @@ export function BoardViewer({ transport }: BoardViewerProps) {
 							Pipelines
 						</button>
 					</div>
-					<div className="bv-rail-scroll" role="tabpanel">
-						{railTab === "boards" &&
-							(boardEntries.length > 0 ? (
-								<BoardList
-									active={kind === "board" ? activeBoard : undefined}
-									entries={boardEntries}
-									onShow={showBoard}
-								/>
-							) : (
-								<>
-									<div className="bv-rail-heading">
-										{boardDraft ? "Next conversation" : "Conversation"}
-									</div>
-									<button
-										aria-current={kind === "board"}
-										className="bv-source"
-										onClick={() => show({ kind: "board" })}
-										type="button"
-									>
-										<span className="bv-source-name">Board</span>
-										<span className="bv-source-meta">
-											{board
-												? `${board.tasks.length} task${board.tasks.length === 1 ? "" : "s"}${boardDraft ? " · draft" : ""}`
-												: boardDraft
-													? "Add tasks for your next conversation"
-													: "No board yet"}
-										</span>
-									</button>
-								</>
-							))}
-						{railTab === "pipelines" && (
+					{/* Both lists stay mounted, each in its own scroll: switching keeps each one's place. */}
+					<div
+						aria-label="Boards"
+						className="bv-rail-scroll"
+						hidden={railTab !== "boards"}
+						role="tabpanel"
+					>
+						{boardEntries.length > 0 ? (
+							<BoardList
+								active={kind === "board" ? activeBoard : undefined}
+								entries={boardEntries}
+								onShow={showBoard}
+							/>
+						) : (
 							<>
 								<div className="bv-rail-heading">
-									Pipelines
-									<button
-										className="bv-row-button bv-rail-action"
-										disabled={busy}
-										onClick={newPipeline}
-										type="button"
-									>
-										+ New
-									</button>
+									{boardDraft ? "Next conversation" : "Conversation"}
 								</div>
-								{data.pipelines.length === 0 && (
-									<div className="bv-rail-empty">
-										None in .cerebriline/pipelines
-									</div>
-								)}
-								{data.pipelines.map((candidate) => {
-									const runs = data.runs.filter((entry) =>
-										runBelongsTo(entry, candidate),
-									).length;
-									const state = !candidate.valid
-										? "does not validate"
-										: candidate.isApproved
-											? "approved"
-											: candidate.approved
-												? "changed since approval"
-												: "not approved";
-									return (
-										<button
-											aria-current={
-												kind === "pipeline" &&
-												source?.kind === "pipeline" &&
-												source.slug === candidate.slug
-											}
-											className="bv-source"
-											key={candidate.slug}
-											onClick={() =>
-												show({ kind: "pipeline", slug: candidate.slug })
-											}
-											type="button"
-										>
-											<span className="bv-source-name">{candidate.name}</span>
-											<span className="bv-source-meta">
-												{draft?.slug === candidate.slug
-													? "unsaved edit · "
-													: ""}
-												{state}
-												{runs > 0
-													? ` · ${runs} run${runs === 1 ? "" : "s"}`
-													: ""}
-											</span>
-										</button>
-									);
-								})}
-								<div className="bv-rail-heading">Runs</div>
-								{data.runs.length === 0 && (
-									<div className="bv-rail-empty">No runs yet</div>
-								)}
-								{data.runs.map((candidate) => (
-									<button
-										aria-current={
-											source?.kind === "run" && source.id === candidate.id
-										}
-										className="bv-source"
-										key={candidate.id}
-										onClick={() => show({ kind: "run", id: candidate.id })}
-										type="button"
-									>
-										<span className="bv-source-name bv-mono">
-											{candidate.id}
-										</span>
-										<span className="bv-chip" data-status={candidate.status}>
-											{candidate.status}
-										</span>
-										<span className="bv-source-meta">
-											{ago(candidate.endedAt ?? candidate.startedAt)}
-										</span>
-									</button>
-								))}
+								<button
+									aria-current={kind === "board"}
+									className="bv-source"
+									onClick={() => show({ kind: "board" })}
+									type="button"
+								>
+									<span className="bv-source-name">Board</span>
+									<span className="bv-source-meta">
+										{board
+											? `${board.tasks.length} task${board.tasks.length === 1 ? "" : "s"}${boardDraft ? " · draft" : ""}`
+											: boardDraft
+												? "Add tasks for your next conversation"
+												: "No board yet"}
+									</span>
+								</button>
 							</>
 						)}
+					</div>
+					<div
+						aria-label="Pipelines"
+						className="bv-rail-scroll"
+						hidden={railTab !== "pipelines"}
+						role="tabpanel"
+					>
+						<>
+							<div className="bv-rail-heading">
+								Pipelines
+								<button
+									className="bv-row-button bv-rail-action"
+									disabled={busy}
+									onClick={newPipeline}
+									type="button"
+								>
+									+ New
+								</button>
+							</div>
+							{data.pipelines.length === 0 && (
+								<div className="bv-rail-empty">
+									None in .cerebriline/pipelines
+								</div>
+							)}
+							{data.pipelines.map((candidate) => {
+								const runs = data.runs.filter((entry) =>
+									runBelongsTo(entry, candidate),
+								).length;
+								const state = !candidate.valid
+									? "does not validate"
+									: candidate.isApproved
+										? "approved"
+										: candidate.approved
+											? "changed since approval"
+											: "not approved";
+								return (
+									<button
+										aria-current={
+											kind === "pipeline" &&
+											source?.kind === "pipeline" &&
+											source.slug === candidate.slug
+										}
+										className="bv-source"
+										key={candidate.slug}
+										onClick={() =>
+											show({ kind: "pipeline", slug: candidate.slug })
+										}
+										type="button"
+									>
+										<span className="bv-source-name">{candidate.name}</span>
+										<span className="bv-source-meta">
+											{draft?.slug === candidate.slug ? "unsaved edit · " : ""}
+											{state}
+											{runs > 0 ? ` · ${runs} run${runs === 1 ? "" : "s"}` : ""}
+										</span>
+									</button>
+								);
+							})}
+							<div className="bv-rail-heading">Runs</div>
+							{data.runs.length === 0 && (
+								<div className="bv-rail-empty">No runs yet</div>
+							)}
+							{data.runs.map((candidate) => (
+								<button
+									aria-current={
+										source?.kind === "run" && source.id === candidate.id
+									}
+									className="bv-source"
+									key={candidate.id}
+									onClick={() => show({ kind: "run", id: candidate.id })}
+									type="button"
+								>
+									<span className="bv-source-name bv-mono">{candidate.id}</span>
+									<span className="bv-chip" data-status={candidate.status}>
+										{candidate.status}
+									</span>
+									<span className="bv-source-meta">
+										{ago(candidate.endedAt ?? candidate.startedAt)}
+									</span>
+								</button>
+							))}
+						</>
 					</div>
 				</nav>
 				<main
@@ -1061,6 +1068,21 @@ const boardMeta = (entry: ViewerBoardEntry) =>
  * The rail's boards: this conversation's, the drafts, the recent
  * conversations' and the ones saved in Memory, each group under its name.
  */
+/** A pipeline file's JSON as it is, when it is an object: what a fix of an invalid file starts from. */
+function fileDefinition(text: string): ViewerPipelineDefinition | undefined {
+	try {
+		const parsed = JSON.parse(text) as unknown;
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+			? ({
+					nodes: [],
+					...(parsed as object),
+				} as unknown as ViewerPipelineDefinition)
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 function BoardList({
 	entries,
 	active,

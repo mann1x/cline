@@ -227,6 +227,9 @@
 	outline: 1px solid var(--bv-accent);
 	outline-offset: -1px;
 }
+.bv-rail-scroll[hidden] {
+	display: none;
+}
 .bv-rail-scroll {
 	flex: 1;
 	min-height: 0;

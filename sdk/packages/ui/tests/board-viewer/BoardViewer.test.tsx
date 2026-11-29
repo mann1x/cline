@@ -606,6 +606,56 @@ describe("the board viewer", () => {
 		});
 	});
 
+	it("fixes a file that does not validate in the JSON editor", async () => {
+		const broken = {
+			name: "flaky",
+			nodes: [
+				{ id: "go", type: "command", command: "make", wakeOn: "failure" },
+			],
+		};
+		const invalid = {
+			...data.pipelines[0],
+			name: "flaky",
+			slug: "flaky",
+			text: JSON.stringify(broken),
+			valid: false,
+			errors: ['node "go": "wakeOn" is a field of the pipeline, not of a node'],
+			definition: undefined,
+		};
+		render(<BoardViewer transport={transport} />);
+		send({ ...data, pipelines: [invalid], focus: { pipeline: "flaky" } });
+		fireEvent.click(screen.getByRole("tab", { name: "Definition" }));
+		const editor = screen.getByRole("textbox", {
+			name: "The pipeline as JSON",
+		}) as HTMLTextAreaElement;
+		expect(editor.value).toBe(JSON.stringify(broken));
+		const fixed = {
+			name: "flaky",
+			wakeOn: "failure",
+			nodes: [{ id: "go", type: "command", command: "make" }],
+		};
+		fireEvent.change(editor, { target: { value: JSON.stringify(fixed) } });
+		fireEvent.click(screen.getByRole("button", { name: "Apply to the draft" }));
+		expect(screen.getByText("unsaved edit")).toBeTruthy();
+		await waitFor(() => expect(sentOf("boardViewer/validate")).toHaveLength(1));
+		expect(sentOf("boardViewer/validate").at(-1)).toMatchObject({
+			definition: fixed,
+		});
+	});
+
+	it("keeps each rail list's scroll when switching Boards and Pipelines", () => {
+		render(<BoardViewer transport={transport} />);
+		send(data);
+		const boards = screen.getByRole("tabpanel", { name: "Boards" });
+		boards.scrollTop = 240;
+		fireEvent.click(screen.getByRole("tab", { name: "Pipelines" }));
+		expect(boards.hidden).toBe(true);
+		fireEvent.click(screen.getByRole("tab", { name: "Boards" }));
+		// The same list, not a new one at the top.
+		expect(screen.getByRole("tabpanel", { name: "Boards" })).toBe(boards);
+		expect(boards.scrollTop).toBe(240);
+	});
+
 	it("offers no Run for a version that is not approved", () => {
 		render(<BoardViewer transport={transport} />);
 		send({

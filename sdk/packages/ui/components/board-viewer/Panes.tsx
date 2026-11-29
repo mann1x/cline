@@ -101,12 +101,16 @@ export function PlanPane({
 /** The whole definition as JSON, applied to the draft (phase 4). */
 export interface DefinitionEdit {
 	/** The definition shown: the draft's, or the file's. */
-	definition: ViewerPipelineDefinition;
+	definition?: ViewerPipelineDefinition;
+	/** A file that does not validate: its text as it is, to fix here. */
+	text?: string;
 	onApply: (json: string) => string | undefined;
 }
 
 function DefinitionEditor({ edit }: { edit: DefinitionEdit }) {
-	const shown = JSON.stringify(edit.definition, null, "\t");
+	const shown = edit.definition
+		? JSON.stringify(edit.definition, null, "\t")
+		: (edit.text ?? "");
 	const [text, setText] = useState(shown);
 	const [error, setError] = useState<string>();
 	return (
@@ -232,7 +236,10 @@ export function DefinitionPane({
 				</section>
 			)}
 			{edit ? (
-				<DefinitionEditor edit={edit} key={JSON.stringify(edit.definition)} />
+				<DefinitionEditor
+					edit={edit}
+					key={edit.definition ? JSON.stringify(edit.definition) : edit.text}
+				/>
 			) : (
 				<pre className="bv-pre bv-tall">{pipeline.text}</pre>
 			)}
