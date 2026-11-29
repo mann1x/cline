@@ -618,6 +618,9 @@ describe("SdkFollowupCoordinator", () => {
 				expect.objectContaining({ config: expect.objectContaining({ sessionId: "task-1" }), interactive: true }),
 			)
 			expect(outcome).toEqual({ ok: true, sessionId: "resumed-session" })
+			// Idle, not running: nothing was sent, so no turn is in flight.
+			expect(options.sessions.setRunning).toHaveBeenCalledWith(false)
+			expect(options.sessions.setRunning).not.toHaveBeenCalledWith(true)
 			expect(options.sessions.fireAndForgetSend).not.toHaveBeenCalled()
 			expect(options.messages.appendAndEmit).not.toHaveBeenCalled()
 			expect(options.onFollowUpAbandoned).not.toHaveBeenCalled()

@@ -285,6 +285,11 @@ export class SdkFollowupCoordinator {
 					return
 				}
 				if (task.taskId !== startResult.sessionId) task.taskId = startResult.sessionId
+				// A session is born running (a prompt normally follows at once).
+				// None follows here: left running, a run's end found "a turn is
+				// running" and did not wake it, and a typed message was queued
+				// behind a turn that never came.
+				this.options.sessions.setRunning(false)
 				this.options.resetMessageTranslator()
 				await this.options.postStateToWebview()
 				outcome = { ok: true, sessionId: startResult.sessionId }
