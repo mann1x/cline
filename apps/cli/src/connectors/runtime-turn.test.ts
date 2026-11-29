@@ -57,6 +57,69 @@ describe("createConnectorRuntimeTurnStream", () => {
 		expect(receivedMedia).toEqual([media]);
 	});
 
+	it("hands this client's questions to the chat, and refuses them where none answers", async () => {
+		const capability = {
+			requestId: "capreq_1",
+			targetClientId: "client-1",
+			capabilityName: "tool_executor.askQuestion",
+			payload: { executor: "askQuestion", args: ["Which?", ["a", "b"]] },
+		};
+		const run = async (onQuestionRequested?: (q: unknown) => Promise<void>) => {
+			let handlers: StreamHandlers | undefined;
+			const respondCapability = vi.fn(async () => undefined);
+			const client = {
+				respondCapability,
+				streamEvents: (_request: unknown, callbacks: StreamHandlers) => {
+					handlers = callbacks;
+					return () => {};
+				},
+				sendRuntimeSession: async () => {
+					handlers?.onEvent({
+						eventType: "capability.requested",
+						payload: capability,
+					});
+					// Another client's request is not ours to answer.
+					handlers?.onEvent({
+						eventType: "capability.requested",
+						payload: { ...capability, targetClientId: "vscode-1" },
+					});
+					return { result: { text: "", finishReason: "stop", iterations: 1 } };
+				},
+			};
+			for await (const _chunk of createConnectorRuntimeTurnStream({
+				client: client as never,
+				sessionId: "session-1",
+				request: { config: {} as never, prompt: "ask me" },
+				clientId: "client-1",
+				logger: { core: {} } as unknown as CliLoggerAdapter,
+				transport: "telegram",
+				conversationId: "thread-1",
+				...(onQuestionRequested ? { onQuestionRequested } : {}),
+			})) {
+				// no text
+			}
+			return respondCapability;
+		};
+		const asked: unknown[] = [];
+		const answered = await run(async (q) => {
+			asked.push(q);
+		});
+		expect(asked).toEqual([
+			{
+				requestId: "capreq_1",
+				sessionId: "session-1",
+				question: "Which?",
+				options: ["a", "b"],
+			},
+		]);
+		expect(answered).not.toHaveBeenCalled();
+		const refused = await run();
+		expect(refused).toHaveBeenCalledTimes(1);
+		expect(refused).toHaveBeenCalledWith(
+			expect.objectContaining({ requestId: "capreq_1", ok: false }),
+		);
+	});
+
 	it("keeps a turn's assistant messages apart with a blank line", async () => {
 		// pandorum, 2026-11-29: "…create the file.Done — …" and "…nothing to
 		// fix.The task is finished: …" arrived as one paragraph.

@@ -241,6 +241,7 @@ export class HubServerTransport implements NativeHubTransport {
 	>();
 	private readonly sessionState = new Map<string, HubSessionState>();
 	private readonly pendingApprovals = new Map<string, PendingApproval>();
+	private readonly departedClientIds = new Set<string>();
 	private readonly pendingCapabilityRequests = new Map<
 		string,
 		PendingCapabilityRequest
@@ -300,6 +301,7 @@ export class HubServerTransport implements NativeHubTransport {
 			sessionState: this.sessionState,
 			pendingApprovals: this.pendingApprovals,
 			pendingCapabilityRequests: this.pendingCapabilityRequests,
+			departedClientIds: this.departedClientIds,
 			suppressNextTerminalEventBySession:
 				this.suppressNextTerminalEventBySession,
 			activeRpcTurnCountBySession: this.activeRpcTurnCountBySession,
@@ -1162,6 +1164,12 @@ export class HubServerTransport implements NativeHubTransport {
 	}
 
 	private detachClientFromSessions(clientId: string): void {
+		this.departedClientIds.add(clientId);
+		// Bounded: the oldest departures are the least likely to be asked.
+		if (this.departedClientIds.size > 1000) {
+			const oldest = this.departedClientIds.values().next().value;
+			if (oldest !== undefined) this.departedClientIds.delete(oldest);
+		}
 		for (const [sessionId, state] of this.sessionState.entries()) {
 			state.participants.delete(clientId);
 			if (state.createdByClientId === clientId) {

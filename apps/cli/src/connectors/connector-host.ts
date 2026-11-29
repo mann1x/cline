@@ -20,6 +20,15 @@ import {
 	maybeHandleChatCommand,
 	normalizeCommandName,
 } from "../utils/chat-commands";
+import {
+	answerFromReply,
+	CONNECTOR_ANSWER_ACTION,
+	connectorAnswerValue,
+	connectorOptionLabel,
+	formatConnectorQuestion,
+	optionForAnswerValue,
+	type PendingConnectorQuestion,
+} from "./connector-questions";
 import { authorizeConnectorEvent, dispatchConnectorHook } from "./hooks";
 import {
 	createConnectorRuntimeTurnStream,
@@ -335,6 +344,13 @@ type ConnectorUserTurnInput<TState extends ConnectorThreadState> = {
 	runtimeText?: string;
 	client: HubSessionClient;
 	pendingApprovals: Map<string, PendingConnectorApproval>;
+	/**
+	 * Questions (ask_question) waiting for this chat's answer, by thread. Set
+	 * by a connector that routes typed answers here before its turn queue
+	 * (and declares CONNECTOR_QUESTION_CONTRIBUTION); otherwise a question is
+	 * refused, since its answer would queue behind the turn asking it.
+	 */
+	pendingQuestions?: Map<string, PendingConnectorQuestion>;
 	baseStartRequest: ChatStartSessionRequest;
 	explicitSystemPrompt: string | undefined;
 	clientId: string;
@@ -1388,6 +1404,20 @@ async function runConnectorRuntimeTurn<
 						approval,
 					);
 				},
+				...(input.pendingQuestions
+					? {
+							onQuestionRequested: async (
+								question: PendingConnectorQuestion,
+							) => {
+								input.pendingQuestions?.set(input.thread.id, question);
+								await postConnectorQuestion(
+									input.thread,
+									input.transport,
+									question,
+								);
+							},
+						}
+					: {}),
 				onMedia: (media) => {
 					generatedMedia.push(media);
 				},
@@ -1415,6 +1445,7 @@ async function runConnectorRuntimeTurn<
 		await postConnectorGeneratedMedia(input.thread, generatedMedia);
 	} finally {
 		input.pendingApprovals.delete(input.thread.id);
+		input.pendingQuestions?.delete(input.thread.id);
 		if (input.activeTurns?.get(turnKey) === activeTurn) {
 			input.activeTurns.delete(turnKey);
 		}
@@ -1546,10 +1577,23 @@ export async function maybeHandleConnectorApprovalReply<
 	pendingApprovals: Map<string, PendingConnectorApproval>;
 	deniedReason: string;
 	transport?: string;
+	/**
+	 * Whether the sender may answer. A chat's other members (a group) must
+	 * not approve a tool by typing Y; false refuses, unset allows.
+	 */
+	authorized?: boolean;
 }): Promise<boolean> {
 	const pending = input.pendingApprovals.get(input.thread.id);
 	if (!pending) {
 		return false;
+	}
+	if (input.authorized === false) {
+		await postConnectorText(
+			input.thread,
+			input.transport ?? "",
+			"You are not authorized to answer this approval.",
+		);
+		return true;
 	}
 	const decision = parseConnectorApprovalDecision(
 		input.text,
@@ -1577,5 +1621,134 @@ export async function maybeHandleConnectorApprovalReply<
 			? `Approved "${pending.toolName}".`
 			: `Denied "${pending.toolName}".`,
 	);
+	return true;
+}
+
+/**
+ * The question: its options as buttons where the platform has them, numbered
+ * in text everywhere and as the fallback. A question without options is text.
+ */
+async function postConnectorQuestion<TState extends ConnectorThreadState>(
+	thread: Thread<TState>,
+	transport: string,
+	question: PendingConnectorQuestion,
+): Promise<void> {
+	const prompt = formatConnectorQuestion(question);
+	if (BUTTON_TRANSPORTS.has(transport) && question.options.length > 0) {
+		try {
+			await thread.post(
+				Card({
+					children: [
+						CardText(prompt),
+						Actions(
+							question.options.map((option, index) =>
+								Button({
+									id: CONNECTOR_ANSWER_ACTION,
+									label: connectorOptionLabel(option),
+									...(index === 0 ? { style: "primary" as const } : {}),
+									value: connectorAnswerValue(question.requestId, index),
+								}),
+							),
+						),
+					],
+				}),
+			);
+			return;
+		} catch {
+			// The text form below still works.
+		}
+	}
+	await postConnectorText(thread, transport, prompt);
+}
+
+async function answerConnectorQuestion<
+	TState extends ConnectorThreadState,
+>(input: {
+	thread: Thread<TState>;
+	client: HubSessionClient;
+	pendingQuestions: Map<string, PendingConnectorQuestion>;
+	question: PendingConnectorQuestion;
+	answer: string;
+	transport: string;
+}): Promise<void> {
+	input.pendingQuestions.delete(input.thread.id);
+	await input.client.respondCapability({
+		sessionId: input.question.sessionId,
+		requestId: input.question.requestId,
+		ok: true,
+		payload: { result: input.answer },
+	});
+	await postConnectorText(
+		input.thread,
+		input.transport,
+		`Answered: ${input.answer}`,
+	);
+}
+
+/** A press of a question's option button. */
+export async function handleConnectorAnswerAction<
+	TState extends ConnectorThreadState,
+>(input: {
+	thread: Thread<TState>;
+	value?: string;
+	authorized: boolean;
+	client: HubSessionClient;
+	pendingQuestions: Map<string, PendingConnectorQuestion>;
+	transport: string;
+}): Promise<void> {
+	const question = input.pendingQuestions.get(input.thread.id);
+	const answer = question
+		? optionForAnswerValue(question, input.value)
+		: undefined;
+	if (!question || answer === undefined) {
+		await postConnectorText(
+			input.thread,
+			input.transport,
+			"That question is no longer waiting for an answer.",
+		);
+		return;
+	}
+	if (!input.authorized) {
+		await postConnectorText(
+			input.thread,
+			input.transport,
+			"You are not authorized to answer this question.",
+		);
+		return;
+	}
+	await answerConnectorQuestion({ ...input, question, answer });
+}
+
+/**
+ * A message while a question waits: it is the answer (an option's number, or
+ * the user's own words). True when the message was taken as one.
+ */
+export async function maybeHandleConnectorQuestionReply<
+	TState extends ConnectorThreadState,
+>(input: {
+	thread: Thread<TState>;
+	text: string;
+	authorized: boolean;
+	client: HubSessionClient;
+	pendingQuestions: Map<string, PendingConnectorQuestion>;
+	transport: string;
+}): Promise<boolean> {
+	const question = input.pendingQuestions.get(input.thread.id);
+	if (!question || !input.text.trim()) {
+		return false;
+	}
+	if (!input.authorized) {
+		await postConnectorText(
+			input.thread,
+			input.transport,
+			"You are not authorized to answer this question.",
+		);
+		return true;
+	}
+	await answerConnectorQuestion({
+		...input,
+		question,
+		answer: answerFromReply(question, input.text),
+	});
 	return true;
 }

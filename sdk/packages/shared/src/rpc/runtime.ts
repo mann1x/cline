@@ -56,6 +56,11 @@ export interface ChatStartSessionRequest extends ChatRuntimeConfig {
 	 * about the window, the sampler and the rest.
 	 */
 	providerSettingsOverlay?: Record<string, unknown>;
+	/**
+	 * What this client serves for the session (`HubClientContribution`s,
+	 * e.g. the askQuestion tool executor a chat answers with buttons).
+	 */
+	clientContributions?: Array<Record<string, unknown>>;
 }
 
 export interface ChatStartSessionArtifacts {

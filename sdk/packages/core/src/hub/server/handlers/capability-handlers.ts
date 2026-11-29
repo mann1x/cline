@@ -13,6 +13,19 @@ export async function requestCapability(
 ): Promise<Record<string, unknown> | undefined> {
 	const requestId = createSessionId("capreq_");
 	const startedAt = performance.now();
+	if (ctx.departedClientIds?.has(targetClientId)) {
+		// The session outlived the client that serves this capability (a
+		// connector restarted under a new id). Nobody would ever answer.
+		logHubMessage("warn", "capability.request.owner_gone", {
+			requestId,
+			sessionId,
+			capabilityName,
+			targetClientId,
+		});
+		throw new Error(
+			`Capability ${capabilityName} is served by client ${targetClientId}, which has disconnected.`,
+		);
+	}
 	logHubMessage("info", "capability.request.start", {
 		requestId,
 		sessionId,

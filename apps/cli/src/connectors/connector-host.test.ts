@@ -8,8 +8,11 @@ import {
 	CONNECTOR_APPROVE_ACTION,
 	CONNECTOR_DENY_ACTION,
 	connectorApprovalTag,
+	handleConnectorAnswerAction,
 	handleConnectorApprovalAction,
 	handleConnectorUserTurn,
+	maybeHandleConnectorApprovalReply,
+	maybeHandleConnectorQuestionReply,
 } from "./connector-host";
 
 vi.mock("./hooks", () => ({
@@ -18,6 +21,10 @@ vi.mock("./hooks", () => ({
 }));
 
 // Get references to the mocked functions after the mock is set up
+import {
+	CONNECTOR_ANSWER_ACTION,
+	connectorAnswerValue,
+} from "./connector-questions";
 import { authorizeConnectorEvent, dispatchConnectorHook } from "./hooks";
 
 const authorizeConnectorEventMock = vi.mocked(authorizeConnectorEvent);
@@ -2177,6 +2184,142 @@ describe("approval buttons", () => {
 		expect(pendingApprovals.size).toBe(1);
 		expect(posts).toEqual([
 			{ raw: "That approval is no longer pending." },
+			{ raw: "You are not authorized to answer this approval." },
+		]);
+	});
+});
+
+describe("questions (ask_question)", () => {
+	const question = {
+		requestId: "capreq_0123456789abcdef-QQQ",
+		sessionId: "session-1",
+		question: "Which file?",
+		options: ["hello.txt", "world.txt"],
+	};
+	function setup() {
+		const posts: unknown[] = [];
+		const thread = {
+			id: "thread-1",
+			post: async (message: unknown) => {
+				posts.push(message);
+				return {} as never;
+			},
+		};
+		const respondCapability = vi.fn(async () => undefined);
+		const respondToolApproval = vi.fn(async () => undefined);
+		const client = { respondCapability, respondToolApproval } as never;
+		const pendingQuestions = new Map([["thread-1", { ...question }]]);
+		return {
+			posts,
+			thread,
+			client,
+			respondCapability,
+			respondToolApproval,
+			pendingQuestions,
+		};
+	}
+
+	it("answers with the option its button names", async () => {
+		const { posts, thread, client, respondCapability, pendingQuestions } =
+			setup();
+		const value = connectorAnswerValue(question.requestId, 1);
+		expect(
+			new TextEncoder().encode(`chat:${CONNECTOR_ANSWER_ACTION}:${value}`)
+				.length,
+		).toBeLessThanOrEqual(64);
+		await handleConnectorAnswerAction({
+			thread: thread as never,
+			value,
+			authorized: true,
+			client,
+			pendingQuestions,
+			transport: "telegram",
+		});
+		expect(respondCapability).toHaveBeenCalledWith({
+			sessionId: "session-1",
+			requestId: question.requestId,
+			ok: true,
+			payload: { result: "world.txt" },
+		});
+		expect(pendingQuestions.size).toBe(0);
+		expect(posts).toEqual([{ raw: "Answered: world.txt" }]);
+	});
+
+	it("refuses a stale button and an unauthorized press", async () => {
+		const { posts, thread, client, respondCapability, pendingQuestions } =
+			setup();
+		for (const [value, authorized] of [
+			["older-question:0", true],
+			[connectorAnswerValue(question.requestId, 0), false],
+		] as const) {
+			await handleConnectorAnswerAction({
+				thread: thread as never,
+				value,
+				authorized,
+				client,
+				pendingQuestions,
+				transport: "telegram",
+			});
+		}
+		expect(respondCapability).not.toHaveBeenCalled();
+		expect(posts).toEqual([
+			{ raw: "That question is no longer waiting for an answer." },
+			{ raw: "You are not authorized to answer this question." },
+		]);
+	});
+
+	it("takes a typed number or the user's own words", async () => {
+		const { thread, client, respondCapability, pendingQuestions } = setup();
+		const reply = (text: string) =>
+			maybeHandleConnectorQuestionReply({
+				thread: thread as never,
+				text,
+				authorized: true,
+				client,
+				pendingQuestions,
+				transport: "telegram",
+			});
+		expect(await reply("1")).toBe(true);
+		expect(respondCapability).toHaveBeenLastCalledWith(
+			expect.objectContaining({ payload: { result: "hello.txt" } }),
+		);
+		// Nothing waits any more: the next message is a normal turn.
+		expect(await reply("anything")).toBe(false);
+		pendingQuestions.set("thread-1", { ...question });
+		expect(await reply("neither, use notes.md")).toBe(true);
+		expect(respondCapability).toHaveBeenLastCalledWith(
+			expect.objectContaining({ payload: { result: "neither, use notes.md" } }),
+		);
+	});
+
+	it("does not let a group member approve a tool by typing Y", async () => {
+		const { posts, thread, client, respondToolApproval } = setup();
+		const pendingApprovals = new Map([
+			[
+				"thread-1",
+				{
+					approvalId: "a1",
+					sessionId: "s1",
+					toolCallId: "c1",
+					toolName: "editor",
+				},
+			],
+		]);
+		expect(
+			await maybeHandleConnectorApprovalReply({
+				thread: thread as never,
+				text: "Y",
+				client,
+				clientId: "client-1",
+				pendingApprovals,
+				deniedReason: "Denied",
+				transport: "telegram",
+				authorized: false,
+			}),
+		).toBe(true);
+		expect(respondToolApproval).not.toHaveBeenCalled();
+		expect(pendingApprovals.size).toBe(1);
+		expect(posts).toEqual([
 			{ raw: "You are not authorized to answer this approval." },
 		]);
 	});

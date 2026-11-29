@@ -62,7 +62,7 @@ export const READ_ONLY_CONNECTOR_TOOLS: readonly string[] = [
 /**
  * The tool policies a connector session starts with.
  *
- * - `ask`: every tool asks; the chat answers Y or N.
+ * - `ask`: every tool asks (but ask_question); the chat answers Y or N.
  * - `auto`: every tool runs, as a VS Code window with auto-approve on.
  * - `read-only`: the readers run without asking, every other tool is off.
  */
@@ -73,7 +73,9 @@ export function connectorToolPolicies(
 		return { "*": { autoApprove: true } };
 	}
 	if (approvals === "ask") {
-		return { "*": { autoApprove: false } };
+		// A question to the user changes nothing; approving it first would
+		// only ask twice.
+		return { "*": { autoApprove: false }, ask_question: { autoApprove: true } };
 	}
 	const policies: Record<string, { enabled?: boolean; autoApprove?: boolean }> =
 		{ "*": { enabled: false, autoApprove: false } };

@@ -20,6 +20,7 @@ export function handleClientRegister(
 		payload?.clientId?.trim() ||
 		envelope.clientId?.trim() ||
 		createSessionId("client_");
+	ctx.departedClientIds?.delete(clientId);
 	ctx.clients.set(clientId, {
 		clientId,
 		clientType: payload?.clientType ?? "unknown",

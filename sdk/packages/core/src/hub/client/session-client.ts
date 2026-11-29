@@ -272,6 +272,8 @@ function mapHubEvent(event: HubEventEnvelope): HubStreamEvent | undefined {
 				eventType: "runtime.chat.tool_call_end",
 				payload,
 			};
+		case "capability.requested":
+			return { sessionId, eventType: "capability.requested", payload };
 		case "approval.requested":
 			return {
 				sessionId,
@@ -319,6 +321,27 @@ export class HubSessionClient {
 
 	async connect(): Promise<void> {
 		await this.client.connect();
+	}
+
+	/** Answers a capability request the hub sent this client (`capability.requested`). */
+	async respondCapability(input: {
+		sessionId: string;
+		requestId: string;
+		ok: boolean;
+		payload?: Record<string, unknown>;
+		error?: string;
+	}): Promise<void> {
+		await this.client.connect();
+		await this.client.command(
+			"capability.respond",
+			{
+				requestId: input.requestId,
+				ok: input.ok,
+				...(input.payload ? { payload: input.payload } : {}),
+				...(input.error ? { error: input.error } : {}),
+			},
+			input.sessionId,
+		);
 	}
 
 	private async taskCommand<TCommand extends HubTypedCommandName>(
@@ -392,6 +415,9 @@ export class HubSessionClient {
 				autoApproveTools: request.autoApproveTools,
 				toolExecutors: request.toolExecutors,
 				configExtensions: request.configExtensions,
+				...(request.clientContributions?.length
+					? { clientContributions: request.clientContributions }
+					: {}),
 			},
 			modelSelection: {
 				provider: request.provider,

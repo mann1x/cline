@@ -61,6 +61,13 @@ export interface HubTransportContext {
 	readonly sessionState: Map<string, HubSessionState>;
 	readonly pendingApprovals: Map<string, PendingApproval>;
 	readonly pendingCapabilityRequests: Map<string, PendingCapabilityRequest>;
+	/**
+	 * Clients that unregistered (or whose socket closed) and have not come
+	 * back. A session keeps the client that started it as the owner of its
+	 * contributions; a request aimed at a departed one is refused at once
+	 * instead of waiting for an answer that cannot come.
+	 */
+	readonly departedClientIds?: Set<string>;
 	readonly suppressNextTerminalEventBySession: Map<string, string>;
 	/**
 	 * Count of RPC-driven turns (`run.start` / session input commands)

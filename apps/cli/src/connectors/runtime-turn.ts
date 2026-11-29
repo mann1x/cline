@@ -1,6 +1,10 @@
 import type { ChatRunTurnRequest, HubSessionClient } from "@cline/core";
 import { type GeneratedMedia, isGeneratedMedia } from "@cline/shared";
 import type { CliLoggerAdapter } from "../logging/adapter";
+import {
+	type PendingConnectorQuestion,
+	parseConnectorQuestionRequest,
+} from "./connector-questions";
 
 export type PendingConnectorApproval = {
 	approvalId: string;
@@ -152,6 +156,8 @@ export function createConnectorRuntimeTurnStream(input: {
 	conversationId: string;
 	onToolStatus?: (message: string) => Promise<void>;
 	onApprovalRequested?: (approval: PendingConnectorApproval) => Promise<void>;
+	/** An ask_question call for this client; without it the call is refused. */
+	onQuestionRequested?: (question: PendingConnectorQuestion) => Promise<void>;
 	onMedia?: (media: GeneratedMedia) => Promise<void> | void;
 	onCompleted?: (result: {
 		text: string;
@@ -207,6 +213,29 @@ export function createConnectorRuntimeTurnStream(input: {
 							const media = event.payload.media;
 							if (isGeneratedMedia(media)) {
 								void input.onMedia?.(media);
+							}
+							return;
+						}
+						if (event.eventType === "capability.requested") {
+							const question = parseConnectorQuestionRequest(
+								event.payload,
+								input.clientId,
+								input.sessionId,
+							);
+							if (!question) {
+								return;
+							}
+							if (input.onQuestionRequested) {
+								void input.onQuestionRequested(question);
+							} else {
+								void input.client
+									.respondCapability({
+										sessionId: input.sessionId,
+										requestId: question.requestId,
+										ok: false,
+										error: "This chat cannot answer questions.",
+									})
+									.catch(() => undefined);
 							}
 							return;
 						}

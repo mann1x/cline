@@ -26,10 +26,17 @@ import {
 	type ActiveConnectorTurn,
 	CONNECTOR_APPROVE_ACTION,
 	CONNECTOR_DENY_ACTION,
+	handleConnectorAnswerAction,
 	handleConnectorApprovalAction,
 	handleConnectorUserTurn,
 	maybeHandleConnectorApprovalReply,
+	maybeHandleConnectorQuestionReply,
 } from "../connector-host";
+import {
+	CONNECTOR_ANSWER_ACTION,
+	CONNECTOR_QUESTION_CONTRIBUTION,
+	type PendingConnectorQuestion,
+} from "../connector-questions";
 import { dispatchConnectorHook } from "../hooks";
 import {
 	type PendingConnectorApproval,
@@ -937,7 +944,8 @@ class TelegramConnector extends ConnectorBase<
 		const threadQueues = new Map<string, Promise<void>>();
 		const activeTurns = new Map<string, ActiveConnectorTurn>();
 		const pendingApprovals = new Map<string, PendingConnectorApproval>();
-		const startRequest = await buildTelegramStartRequest(options, io, {
+		const pendingQuestions = new Map<string, PendingConnectorQuestion>();
+		const builtStartRequest = await buildTelegramStartRequest(options, io, {
 			enabled: loggerAdapter.runtimeConfig.enabled,
 			level: loggerAdapter.runtimeConfig.level,
 			destination: loggerAdapter.runtimeConfig.destination,
@@ -946,6 +954,12 @@ class TelegramConnector extends ConnectorBase<
 				botUserName: options.botUsername,
 			},
 		});
+		// Questions come back as buttons (or a typed reply, caught below before
+		// the turn queue), so this connector serves ask_question.
+		const startRequest: typeof builtStartRequest = {
+			...builtStartRequest,
+			clientContributions: [CONNECTOR_QUESTION_CONTRIBUTION],
+		};
 		const userInstructionService = createUserInstructionConfigService({
 			skills: { workspacePath: startRequest.cwd },
 			rules: { workspacePath: startRequest.cwd },
@@ -1053,6 +1067,7 @@ class TelegramConnector extends ConnectorBase<
 						text,
 						client,
 						pendingApprovals,
+						pendingQuestions,
 						baseStartRequest: startRequest,
 						explicitSystemPrompt:
 							options.systemPrompt?.trim() ||
@@ -1186,6 +1201,59 @@ class TelegramConnector extends ConnectorBase<
 			await enqueueTurn(runTurn);
 		};
 
+		/**
+		 * Whether a Telegram user may answer this chat's approvals and
+		 * questions: on the allowlist, or, with a hook instead, the chat's own
+		 * participant. Buttons and typed replies alike: in a group, another
+		 * member must not approve a tool by typing Y.
+		 */
+		const isAuthorizedActor = async (
+			thread: Thread<TelegramThreadState>,
+			userId: string | undefined,
+		): Promise<boolean> => {
+			if (!userId) {
+				return false;
+			}
+			const actorKey = `telegram:id:${userId}`;
+			return options.allowedParticipantKeys?.length
+				? options.allowedParticipantKeys.includes(actorKey)
+				: (await loadThreadState(thread, bindingsPath, startRequest))
+						.participantKey === actorKey;
+		};
+
+		/** A message that answers a waiting question or approval, not a new turn. */
+		const answerPendingRequest = async (
+			thread: Thread<TelegramThreadState>,
+			message: { text: string; author: { userId: string } },
+		): Promise<boolean> => {
+			const waiting =
+				pendingQuestions.has(thread.id) || pendingApprovals.has(thread.id);
+			if (!waiting) {
+				return false;
+			}
+			const authorized = await isAuthorizedActor(thread, message.author.userId);
+			return (
+				(await maybeHandleConnectorQuestionReply({
+					thread,
+					text: message.text,
+					authorized,
+					client,
+					pendingQuestions,
+					transport: "telegram",
+				})) ||
+				(await maybeHandleConnectorApprovalReply({
+					thread,
+					text: message.text,
+					client,
+					clientId,
+					pendingApprovals,
+					deniedReason: "Denied by Telegram user",
+					transport: "telegram",
+					authorized,
+				}))
+			);
+		};
+
 		bot.onNewMention(async (thread, message) => {
 			await thread.subscribe();
 			await persistTelegramThreadContext({
@@ -1195,17 +1263,7 @@ class TelegramConnector extends ConnectorBase<
 				rawMessage: message.raw,
 				errorLabel: "Telegram",
 			});
-			if (
-				await maybeHandleConnectorApprovalReply({
-					thread,
-					text: message.text,
-					client,
-					clientId,
-					pendingApprovals,
-					deniedReason: "Denied by Telegram user",
-					transport: "telegram",
-				})
-			) {
+			if (await answerPendingRequest(thread, message)) {
 				return;
 			}
 			await handleTurn(thread, message.text);
@@ -1219,17 +1277,7 @@ class TelegramConnector extends ConnectorBase<
 				rawMessage: message.raw,
 				errorLabel: "Telegram",
 			});
-			if (
-				await maybeHandleConnectorApprovalReply({
-					thread,
-					text: message.text,
-					client,
-					clientId,
-					pendingApprovals,
-					deniedReason: "Denied by Telegram user",
-					transport: "telegram",
-				})
-			) {
+			if (await answerPendingRequest(thread, message)) {
 				return;
 			}
 			await handleTurn(thread, message.text);
@@ -1245,16 +1293,11 @@ class TelegramConnector extends ConnectorBase<
 				if (!thread) {
 					return;
 				}
-				const actorKey = `telegram:id:${event.user.userId}`;
-				const authorized = options.allowedParticipantKeys?.length
-					? options.allowedParticipantKeys.includes(actorKey)
-					: (await loadThreadState(thread, bindingsPath, startRequest))
-							.participantKey === actorKey;
 				await handleConnectorApprovalAction({
 					thread,
 					actionId: event.actionId,
 					value: event.value,
-					authorized,
+					authorized: await isAuthorizedActor(thread, event.user.userId),
 					client,
 					clientId,
 					pendingApprovals,
@@ -1262,6 +1305,22 @@ class TelegramConnector extends ConnectorBase<
 				});
 			},
 		);
+
+		// An option button of a question (ask_question).
+		bot.onAction(CONNECTOR_ANSWER_ACTION, async (event) => {
+			const thread = event.thread as Thread<TelegramThreadState> | null;
+			if (!thread) {
+				return;
+			}
+			await handleConnectorAnswerAction({
+				thread,
+				value: event.value,
+				authorized: await isAuthorizedActor(thread, event.user.userId),
+				client,
+				pendingQuestions,
+				transport: "telegram",
+			});
+		});
 
 		bot.onSlashCommand(
 			createTelegramSlashCommandHandler({

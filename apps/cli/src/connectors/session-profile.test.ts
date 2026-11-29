@@ -183,6 +183,7 @@ describe("connector approvals", () => {
 	it("asks for every tool, approves every tool, or keeps only the readers", () => {
 		expect(connectorToolPolicies("ask")).toEqual({
 			"*": { autoApprove: false },
+			ask_question: { autoApprove: true },
 		});
 		expect(connectorToolPolicies("auto")).toEqual({
 			"*": { autoApprove: true },
