@@ -205,22 +205,31 @@ installs it, and the other finds it by name and protocol version and uses it.
     up to a bound before ending it, so a running turn is saved, not cut;
   - reports status to the SCM, and writes to the Event Log and a log file in
     the data directory.
-- **It runs as the user's own account**, not LocalSystem. Sessions run tools
-  against the user's workspaces, git and SSH credentials, `~/.cline`, and
-  secrets that Windows protects per user (DPAPI). LocalSystem would see none
-  of them, and a service running other people's code as SYSTEM would be a
-  privilege escalation. A service under a user account needs that account's
-  Windows password, entered once in a Windows credential prompt during setup.
-  It goes straight to the SCM (stored there as an LSA secret) and is never
-  kept by Cerebriline. Setup also grants the account *Log on as a service*.
-  - When the Windows password changes, the service fails to log on (error
-    1069). The Messaging tab detects it on the next connection and asks for
-    the new password.
-  - An account that has no password (passwordless Windows Hello sign-in) has
-    no way to run a user-account service. Setup says so, and offers a password
-    or on-demand mode only. Phase 0 checks what pandorum's account is.
-- **Elevation is needed once per change of the service itself**: installing,
-  removing, a new password. That is one UAC prompt. Installation sets the
+- **The service runs as LocalSystem, and runs the hub as the user, with no
+  password** (decided after phase 0: a Microsoft-account sign-in could not be
+  used as a service logon, and asking every user for a password is the wrong
+  product). The host starts the hub with an **S4U logon** of the user (MSV1_0
+  S4U through `LsaRegisterLogonProcess` and `LsaLogonUser`, batch logon),
+  loads the user's profile (`LoadUserProfileW`, so `HKCU` is there), builds the
+  user's environment (`CreateEnvironmentBlock`), and starts the launcher with
+  `CreateProcessAsUserW`. This is what Task Scheduler's "do not store
+  password" does, inside our own service. **No agent code runs as SYSTEM**:
+  the LocalSystem part is the host alone, a few hundred lines.
+  - **The token is filtered before use.** For an administrator, a batch
+    logon gives the full elevated token. The host drops it to a standard user
+    token (Administrators deny-only, medium integrity, the elevated
+    privileges removed), so the hub and its tools run as the user would run
+    them at the desktop.
+  - **The host sets `HOME`** to the profile when the environment has none.
+    MSYS git looks for its config there and found none under S4U.
+  - **What an S4U token lacks:** network credentials, so Windows file shares
+    fail (HTTP is unaffected). Per-user DPAPI secrets open while the user is
+    logged on (Windows holds the keys), but most likely not at boot with
+    nobody logged on. So the hub keeps the secrets it needs unattended in its
+    own vault: a key held by the service (machine-scope DPAPI, file readable
+    only by the user and the service), not the user's DPAPI.
+- **Elevation is needed once per change of the service itself**: installing
+  or removing it. That is one UAC prompt. Installation sets the
   service's permissions (its DACL) so that the user's account can start, stop
   and query it, and day-to-day control then needs no prompt: a client starting
   an on-demand hub, an upgrade restarting it.
@@ -380,11 +389,10 @@ rough and assume one developer.
 - Spawn the hub from the VS Code extension on pandorum (Windows, Electron as
   the runtime) and from a staged copy, and check that a running hub no
   longer blocks `code --install-extension --force`.
-- Prove the service model on pandorum with a stub host: a user-account
-  service with a password, its profile loaded (HKCU, DPAPI secrets, `~/.cline`
-  readable), Electron or Node runnable in session 0, and start/stop by the
-  user without UAC after the DACL is set. Check whether pandorum's account
-  has a password.
+- Prove the service model on pandorum with a stub host: a LocalSystem
+  service starting a process as the user by S4U, with the user's profile
+  (HKCU, DPAPI, the data dir) and Node runnable in session 0, and start/stop
+  by the user without UAC after the DACL is set.
 - Read the hub's session and approval paths end to end, and confirm that
   capability requests addressed to a client can carry the bridge (latency,
   reconnect, replay).
@@ -393,8 +401,9 @@ rough and assume one developer.
 ### Phase 1: the hub owns messaging, Telegram end to end (about 2 weeks)
 
 - Background and auto-start: staging, the launcher, the `CerebrilineHub`
-  service and its Rust host (install with one UAC prompt, user-account logon,
-  DACL for no-prompt control, drain on stop), the Linux unit with lingering,
+  service and its Rust host (install with one UAC prompt, LocalSystem host
+  starting the hub as the user by S4U with a filtered token, DACL for
+  no-prompt control, drain on stop), the Linux unit with lingering,
   the macOS LaunchDaemon, and the upgrade hand-over.
 - Connectors only as hub-supervised children. The shared `connectors.json`
   and secret vault. A Messaging tab in VS Code Settings (platform, token,
@@ -490,8 +499,8 @@ spool folder) and checks on pandorum (Windows 10 22H2).
   `ELECTRON_RUN_AS_NODE=1`) both open it.
 - **The extension and the hub read the same `providers.json`** (the shared
   data directory), so profiles and providers carry over to hub-run sessions.
-- **pandorum's account** is a Microsoft account with a password, local
-  administrator. A user-account service is possible there.
+- **pandorum's account** is a Microsoft account, local administrator. It
+  could not be used as a service logon, which led to the S4U design (below).
 
 **Gaps found, for phase 1 and 2**
 
@@ -516,18 +525,38 @@ spool folder) and checks on pandorum (Windows 10 22H2).
    scheduled runs too.
 5. **The Chat SDK is behind**: 4.23 in our lockfile, 4.45 published.
 
+**The service proof on pandorum (S4U)**
+
+The first spike ran the service as the user's account with a password, and
+could not be installed: the owner signs in with a Microsoft account, and that
+logon did not work for a service. The second spike
+(`cerebriline-hub-spike.exe` 0.0.2, Rust on `windows-service` and `windows`
+0.58, cross-compiled on solidPC) runs as LocalSystem and starts its probe as
+the user by S4U. Installed over SSH with no password:
+
+| Check | Result |
+| --- | --- |
+| Account and session | `pandorum\manni`, session 0, not interactive |
+| Profile and `HKCU` | loaded, readable |
+| `~/.cerebriline\data`, `providers.json` | readable (the data dir is `.cerebriline` on pandorum, not `.cline`) |
+| DPAPI (CurrentUser) | round trip, and a blob from the SSH session decrypted (owner logged on at the time) |
+| Node v26.11 with `node:sqlite` | works |
+| HTTP to xOllama on localhost | works (`0.40.19-xollama`) |
+| `.ssh` | visible |
+| git | found (MSYS git), but no config: `HOME` empty under S4U |
+| Token | **elevated** (administrator, batch logon) |
+| Stop and start from a basic-user token (`runas /trustlevel:0x20000`) | both work, no UAC; the stop reached the drain hook |
+
+Still open: a reboot with nobody logged on (start type Automatic) to confirm
+the boot start and what DPAPI does then. That needs the owner's go, because it
+reboots pandorum. The spike stays installed, manual start, until then.
+`uninstall-spike.ps1` removes it.
+
 **Pending, needs the owner**
 
-- **The service proof on pandorum.** The spike service
-  (`cerebriline-hub-spike.exe`, Rust on `windows-service`, cross-compiled on
-  solidPC) and its probe are staged in `%USERPROFILE%\.cline-spike`.
-  `install-spike.ps1`, run elevated, asks for the Windows password in a
-  Windows dialog and installs it as the user. The probe records the account,
-  session, profile, `HKCU`, `~/.cline`, DPAPI, Node with SQLite, git and SSH
-  as the service sees them. Start and stop from an unelevated token are then
-  tested over SSH. `uninstall-spike.ps1` removes it.
 - **A live Telegram run** needs a **test bot** (not the Hermes bot: a second
   poller on its token would take Hermes offline).
+- **The reboot test** above.
 
 ## Tests
 
@@ -555,7 +584,8 @@ spool folder) and checks on pandorum (Windows 10 22H2).
    testing, and its UI stays minimal.
 4. **The hub runs in the background behind a user option**, as a **native OS
    service** that does not depend on a logon (on Windows the `CerebrilineHub`
-   service under the user's account), shared later with the standalone app.
+   service: a LocalSystem host that runs the hub as the user by S4U, with no
+   password), shared later with the standalone app.
    Not a Task Scheduler task. See *The hub as a native service*.
 5. **Platform order:** Telegram, WhatsApp, Discord, Slack, then the rest
    (Teams, SMS, Signal, Matrix).
