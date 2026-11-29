@@ -16,12 +16,19 @@ vi.mock("../common", async (importOriginal) => ({
 	spawnDetachedConnector: mocks.spawnDetachedConnector,
 }));
 
-const parseTelegramArgs = (rawArgs: string[]): ConnectTelegramOptions =>
+const parseTelegramArgsExactly = (rawArgs: string[]): ConnectTelegramOptions =>
 	(
 		telegramConnector as unknown as {
 			parseArgs(rawArgs: string[]): ConnectTelegramOptions;
 		}
 	).parseArgs(rawArgs);
+/** With an allowlist when the test gives none: Telegram refuses to serve everyone. */
+const parseTelegramArgs = (rawArgs: string[]): ConnectTelegramOptions =>
+	parseTelegramArgsExactly(
+		rawArgs.includes("--allowed-user-id") || rawArgs.includes("--hook-command")
+			? rawArgs
+			: [...rawArgs, "--allowed-user-id", "1"],
+	);
 
 const originalClineDataDir = process.env.CLINE_DATA_DIR;
 const tempDataDirs: string[] = [];
@@ -78,19 +85,31 @@ describe("telegramConnector", () => {
 		expect(options.enableTools).toBe(true);
 	});
 
-	it("builds an authorization hook from --allowed-user-id", () => {
+	it("serves the --allowed-user-id accounts in-process, without a shell hook", () => {
 		const options = parseTelegramArgs([
 			"--bot-token",
 			"123:test",
 			"--cwd",
 			"/tmp/work",
 			"--allowed-user-id",
-			"1201547643",
+			"1201547643, 42",
 		]);
+		expect(options.allowedParticipantKeys).toEqual([
+			"telegram:id:1201547643",
+			"telegram:id:42",
+		]);
+		expect(options.hookCommand).toBeUndefined();
+	});
 
-		expect(options.hookCommand).toBe(
-			`jq -r ".payload.actor.participantKey" | grep -qx "telegram:id:1201547643" && echo '{"action":"allow"}' || echo '{"action":"deny","message":"unauthorized","reason":"not_on_allowlist"}'`,
-		);
+	it("refuses to serve everyone: an allowlist or a hook is required", () => {
+		expect(() =>
+			parseTelegramArgsExactly([
+				"--bot-token",
+				"123:test",
+				"--cwd",
+				"/tmp/work",
+			]),
+		).toThrow(/needs --allowed-user-id/);
 	});
 
 	it("rejects unsafe --allowed-user-id values", () => {
@@ -195,7 +214,14 @@ describe("telegramConnector", () => {
 
 		await expect(
 			telegramConnector.run(
-				["--bot-token", "123:test", "--cwd", "/tmp/work"],
+				[
+					"--bot-token",
+					"123:test",
+					"--cwd",
+					"/tmp/work",
+					"--allowed-user-id",
+					"1",
+				],
 				{
 					writeln: (text = "") => output.push(text),
 					writeErr: (text) => errors.push(text),
@@ -244,7 +270,14 @@ describe("telegramConnector", () => {
 
 		await expect(
 			telegramConnector.run(
-				["--bot-token", "123:test", "--cwd", "/tmp/work"],
+				[
+					"--bot-token",
+					"123:test",
+					"--cwd",
+					"/tmp/work",
+					"--allowed-user-id",
+					"1",
+				],
 				{
 					writeln: () => {},
 					writeErr: () => {},
@@ -258,6 +291,8 @@ describe("telegramConnector", () => {
 			"123:test",
 			"--cwd",
 			"/tmp/work",
+			"--allowed-user-id",
+			"1",
 			"--bot-username",
 			"resolved_bot",
 		]);

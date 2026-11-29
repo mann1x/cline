@@ -103,8 +103,17 @@ function normalizeAllowedTelegramUserId(value: string): string {
 	return userId;
 }
 
-function buildTelegramAllowedUserHookCommand(userId: string): string {
-	return `jq -r ".payload.actor.participantKey" | grep -qx "telegram:id:${userId}" && echo '{"action":"allow"}' || echo '{"action":"deny","message":"unauthorized","reason":"not_on_allowlist"}'`;
+/**
+ * `--allowed-user-id 123` or `123,456`: the participant keys served. Checked in
+ * this process; it was a `sh -lc 'jq … | grep …'` hook, which on Windows
+ * needed jq in MSYS's login shell and denied the owner without it.
+ */
+function telegramAllowedParticipantKeys(value: string): string[] {
+	return value
+		.split(",")
+		.map((entry) => entry.trim())
+		.filter(Boolean)
+		.map((entry) => `telegram:id:${normalizeAllowedTelegramUserId(entry)}`);
 }
 
 function describeTelegramGetMeFailure(
@@ -609,6 +618,13 @@ class TelegramConnector extends ConnectorBase<
 				"connect telegram accepts either --allowed-user-id or --hook-command, not both",
 			);
 		}
+		if (!hookCommand && !allowedUserId) {
+			// Nobody is served by default: a bot anyone can find would run an
+			// agent with tools for them.
+			throw new Error(
+				"connect telegram needs --allowed-user-id <id[,id…]> (your numeric Telegram id; @userinfobot tells you) or --hook-command",
+			);
+		}
 		return {
 			botToken,
 			...(botUsername ? { botUsername } : {}),
@@ -626,11 +642,12 @@ class TelegramConnector extends ConnectorBase<
 				opts.rpcAddress?.trim() ||
 				process.env.CLINE_RPC_ADDRESS?.trim() ||
 				resolveDefaultCliRpcAddress(),
-			hookCommand: allowedUserId
-				? buildTelegramAllowedUserHookCommand(
-						normalizeAllowedTelegramUserId(allowedUserId),
-					)
-				: hookCommand,
+			...(allowedUserId
+				? {
+						allowedParticipantKeys:
+							telegramAllowedParticipantKeys(allowedUserId),
+					}
+				: { hookCommand }),
 		};
 	}
 
@@ -964,6 +981,7 @@ class TelegramConnector extends ConnectorBase<
 						requestStop,
 						bindingsPath,
 						hookCommand: options.hookCommand,
+						allowedParticipantKeys: options.allowedParticipantKeys,
 						systemRules: TELEGRAM_SYSTEM_RULES,
 						errorLabel: "Telegram",
 						firstContactMessage: TELEGRAM_FIRST_CONTACT_MESSAGE,

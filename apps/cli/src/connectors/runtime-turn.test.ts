@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CliLoggerAdapter } from "../logging/adapter";
-import { createConnectorRuntimeTurnStream } from "./runtime-turn";
+import {
+	createConnectorRuntimeTurnStream,
+	segmentSeparator,
+} from "./runtime-turn";
 
 type StreamHandlers = {
 	onEvent: (event: {
@@ -52,6 +55,60 @@ describe("createConnectorRuntimeTurnStream", () => {
 
 		expect(chunks).toEqual([]);
 		expect(receivedMedia).toEqual([media]);
+	});
+
+	it("keeps a turn's assistant messages apart with a blank line", async () => {
+		// pandorum, 2026-11-29: "…create the file.Done — …" and "…nothing to
+		// fix.The task is finished: …" arrived as one paragraph.
+		let handlers: StreamHandlers | undefined;
+		const events: Array<[string, Record<string, unknown>]> = [
+			["runtime.chat.iteration_start", {}],
+			[
+				"runtime.chat.text_delta",
+				{ accumulated: "I'll write the plan, then create the file." },
+			],
+			["runtime.chat.tool_call_start", { toolName: "editor", input: {} }],
+			["runtime.chat.iteration_start", {}],
+			["runtime.chat.text_delta", { accumulated: "Done — " }],
+			["runtime.chat.text_delta", { accumulated: "Done — created." }],
+			// A new message whose accumulated text restarts, no iteration event.
+			["runtime.chat.text_delta", { accumulated: "The task is finished." }],
+		];
+		const client = {
+			streamEvents: (_request: unknown, callbacks: StreamHandlers) => {
+				handlers = callbacks;
+				return () => {};
+			},
+			sendRuntimeSession: async () => {
+				for (const [eventType, payload] of events) {
+					handlers?.onEvent({ eventType, payload });
+				}
+				return { result: { text: "", finishReason: "stop", iterations: 3 } };
+			},
+		};
+		const chunks: string[] = [];
+		for await (const chunk of createConnectorRuntimeTurnStream({
+			client: client as never,
+			sessionId: "session-1",
+			request: { config: {} as never, prompt: "hi" },
+			clientId: "client-1",
+			logger: { core: {} } as unknown as CliLoggerAdapter,
+			transport: "telegram",
+			conversationId: "thread-1",
+			onToolStatus: async () => {},
+		})) {
+			chunks.push(chunk);
+		}
+		expect(chunks.join("")).toBe(
+			"I'll write the plan, then create the file.\n\nDone — created.\n\nThe task is finished.",
+		);
+	});
+
+	it("adds only what a blank line still needs", () => {
+		expect(segmentSeparator("")).toBe("");
+		expect(segmentSeparator("a")).toBe("\n\n");
+		expect(segmentSeparator("a\n")).toBe("\n");
+		expect(segmentSeparator("a\n\n")).toBe("");
 	});
 
 	it("delivers tool status via callbacks instead of appending it to streamed text", async () => {

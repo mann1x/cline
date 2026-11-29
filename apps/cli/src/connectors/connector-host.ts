@@ -344,6 +344,11 @@ type ConnectorUserTurnInput<TState extends ConnectorThreadState> = {
 	requestStop: (reason: string) => void;
 	bindingsPath: string;
 	hookCommand?: string;
+	/**
+	 * Participant keys this connector serves (`telegram:id:123`), checked in
+	 * this process before any hook. Unset leaves the decision to the hook.
+	 */
+	allowedParticipantKeys?: readonly string[];
 	systemRules: string;
 	errorLabel: string;
 	getSessionMetadata: (
@@ -416,40 +421,51 @@ export async function handleConnectorUserTurn<
 		input.bindingsPath,
 		input.baseStartRequest,
 	);
-	const authorization = await authorizeConnectorEvent(
-		input.hookCommand,
-		{
-			adapter: input.transport,
-			botUserName: input.botUserName,
-			request: {
-				actor: {
-					id: initialState.participantKey || undefined,
-					label: initialState.participantLabel || undefined,
-					participantKey: initialState.participantKey || undefined,
-					participantLabel: initialState.participantLabel || undefined,
-				},
-				context: {
-					source: input.transport,
-					sourceEvent: "message.received",
-					threadId: input.thread.id,
-					channelId: input.thread.channelId,
-					isDM: input.thread.isDM,
-					sessionId: initialState.sessionId || undefined,
-					workspaceRoot:
-						initialState.workspaceRoot || input.baseStartRequest.workspaceRoot,
-					metadata: {
+	const allowlisted = input.allowedParticipantKeys?.length
+		? input.allowedParticipantKeys.includes(initialState.participantKey ?? "")
+		: undefined;
+	const authorization =
+		allowlisted === false
+			? {
+					action: "deny" as const,
+					message: "You are not authorized to use this bot.",
+					reason: "not_on_allowlist",
+				}
+			: await authorizeConnectorEvent(
+					input.hookCommand,
+					{
+						adapter: input.transport,
 						botUserName: input.botUserName,
+						request: {
+							actor: {
+								id: initialState.participantKey || undefined,
+								label: initialState.participantLabel || undefined,
+								participantKey: initialState.participantKey || undefined,
+								participantLabel: initialState.participantLabel || undefined,
+							},
+							context: {
+								source: input.transport,
+								sourceEvent: "message.received",
+								threadId: input.thread.id,
+								channelId: input.thread.channelId,
+								isDM: input.thread.isDM,
+								sessionId: initialState.sessionId || undefined,
+								workspaceRoot:
+									initialState.workspaceRoot ||
+									input.baseStartRequest.workspaceRoot,
+								metadata: {
+									botUserName: input.botUserName,
+								},
+							},
+							payload: {
+								text: resolvedInput,
+								textLength: resolvedInput.length,
+								textPreview: truncateConnectorText(resolvedInput),
+							},
+						},
 					},
-				},
-				payload: {
-					text: resolvedInput,
-					textLength: resolvedInput.length,
-					textPreview: truncateConnectorText(resolvedInput),
-				},
-			},
-		},
-		input.logger,
-	);
+					input.logger,
+				);
 	if (authorization.action === "deny") {
 		const denialMessage =
 			authorization.message?.trim() ||

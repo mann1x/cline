@@ -139,5 +139,13 @@ export async function authorizeConnectorEvent(
 			error,
 		});
 	}
-	return { action: "allow" };
+	// Fail closed. A hook that could not run or did not answer used to allow
+	// the message: on pandorum (2026-11-29) `jq` was missing from MSYS's
+	// login shell, and the same fallback that denied the owner there would
+	// have let anyone in had the hook only printed nothing.
+	return {
+		action: "deny",
+		message: "Authorization is unavailable right now. Ask the bot's owner.",
+		reason: "authorization_hook_failed",
+	};
 }

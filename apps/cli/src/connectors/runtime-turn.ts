@@ -108,7 +108,7 @@ export function parseConnectorApprovalDecision(
 function resolveTextDelta(
 	payload: Record<string, unknown>,
 	previous: string,
-): { delta: string; nextText: string } {
+): { delta: string; nextText: string; newSegment?: boolean } {
 	const accumulated =
 		typeof payload.accumulated === "string" ? payload.accumulated : undefined;
 	if (typeof accumulated === "string") {
@@ -124,12 +124,22 @@ function resolveTextDelta(
 				nextText: previous,
 			};
 		}
+		// Neither continues the other: a new assistant message started, and
+		// its own text is all new.
+		return { delta: accumulated, nextText: accumulated, newSegment: true };
 	}
 	const text = typeof payload.text === "string" ? payload.text : "";
 	return {
 		delta: text,
 		nextText: `${previous}${text}`,
 	};
+}
+
+/** What goes between two assistant messages of one turn: a blank line. */
+export function segmentSeparator(delivered: string): string {
+	if (!delivered.trim()) return "";
+	if (delivered.endsWith("\n\n")) return "";
+	return delivered.endsWith("\n") ? "\n" : "\n\n";
 }
 
 export function createConnectorRuntimeTurnStream(input: {
@@ -157,6 +167,8 @@ export function createConnectorRuntimeTurnStream(input: {
 			const queue: QueueItem[] = [];
 			let notify: (() => void) | undefined;
 			let streamedText = "";
+			let deliveredText = "";
+			let segmentBreakPending = false;
 			let closed = false;
 			let failed = false;
 
@@ -223,7 +235,12 @@ export function createConnectorRuntimeTurnStream(input: {
 							});
 							return;
 						}
+						if (event.eventType === "runtime.chat.iteration_start") {
+							segmentBreakPending = true;
+							return;
+						}
 						if (event.eventType === "runtime.chat.tool_call_start") {
+							segmentBreakPending = true;
 							void postStatus(
 								formatConnectorToolStatus({
 									toolName:
@@ -270,8 +287,20 @@ export function createConnectorRuntimeTurnStream(input: {
 						}
 						const resolved = resolveTextDelta(event.payload, streamedText);
 						streamedText = resolved.nextText;
+						if (resolved.newSegment) {
+							segmentBreakPending = true;
+						}
 						if (resolved.delta) {
-							push({ type: "chunk", value: resolved.delta });
+							// One turn is several assistant messages (around tool calls,
+							// after a nudge). Delivered back to back they read as one
+							// paragraph: "…create the file.Done — …" (pandorum,
+							// 2026-11-29). A blank line keeps them apart.
+							const separator = segmentBreakPending
+								? segmentSeparator(deliveredText)
+								: "";
+							segmentBreakPending = false;
+							deliveredText += separator + resolved.delta;
+							push({ type: "chunk", value: separator + resolved.delta });
 						}
 					},
 					onError: (error) => {

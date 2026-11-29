@@ -336,6 +336,41 @@ describe("handleConnectorUserTurn", () => {
 		expect(getState().welcomeSentAt).toBeUndefined();
 	});
 
+	it("denies a stranger from the built-in allowlist without asking the hook", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "connector-host-test-"));
+		tempDirs.push(dir);
+		const bindingsPath = join(dir, "threads.json");
+		const { thread, posts } = createThread({
+			participantKey: "telegram:id:999",
+			participantLabel: "stranger",
+		});
+		const turn = (allowedParticipantKeys: string[]) =>
+			handleConnectorUserTurn({
+				thread: thread as never,
+				text: "hello",
+				client: {} as never,
+				pendingApprovals: new Map(),
+				baseStartRequest: baseStartRequest() as never,
+				explicitSystemPrompt: undefined,
+				clientId: "client-1",
+				logger: {
+					core: { debug: vi.fn(), log: vi.fn(), error: vi.fn() },
+				} as never,
+				transport: "telegram",
+				botUserName: "cerebriline_bot",
+				requestStop: vi.fn(),
+				bindingsPath,
+				allowedParticipantKeys,
+				systemRules: "rules",
+				errorLabel: "Telegram",
+				getSessionMetadata: () => ({}),
+				reusedLogMessage: "reused",
+			});
+		await turn(["telegram:id:175"]);
+		expect(posts).toEqual([{ raw: "You are not authorized to use this bot." }]);
+		expect(authorizeConnectorEventMock).not.toHaveBeenCalled();
+	});
+
 	it("ignores bare connector slash commands in shared threads", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "connector-host-test-"));
 		tempDirs.push(dir);

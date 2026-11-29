@@ -52,7 +52,7 @@ const connectors: Array<{
 	{
 		name: "telegram",
 		connector: telegramConnector,
-		baseArgs: ["--bot-token", "123:token"],
+		baseArgs: ["--bot-token", "123:token", "--allowed-user-id", "1"],
 	},
 ];
 

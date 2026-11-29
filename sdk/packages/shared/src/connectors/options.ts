@@ -46,6 +46,8 @@ export type ConnectTelegramOptions = {
 	enableTools: boolean;
 	rpcAddress: string;
 	hookCommand?: string;
+	/** Participant keys served (`telegram:id:123`), checked in-process. */
+	allowedParticipantKeys?: string[];
 	/** A saved profile to run on; unset runs the extension's model for `mode`. */
 	profile?: string;
 	/** How chat-started sessions treat tool calls; `ask` when unset. */
