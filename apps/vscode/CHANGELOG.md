@@ -68,7 +68,9 @@ Upstream Cline's own changelog is a separate document and is not reproduced here
 - **A pipeline run wakes an idle conversation when it ends.** A run that
   finishes or fails while its conversation is idle now gives the model a
   turn with the outcome, so it can carry on the plan or deal with the
-  failure; an info row in the chat says why it woke. A pipeline with
+  failure; an info row in the chat says why it woke, the turn shows as
+  working from the start, and a message you type meanwhile is queued as
+  during any turn. A pipeline with
   `"wakeOn": "failure"` wakes it only when a run fails, and a successful run
   is told with your next message. Tests, steps of another pipeline, and runs
   you stopped never wake it. The model is also told now how a run without a

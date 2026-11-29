@@ -464,6 +464,11 @@ export class Controller {
 					.wakeIdleSession(ended.sessionId, {
 						notice: `${ended.line} The conversation resumes so the model can act on it.`,
 						prompt: PIPELINE_WAKE_PROMPT,
+						// As askResponse does for a sent message.
+						onStart: () => {
+							this.turnStateTracker.set("streaming")
+							this.messageTranslatorState.clearTurnOutcome()
+						},
 					})
 					.catch((error) => Logger.warn(`[SdkController] pipeline wake failed: ${error}`))
 			},

@@ -226,7 +226,19 @@ export class SdkFollowupCoordinator {
 	 * it woke in an info row; the prompt is not shown as theirs. Returns
 	 * whether it woke.
 	 */
-	async wakeIdleSession(sessionId: string, wake: { notice: string; prompt: string }): Promise<boolean> {
+	async wakeIdleSession(
+		sessionId: string,
+		wake: {
+			notice: string
+			prompt: string
+			/**
+			 * Moves the turn phase to "streaming", as a sent message does: the
+			 * footer shows the turn working, and a message typed meanwhile is
+			 * queued instead of the send button being blocked.
+			 */
+			onStart?: () => void
+		},
+	): Promise<boolean> {
 		let woke = false
 		await this.options.runExclusive(async () => {
 			const session = this.options.sessions.getActiveSession()
@@ -237,7 +249,9 @@ export class SdkFollowupCoordinator {
 				return
 			}
 			this.options.sessions.setRunning(true)
+			wake.onStart?.()
 			this.options.resetMessageTranslator()
+			await this.options.postStateToWebview()
 			const row: ClineMessage = { ts: Date.now(), type: "say", say: "info", text: wake.notice, partial: false }
 			this.options.messages.appendAndEmit([row], { type: "status", payload: { sessionId, status: "running" } })
 			this.options.sessions.fireAndForgetSend(session.sdkHost, sessionId, wake.prompt)

@@ -661,8 +661,15 @@ describe("SdkFollowupCoordinator", () => {
 			const activeSession = makeActiveSession()
 			const { coordinator, options } = makeCoordinator({ activeSession })
 
-			expect(await coordinator.wakeIdleSession("session-123", wake)).toBe(true)
+			const onStart = vi.fn()
+			expect(await coordinator.wakeIdleSession("session-123", { ...wake, onStart })).toBe(true)
 			expect(options.sessions.setRunning).toHaveBeenCalledWith(true)
+			// The turn is shown as working (and a typed message queues) before anything is sent.
+			expect(onStart).toHaveBeenCalledOnce()
+			expect(options.postStateToWebview).toHaveBeenCalled()
+			expect(onStart.mock.invocationCallOrder[0]).toBeLessThan(
+				options.sessions.fireAndForgetSend.mock.invocationCallOrder[0] ?? 0,
+			)
 			expect(options.messages.appendAndEmit).toHaveBeenCalledWith(
 				[expect.objectContaining({ say: "info", text: wake.notice })],
 				{ type: "status", payload: { sessionId: "session-123", status: "running" } },
@@ -672,7 +679,9 @@ describe("SdkFollowupCoordinator", () => {
 
 		it("does nothing during a turn, or for a conversation that is not on screen", async () => {
 			const running = makeCoordinator({ activeSession: { ...makeActiveSession(), isRunning: true } })
-			expect(await running.coordinator.wakeIdleSession("session-123", wake)).toBe(false)
+			const onStart = vi.fn()
+			expect(await running.coordinator.wakeIdleSession("session-123", { ...wake, onStart })).toBe(false)
+			expect(onStart).not.toHaveBeenCalled()
 			expect(running.options.sessions.fireAndForgetSend).not.toHaveBeenCalled()
 
 			const other = makeCoordinator({ activeSession: makeActiveSession() })
