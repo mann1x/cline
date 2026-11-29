@@ -257,8 +257,17 @@ export interface PipelineDefinition {
 	 * `run`, `pipeline`, `node` and `error` (n8n's error workflow).
 	 */
 	onFailure?: string;
+	/**
+	 * When a run of this pipeline, started in a conversation that is idle by
+	 * the time it ends, gives that conversation a turn: `"end"` (the default)
+	 * for any outcome, `"failure"` only when it failed. A run that does not
+	 * wake it is still told with the next message.
+	 */
+	wakeOn?: PipelineWakeOn;
 	nodes: PipelineNode[];
 }
+
+export type PipelineWakeOn = "end" | "failure";
 
 /** The named outputs a node type fires; a bare ref means `out`. */
 export function nodePorts(node: PipelineNode): string[] {

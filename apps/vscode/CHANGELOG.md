@@ -62,8 +62,24 @@ Upstream Cline's own changelog is a separate document and is not reproduced here
   in), confirms, starts the run in the conversation on screen and opens it,
   where Retry, Skip, Re-run from here and Stop work as before. A
   conversation reopened from history is resumed for it without a model
-  turn; the model hears of the run with your next message. Before, only the
-  model could start a run.
+  turn. Before, only the model could start a run.
+- **A pipeline run wakes an idle conversation when it ends.** A run that
+  finishes or fails while its conversation is idle now gives the model a
+  turn with the outcome, so it can carry on the plan or deal with the
+  failure; an info row in the chat says why it woke. A pipeline with
+  `"wakeOn": "failure"` wakes it only when a run fails, and a successful run
+  is told with your next message. Tests, steps of another pipeline, and runs
+  you stopped never wake it. The model is also told now how a run without a
+  task on the board ended: before, it heard nothing.
+- **Make a task plan asks where the tasks go.** After the plan's name it
+  asks: this conversation's board (a conversation reopened from history is
+  resumed for it, without a turn), a draft, or only saving the plan. The
+  tasks go on the board you pick (Add or Replace when it has tasks already)
+  and the Board shows it. Before, the plan was only saved as a file, with a
+  notice that was easy to miss.
+- **Board: dropdowns follow the theme.** The board picker the Board shows
+  when it is narrow, and its other dropdowns, were drawn white on a dark
+  theme.
 - **Browser: click and type by element ref.** `open`, `click` and
   `type` now list the page's buttons, links, fields and headings, each
   clickable one with a ref (`@e3`), and `click`/`type` take a `ref`

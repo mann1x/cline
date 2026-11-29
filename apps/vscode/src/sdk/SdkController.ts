@@ -207,6 +207,13 @@ interface ClineAuthRetry {
 	hasConversation: boolean
 }
 
+/**
+ * The turn a pipeline run's end gives an idle conversation. What the run did
+ * is in the [SYSTEM] note the board queued, which rides on this message.
+ */
+const PIPELINE_WAKE_PROMPT =
+	"[PIPELINE] A pipeline run ended while the conversation was idle. Its outcome is in the [SYSTEM] note with this message: carry on with the work it affects, or say in one line that it needs nothing."
+
 // ---------------------------------------------------------------------------
 // Controller
 // ---------------------------------------------------------------------------
@@ -450,6 +457,15 @@ export class Controller {
 			},
 			onPipelineAttach: (control) => {
 				this.pipelineControl = control
+			},
+			onPipelineRunEnded: (ended) => {
+				if (!ended.wake) return
+				void this.followups
+					.wakeIdleSession(ended.sessionId, {
+						notice: `${ended.line} The conversation resumes so the model can act on it.`,
+						prompt: PIPELINE_WAKE_PROMPT,
+					})
+					.catch((error) => Logger.warn(`[SdkController] pipeline wake failed: ${error}`))
 			},
 			onTaskGraphChange: () => {
 				this.taskBoardMemory.changed()
@@ -986,6 +1002,15 @@ export class Controller {
 			}
 		}
 		return control.act(action)
+	}
+
+	/**
+	 * The conversation on screen made live without a turn (one reopened from
+	 * history), for the Board's "Make a task plan…" onto its board.
+	 */
+	async resumeOnScreen(): Promise<{ ok: true } | { ok: false; line: string }> {
+		const resumed = await this.followups.resumeWithoutTurn()
+		return resumed.ok ? { ok: true } : resumed
 	}
 
 	/**

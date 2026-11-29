@@ -769,7 +769,8 @@ export class TaskGraphTracker {
 	 */
 	notePipelineEnded(lines: readonly string[]): void {
 		if (lines.length === 0) return;
-		this.doneNotes.push(`[SYSTEM] A pipeline run ended. ${lines.join(" ")}`);
+		// The first line is the run's own outcome ("Pipeline run X (name) failed at …").
+		this.doneNotes.push(`[SYSTEM] ${lines.join(" ")}`);
 		this.boardDue = true;
 	}
 

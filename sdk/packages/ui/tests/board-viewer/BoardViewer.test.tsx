@@ -172,6 +172,7 @@ const answer = (
 		errors?: string[];
 		lines?: string[];
 		run?: string;
+		board?: string;
 		pipeline?: string;
 	},
 ) => {
@@ -519,6 +520,37 @@ describe("the board viewer", () => {
 		await waitFor(() =>
 			expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
 				"Run release-2",
+			),
+		);
+	});
+
+	it("shows the board a task plan was put on", async () => {
+		const draft = (slot: number) => ({
+			key: `draft:${slot}`,
+			kind: "draft",
+			label: `Draft ${slot}`,
+			tasks: 0,
+			open: 0,
+			editable: true,
+		});
+		render(<BoardViewer transport={transport} />);
+		send({
+			...data,
+			boards: [draft(1), draft(2)],
+			focus: { pipeline: "release" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Make a task plan…" }));
+		expect(sentOf("boardViewer/toTemplate").at(-1)).toMatchObject({
+			slug: "release",
+		});
+		answer("boardViewer/toTemplate", {
+			ok: true,
+			lines: ["Saved 2 tasks as the plan release."],
+			board: "draft:2",
+		});
+		await waitFor(() =>
+			expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+				"Draft 2",
 			),
 		);
 	});

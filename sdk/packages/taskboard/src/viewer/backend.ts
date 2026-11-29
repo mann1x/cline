@@ -38,6 +38,9 @@ import {
 	type ViewerRunOp,
 } from "../protocol";
 import {
+	expandTaskTemplate,
+	findTaskTemplate,
+	loadTaskTemplates,
 	saveTaskTemplate,
 	TASK_TEMPLATE_DIR,
 	templateSlug,
@@ -89,6 +92,13 @@ export interface BoardBackendOptions {
 		pipeline: string;
 		inputs: Record<string, unknown>;
 	}) => Promise<{ ok: boolean; lines: string[]; run?: string }>;
+	/**
+	 * Make the conversation on screen live without a turn (one reopened from
+	 * history), so its board takes changes: for "Make a task plan…" onto it.
+	 */
+	resumeConversation?: () => Promise<
+		{ ok: true } | { ok: false; line: string }
+	>;
 	ui: BoardHostUi;
 	/** A part of the data failed to read; the tab is drawn without it. */
 	onError?: (message: string, error: unknown) => void;
@@ -171,6 +181,8 @@ type Outcome = {
 	lines?: string[];
 	run?: string;
 	pipeline?: string;
+	/** The board a request put tasks on: the tab shows it. */
+	board?: string;
 };
 
 /** The confirm for each run action: its button, and what it does. */
@@ -595,12 +607,70 @@ export function createBoardBackend(options: BoardBackendOptions): BoardBackend {
 			await ui.ask({
 				title: "Make a task plan from the pipeline",
 				prompt:
-					'The plan\'s name. Its steps become tasks: load it onto a board with Load… → A saved plan, or the model starts from it with task_plan {"template": name}.',
+					"The plan's name. Its steps become tasks; next you pick the board they go on, or keep the plan for later (Load… → A saved plan, or the model's task_plan with its name).",
 				value: file.name,
 				validate: (value) => (value.trim() ? undefined : "Give it a name."),
 			})
 		)?.trim();
 		if (!name) return { ok: false };
+		const tasks = pipelineToTemplate(definition, name).tasks.length;
+
+		// Where it goes, asked before anything is written.
+		type Where = {
+			label: string;
+			description?: string;
+			detail?: string;
+			key?: string;
+			resume?: boolean;
+		};
+		const boards = options.boards;
+		const entries = boards ? await boards.list({ cachedOnly: true }) : [];
+		const count = (entry: ViewerBoardEntry) =>
+			entry.tasks > 0
+				? `${entry.tasks} task${entry.tasks === 1 ? "" : "s"}, ${entry.open} open`
+				: "empty";
+		const places: Where[] = [];
+		const conversation = entries.find((entry) => entry.kind === "conversation");
+		if (conversation?.editable) {
+			places.push({
+				label: "This conversation's board",
+				description: count(conversation),
+				...(conversation.detail ? { detail: conversation.detail } : {}),
+				key: conversation.key,
+			});
+		} else if (conversation && options.resumeConversation) {
+			places.push({
+				label: "This conversation's board",
+				description: `${count(conversation)}; resumes the conversation, without a turn`,
+				...(conversation.detail ? { detail: conversation.detail } : {}),
+				key: conversation.key,
+				resume: true,
+			});
+		}
+		for (const entry of entries) {
+			if (entry.kind !== "draft") continue;
+			places.push({
+				label: entry.label,
+				description: count(entry),
+				detail: "a draft board: it starts the next new conversation",
+				key: entry.key,
+			});
+		}
+		places.push({
+			label: "Only save the plan",
+			description: "no board now",
+			detail:
+				"Load it later with Load… → A saved plan, or the model starts from it with task_plan.",
+		});
+		const where =
+			places.length === 1
+				? places[0]
+				: await ui.pick<Where>(
+						places,
+						`Where do the ${tasks} task${tasks === 1 ? "" : "s"} of ${name} go?`,
+					);
+		if (!where) return { ok: false };
+
 		const dir = join(root, TASK_TEMPLATE_DIR);
 		if (existsSync(join(dir, `${templateSlug(name)}.json`))) {
 			const answer = await ui.confirm(
@@ -611,10 +681,48 @@ export function createBoardBackend(options: BoardBackendOptions): BoardBackend {
 		}
 		const template = pipelineToTemplate(definition, name);
 		const path = saveTaskTemplate(dir, template);
-		ui.info(
-			`Saved ${template.tasks.length} task${template.tasks.length === 1 ? "" : "s"} as the plan ${name} in ${ui.relative ? ui.relative(path) : path}. Load it onto a board with Load… → A saved plan.`,
+		const saved = `Saved ${template.tasks.length} task${template.tasks.length === 1 ? "" : "s"} as the plan ${name} in ${ui.relative ? ui.relative(path) : path}.`;
+		if (!where.key || !boards) {
+			ui.info(`${saved} Load it onto a board with Load… → A saved plan.`);
+			return { ok: true, lines: [saved] };
+		}
+
+		if (where.resume && options.resumeConversation) {
+			const resumed = await options.resumeConversation();
+			if (!resumed.ok) return { ok: false, errors: [saved, resumed.line] };
+		}
+		// The plan as saved, its {{variables}} asked for as Load asks them.
+		const stored =
+			findTaskTemplate(loadTaskTemplates([dir]), name) ?? undefined;
+		const vars: Record<string, string> = {};
+		for (const variable of stored?.vars ?? []) {
+			const value = await ui.input(
+				`"${name}" asks for {{${variable}}}`,
+				variable,
+			);
+			if (value === undefined) return { ok: false, errors: [saved] };
+			vars[variable] = value;
+		}
+		const planned = stored
+			? expandTaskTemplate(stored, vars).tasks
+			: template.tasks;
+		const placed = await boards.place(
+			where.key,
+			planned,
+			`the plan ${name}`,
+			(question, ...buttons) => ui.confirm(question, ...buttons),
 		);
-		return { ok: true };
+		if (!placed.ok) {
+			return placed.errors
+				? { ok: false, errors: [saved, ...placed.errors] }
+				: { ok: false, lines: [saved] };
+		}
+		ui.info(`${saved} Its tasks are on ${boards.describe(where.key)}.`);
+		return {
+			ok: true,
+			lines: [saved, ...(placed.lines ?? [])],
+			board: where.key,
+		};
 	};
 
 	const saveReport = async (request: {

@@ -98,8 +98,54 @@ export interface PipelineSessionOptions {
 	approveHow?: (slug: string) => string;
 	/** Each run's journal events, for the host (the panel, the viewer). */
 	onRunChange?: (run: PipelineRun) => void;
-	/** A run ended: what the conversation's board said (gates opened, "Ready now"). */
-	onRunEnded?: (run: PipelineRun, lines: string[]) => void;
+	/**
+	 * A run ended: what the conversation's board said (gates opened, "Ready
+	 * now"), and how it ended, with whether it should wake an idle
+	 * conversation.
+	 */
+	onRunEnded?: (
+		run: PipelineRun,
+		lines: string[],
+		ended: PipelineRunEnded,
+	) => void;
+}
+
+/** How a run ended, for the conversation it was started in. */
+export interface PipelineRunEnded {
+	status: PipelineRunResult["status"];
+	/** One line for the model and the person: the run, its pipeline, how it ended. */
+	line: string;
+	/**
+	 * Whether an idle conversation is given a turn for it: a top-level run
+	 * (not a test, not a step of another pipeline, not an onFailure run) that
+	 * nobody stopped, and under `wakeOn: "failure"` only a failed one.
+	 */
+	wake: boolean;
+}
+
+/** The line and the wake decision for a run that ended. */
+export function describeRunEnd(
+	run: { id: string; definition: Pick<PipelineDefinition, "name" | "wakeOn"> },
+	result: Pick<PipelineRunResult, "status" | "error" | "failedNode">,
+	context: { test?: boolean; stack?: string[] } = {},
+): PipelineRunEnded {
+	const name = run.definition.name;
+	const how =
+		result.status === "done"
+			? "finished"
+			: result.status === "failed"
+				? `failed${result.failedNode ? ` at ${result.failedNode}` : ""}${result.error ? `: ${result.error}` : ""}`
+				: `was stopped${result.error ? `: ${result.error}` : ""}`;
+	const topLevel = !context.test && (context.stack ?? []).length === 0;
+	const wake =
+		topLevel &&
+		result.status !== "stopped" &&
+		(run.definition.wakeOn !== "failure" || result.status === "failed");
+	return {
+		status: result.status,
+		line: `Pipeline run ${run.id} (${name}) ${how}.`,
+		wake,
+	};
 }
 
 export interface PipelineRunSummary {
@@ -533,7 +579,11 @@ export class PipelineSession {
 					const started = this.startOnFailure(run, result, context.stack ?? []);
 					if (started) lines.push(started);
 				}
-				this.options.onRunEnded?.(run, lines);
+				this.options.onRunEnded?.(
+					run,
+					lines,
+					describeRunEnd(run, result, context),
+				);
 			},
 			(error) => {
 				this.live.delete(run.id);

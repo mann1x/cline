@@ -70,7 +70,7 @@ const CATALOG = [
 	"- http: url, method? (GET), headers?, body? (JSON unless text), allowFailure? (a status outside 2xx fails it otherwise). Asks the person unless the pipeline_http policy approves. Items: the JSON list, or [{status, headers, body}].",
 	"- pipeline: pipeline (another pipeline's name), inputs?. Runs its approved version to the end; items: what its last nodes gave. Never itself, at most 5 deep.",
 	`Expressions: {{ … }} in any text. Names: $vars (inputs), $node.<id> (items, exit, stdout, stderr, text, port), $input, $item / $json, $index, $run, $env. Functions: ${EXPRESSION_FUNCTIONS.join(", ")}. No JavaScript.`,
-	'Top level: {"name", "description"?, "inputs"? {name: {type, default?, required?}}, "maxParallel"? (4), "onFailure"? (a pipeline started when a run fails, with inputs run, pipeline, node, error), "nodes": [...]}.',
+	'Top level: {"name", "description"?, "inputs"? {name: {type, default?, required?}}, "maxParallel"? (4), "onFailure"? (a pipeline started when a run fails, with inputs run, pipeline, node, error), "wakeOn"? ("end", the default: a run that ends while the conversation is idle gives it a turn; "failure": only a failed run does), "nodes": [...]}.',
 ];
 
 function record(input: unknown): Record<string, unknown> {

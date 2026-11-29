@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type AgentTool, createTool } from "@cline/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { attachTaskBoard } from "./attach";
-import { savePipeline } from "./pipelines/workspace";
+import { approvePipeline, savePipeline } from "./pipelines/workspace";
 import { TASK_BOARD_RULES_HEADING } from "./task-graph/tracker";
 
 let root: string;
@@ -121,6 +121,46 @@ describe("attachTaskBoard", () => {
 		)) as unknown;
 		expect(JSON.stringify(result)).toContain("hi");
 		expect(board.pipelineControl?.sessionId).toBe("s1");
+	});
+
+	it("a run with no task still tells the model how it ended, and the host hears whether to wake", async () => {
+		const echo = createTool({
+			name: "echo_tool",
+			description: "Echo.",
+			inputSchema: { type: "object", properties: { line: { type: "string" } } },
+			execute: async (input: { line?: string }) => ({ echoed: input.line }),
+		}) as AgentTool;
+		const ended: { line: string; wake: boolean }[] = [];
+		const board = attachTaskBoard({
+			sessionId: "s1",
+			workspaceRoot: root,
+			pipelines: {
+				pollMs: 5,
+				onRunEnded: (_run, end) => ended.push(end),
+			},
+		});
+		board.setTools(() => [echo]);
+		savePipeline(root, {
+			name: "Say",
+			nodes: [
+				{ id: "say", type: "tool", tool: "echo_tool", input: { line: "hi" } },
+			],
+		});
+		approvePipeline(root, "say");
+		const started = board.pipelineControl?.start({ pipeline: "say" });
+		expect(started?.ok).toBe(true);
+		for (let i = 0; i < 200 && ended.length === 0; i++)
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		expect(ended).toEqual([
+			{
+				status: "done",
+				line: "Pipeline run say-1 (Say) finished.",
+				wake: true,
+			},
+		]);
+		expect(board.runStartNote()).toContain(
+			"[SYSTEM] Pipeline run say-1 (Say) finished.",
+		);
 	});
 
 	it("puts a team runtime's tasks on the board when it can take one", () => {

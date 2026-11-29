@@ -253,6 +253,7 @@ describe("the board viewer's requests", () => {
 		expect(file?.definition?.nodes.map((node) => node.id)).toEqual(["t1", "t1-check", "t2-gate", "t2"])
 
 		ui.input = "Release recipe"
+		ui.pick = "Only save the plan"
 		expect(await request({ type: "boardViewer/toTemplate", slug: "from-the-board" })).toMatchObject({ ok: true })
 		const template = JSON.parse(
 			readFileSync(join(root, ".cerebriline", "task-templates", "release-recipe.json"), "utf8"),
@@ -493,6 +494,45 @@ describe("the board viewer's requests", () => {
 
 		ui.pick = undefined
 		expect(await request({ type: "boardViewer/newPipeline" })).toMatchObject({ ok: false })
+	})
+
+	describe("a task plan asks where its tasks go", () => {
+		const twoSteps = {
+			name: "Release",
+			nodes: [
+				{ id: "build", type: "command", command: "make" },
+				{ id: "ship", type: "command", command: "make ship", after: ["build"] },
+			],
+		}
+
+		it("offers this conversation's board, the drafts and saving only; a draft gets the tasks and is shown", async () => {
+			savePipeline(root, twoSteps, undefined, { by: "person" })
+			ui.input = "Release plan"
+			ui.pick = "Draft 2"
+			const reply = (await request({ type: "boardViewer/toTemplate", slug: "release" })) as { ok: boolean; board?: string }
+			expect(ui.picks.at(-1)).toEqual(["This conversation's board", "Draft 1", "Draft 2", "Draft 3", "Only save the plan"])
+			expect(reply).toMatchObject({ ok: true, board: "draft:2" })
+			expect(boards.hasTasks(draftKey(2))).toBe(true)
+			expect(existsSync(join(root, ".cerebriline", "task-templates", "release-plan.json"))).toBe(true)
+		})
+
+		it("puts them on the live conversation's board as the person's plan", async () => {
+			savePipeline(root, twoSteps, undefined, { by: "person" })
+			ui.input = "Release plan"
+			ui.pick = "This conversation's board"
+			expect(await request({ type: "boardViewer/toTemplate", slug: "release" })).toMatchObject({ ok: true, board: "live" })
+			expect(boardEdit).toHaveBeenCalledWith(expect.objectContaining({ op: "plan" }))
+		})
+
+		it("with no conversation open, offers the drafts; cancelling the question writes nothing", async () => {
+			savePipeline(root, twoSteps, undefined, { by: "person" })
+			conversationValue = undefined
+			ui.input = "Release plan"
+			ui.pick = undefined
+			expect(await request({ type: "boardViewer/toTemplate", slug: "release" })).toMatchObject({ ok: false })
+			expect(ui.picks.at(-1)).toEqual(["Draft 1", "Draft 2", "Draft 3", "Only save the plan"])
+			expect(existsSync(join(root, ".cerebriline", "task-templates"))).toBe(false)
+		})
 	})
 
 	it("refuses a task plan with no tasks and says why, instead of saving it empty", async () => {

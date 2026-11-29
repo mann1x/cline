@@ -2076,6 +2076,7 @@ export type {
 	CoreCompactionSummarizerConfig,
 	CoreModelConfig,
 	CorePipelineControl,
+	CorePipelinesConfig,
 	CoreRuntimeFeatures,
 	CoreSessionConfig,
 	CoreTaskGraphControl,

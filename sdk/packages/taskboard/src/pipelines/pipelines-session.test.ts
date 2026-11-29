@@ -6,8 +6,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TaskGraphStore } from "../task-graph/store";
 import { TaskGraphTracker } from "../task-graph/tracker";
 import type { PipelineDefinition } from "./model";
-import { PipelineSession, type PipelineSessionOptions } from "./session";
+import {
+	describeRunEnd,
+	PipelineSession,
+	type PipelineSessionOptions,
+} from "./session";
 import { createPipelineTool } from "./tool";
+import { validatePipeline } from "./validate";
 import {
 	approvePipeline,
 	findPipeline,
@@ -344,7 +349,8 @@ describe("the session host", () => {
 		approvePipeline(root, "say hello");
 		const s = session({
 			board: tracker.store,
-			onRunEnded: (_run, lines) => tracker.notePipelineEnded(lines),
+			onRunEnded: (_run, lines, ended) =>
+				tracker.notePipelineEnded([ended.line, ...lines]),
 		});
 		const run = s.run("say hello", {}, "T2");
 		expect(tracker.store.getState().tasks.get("T2")?.gates[0]?.spec).toBe(
@@ -355,8 +361,70 @@ describe("the session host", () => {
 			() => tracker.store.getState().tasks.get("T2")?.gates[0]?.open === true,
 		);
 		const told = tracker.takePendingReminder() ?? "";
-		expect(told).toContain("A pipeline run ended.");
+		expect(told).toContain("Pipeline run say-hello-1 (Say hello) finished.");
 		expect(told).toContain("T2: pipeline:say-hello-1 opened.");
+	});
+});
+
+describe("a run's end wakes an idle conversation (wakeOn)", () => {
+	const run = (wakeOn?: "end" | "failure") => ({
+		id: "p-1",
+		definition: { name: "P", ...(wakeOn ? { wakeOn } : {}) },
+	});
+
+	it("by default a finished or failed run wakes it; a stopped one does not", () => {
+		expect(describeRunEnd(run(), { status: "done" })).toEqual({
+			status: "done",
+			line: "Pipeline run p-1 (P) finished.",
+			wake: true,
+		});
+		expect(
+			describeRunEnd(run(), {
+				status: "failed",
+				failedNode: "build",
+				error: "exit 2",
+			}),
+		).toMatchObject({
+			line: "Pipeline run p-1 (P) failed at build: exit 2.",
+			wake: true,
+		});
+		expect(describeRunEnd(run(), { status: "stopped" }).wake).toBe(false);
+	});
+
+	it('wakeOn "failure": only a failed run wakes it', () => {
+		expect(describeRunEnd(run("failure"), { status: "done" }).wake).toBe(false);
+		expect(describeRunEnd(run("failure"), { status: "failed" }).wake).toBe(
+			true,
+		);
+	});
+
+	it("a test, a step of another pipeline and an onFailure run never wake it", () => {
+		expect(
+			describeRunEnd(run(), { status: "failed" }, { test: true }).wake,
+		).toBe(false);
+		expect(
+			describeRunEnd(run(), { status: "done" }, { stack: ["Parent"] }).wake,
+		).toBe(false);
+	});
+
+	it("the session reports it when a run ends", async () => {
+		savePipeline(root, { ...simple, wakeOn: "failure" });
+		approvePipeline(root, "say hello");
+		const ended: { wake: boolean; line: string }[] = [];
+		const s = session({ onRunEnded: (_run, _lines, end) => ended.push(end) });
+		await s.run("say hello", {}).result();
+		await until(() => ended.length === 1);
+		expect(ended[0]).toMatchObject({
+			line: "Pipeline run say-hello-1 (Say hello) finished.",
+			wake: false,
+		});
+	});
+
+	it('the validator takes "end" and "failure" and nothing else', () => {
+		expect(validatePipeline({ ...simple, wakeOn: "failure" }).ok).toBe(true);
+		expect(validatePipeline({ ...simple, wakeOn: "always" }).errors).toContain(
+			'"wakeOn" is "end" (an idle conversation is given a turn when a run ends) or "failure" (only when it fails)',
+		);
 	});
 });
 

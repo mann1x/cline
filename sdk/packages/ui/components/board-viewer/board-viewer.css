@@ -105,7 +105,39 @@
 	flex: 1;
 }
 .bv-source-select {
+	background: var(--vscode-dropdown-background, var(--bv-surface));
+	border: 1px solid var(--vscode-dropdown-border, var(--bv-border));
+	border-radius: 2px;
+	color: var(--vscode-dropdown-foreground, var(--bv-fg));
 	display: none;
+	font: inherit;
+	min-width: 0;
+	padding: 2px 6px;
+}
+/*
+ * Every select in the panel, and the list it opens, in the theme's dropdown
+ * colours: unstyled, Chromium draws a white control and a white option list
+ * on a dark theme. :where keeps it below a class such as .bv-input.
+ */
+.bv :where(select) {
+	background: var(--vscode-dropdown-background, var(--bv-surface));
+	border: 1px solid var(--vscode-dropdown-border, var(--bv-border));
+	color: var(--vscode-dropdown-foreground, var(--bv-fg));
+}
+.bv :where(select option, select optgroup) {
+	background: var(
+		--vscode-dropdown-listBackground,
+		var(--vscode-dropdown-background, var(--bv-surface))
+	);
+	color: var(--vscode-dropdown-foreground, var(--bv-fg));
+}
+:where(
+		body.vscode-dark,
+		body.vscode-high-contrast:not(.vscode-high-contrast-light)
+	)
+	.bv
+	:where(select) {
+	color-scheme: dark;
 }
 
 /* Tabs */

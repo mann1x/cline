@@ -288,6 +288,7 @@ export async function activate(context: vscode.ExtensionContext) {
 			boards,
 			runAction: (action) => webview.controller.pipelineRunAction(action),
 			startRun: (request) => webview.controller.pipelineStart(request),
+			resumeConversation: () => webview.controller.resumeOnScreen(),
 			catalog: () => viewerCatalog(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath),
 		}
 		setBoardViewerOpener((focus) => openBoardViewerPanel(boardViewerDeps, focus))

@@ -1,4 +1,4 @@
-import type { CorePipelineControl, CoreSessionConfig, CoreTaskGraphControl } from "@cline/core"
+import type { CorePipelineControl, CorePipelinesConfig, CoreSessionConfig, CoreTaskGraphControl } from "@cline/core"
 import { type AgentHooks, type AgentTool, createSwitchToActModeTool, withSwitchToActModeTool } from "@cline/shared"
 import type { StateManager } from "@/core/storage/StateManager"
 import { offerAgentProfileRepair } from "./agent-profile-repair"
@@ -32,6 +32,8 @@ export interface SdkSessionConfigBuilderOptions {
 	onTaskGraphChange?: () => void
 	/** The live session's pipeline runs, for the board viewer's Retry, Skip, Re-run and Stop. */
 	onPipelineAttach?: (control: CorePipelineControl) => void
+	/** A pipeline run of the session ended: an idle conversation may be given a turn for it. */
+	onPipelineRunEnded?: (ended: Parameters<NonNullable<CorePipelinesConfig["onRunEnded"]>>[0]) => void
 	/** A saved board the session starts from, when it is a new conversation. */
 	takeTaskGraphSeed?: () => { events: unknown[]; by: string; about?: string } | undefined
 }
@@ -116,6 +118,7 @@ export class SdkSessionConfigBuilder {
 				...config.pipelines,
 				approveHow: () => "Approve on the Board tab, or the command palette's Cerebriline: Approve Pipeline",
 				onAttach: (control) => this.options.onPipelineAttach?.(control),
+				onRunEnded: (ended) => this.options.onPipelineRunEnded?.(ended),
 			}
 		}
 		// Plan only: the tool disappears once the session is rebuilt in act mode,

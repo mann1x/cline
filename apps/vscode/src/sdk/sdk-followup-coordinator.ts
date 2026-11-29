@@ -218,6 +218,35 @@ export class SdkFollowupCoordinator {
 	}
 
 	/**
+	 * A turn nobody typed, for something that happened while the conversation
+	 * was idle (a pipeline run ended). Only for `sessionId` while it is the
+	 * conversation on screen and no turn is running: during a turn the news
+	 * reaches the model with the next tool results, and a conversation the
+	 * person left has it with their next message there. The person sees why
+	 * it woke in an info row; the prompt is not shown as theirs. Returns
+	 * whether it woke.
+	 */
+	async wakeIdleSession(sessionId: string, wake: { notice: string; prompt: string }): Promise<boolean> {
+		let woke = false
+		await this.options.runExclusive(async () => {
+			const session = this.options.sessions.getActiveSession()
+			if (!session || session.sessionId !== sessionId || session.isRunning) {
+				Logger.log(
+					`[SdkController] wake for ${sessionId} skipped: ${!session || session.sessionId !== sessionId ? "not the conversation on screen" : "a turn is running"}`,
+				)
+				return
+			}
+			this.options.sessions.setRunning(true)
+			this.options.resetMessageTranslator()
+			const row: ClineMessage = { ts: Date.now(), type: "say", say: "info", text: wake.notice, partial: false }
+			this.options.messages.appendAndEmit([row], { type: "status", payload: { sessionId, status: "running" } })
+			this.options.sessions.fireAndForgetSend(session.sdkHost, sessionId, wake.prompt)
+			woke = true
+		})
+		return woke
+	}
+
+	/**
 	 * The conversation on screen, made live without a turn: for the Board's
 	 * Run on a conversation reopened from history and not resumed yet. The
 	 * session is rebuilt from history exactly as a follow-up rebuilds it

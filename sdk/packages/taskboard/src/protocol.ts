@@ -211,6 +211,8 @@ export interface ViewerReplyMessage {
 	run?: string;
 	/** The pipeline a request made: the viewer shows it. */
 	pipeline?: string;
+	/** The board a request put tasks on: the viewer shows it. */
+	board?: string;
 }
 
 /** A task from the board, as board → pipeline takes it. */

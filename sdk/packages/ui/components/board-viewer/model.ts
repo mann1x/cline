@@ -208,6 +208,8 @@ export interface ViewerReply {
 	run?: string;
 	/** The pipeline a request made. */
 	pipeline?: string;
+	/** The board a request put tasks on. */
+	board?: string;
 }
 
 type Asked = Extract<ViewerRequest, { id: number }>;
@@ -251,6 +253,7 @@ export function settleReply(message: unknown): boolean {
 		...(typeof message.pipeline === "string"
 			? { pipeline: message.pipeline }
 			: {}),
+		...(typeof message.board === "string" ? { board: message.board } : {}),
 	});
 	return true;
 }

@@ -29,7 +29,7 @@ import type {
 	ToolPolicy,
 } from "@cline/shared";
 import type { PipelineRun } from "./pipelines/runner";
-import { PipelineSession } from "./pipelines/session";
+import { type PipelineRunEnded, PipelineSession } from "./pipelines/session";
 import { createPipelineTool, withPipelineRules } from "./pipelines/tool";
 import { renderBoardListing, renderMermaid } from "./task-graph/board";
 import type {
@@ -104,6 +104,11 @@ export interface AttachTaskBoardOptions {
 		approveHow?: (slug: string) => string;
 		/** A run started, changed or ended, for a panel. */
 		onRunChange?: (run: PipelineRun) => void;
+		/**
+		 * A run ended, after the model's note about it was queued: the host
+		 * gives an idle conversation a turn when `ended.wake` says so.
+		 */
+		onRunEnded?: (run: PipelineRun, ended: PipelineRunEnded) => void;
 	};
 }
 
@@ -268,8 +273,11 @@ export function attachTaskBoard(
 					...(pipelineOptions.onRunChange
 						? { onRunChange: pipelineOptions.onRunChange }
 						: {}),
-					onRunEnded: (_run, lines) => {
-						if (lines.length > 0) tracker.notePipelineEnded(lines);
+					onRunEnded: (run, lines, ended) => {
+						// The run's own outcome first: a run with no task on the board
+						// has no board lines, and the model would not hear it ended.
+						tracker.notePipelineEnded([ended.line, ...lines]);
+						pipelineOptions.onRunEnded?.(run, ended);
 					},
 				})
 			: undefined;

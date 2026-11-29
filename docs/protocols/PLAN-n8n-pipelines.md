@@ -508,6 +508,22 @@ pandorum as a local vsix, and keeps the feature off by default.
    - Next: the dense 27B arm when eleven2go is free, and more runs a task
      only if a model leaves the ceiling.
 
+   Follow-ups (2026-11-29, owner's rulings): a run's end wakes an idle
+   conversation. `describeRunEnd` (session.ts) gives each ended run a line
+   ("Pipeline run X (name) failed at node: error") and a wake decision:
+   top-level only (no test, no step of another pipeline, no onFailure run),
+   never a stopped run, and under the definition's `wakeOn: "failure"` only
+   a failed one (`"end"`, the default, any outcome). attach.ts always queues
+   the line as the model's note (a run with no board task used to end
+   silently) and passes the end to the host through
+   `CorePipelinesConfig.onRunEnded`; VS Code's `wakeIdleSession` starts a turn
+   only for the conversation on screen with no turn running, with an info row
+   and the `[PIPELINE]` prompt, the details riding in the run-start note.
+   "Make a task plan…" now asks where the tasks go (this conversation's
+   board, resumed without a turn when reopened; a draft; or only the file),
+   places them through `BoardSlots.place` (copy's Add/Replace) and the tab
+   shows that board.
+
 ## To decide
 
 1. **Native engine on the task graph; no n8n, no server, no container.**

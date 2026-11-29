@@ -26,6 +26,7 @@ import {
 	createPipelineTool,
 	PIPELINE_TOOL_NAME,
 	type PipelineRun,
+	type PipelineRunEnded,
 	PipelineSession,
 	type TaskGraphSnapshot,
 	taskTemplateDirs,
@@ -1314,6 +1315,15 @@ export class LocalRuntimeHost implements RuntimeHost {
 							id: run.id,
 							view: () => run.view(),
 						}),
+					onRunEnded: (run: PipelineRun, ended: PipelineRunEnded) =>
+						configWithProvider.pipelines?.onRunEnded?.({
+							sessionId,
+							run: run.id,
+							pipeline: run.definition.name,
+							status: ended.status,
+							line: ended.line,
+							wake: ended.wake,
+						}),
 				}
 			: undefined;
 		// On unless the host turns it off: the graph replaced the checklist
@@ -1413,6 +1423,8 @@ export class LocalRuntimeHost implements RuntimeHost {
 						workspaceRoot: pipelineWorkspace,
 						sessionId,
 						...pipelineOptions,
+						onRunEnded: (run, _lines, ended) =>
+							pipelineOptions.onRunEnded(run, ended),
 						log: (line) =>
 							configWithProvider.logger?.log?.(line, { sessionId }),
 					})

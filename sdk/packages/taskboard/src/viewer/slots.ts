@@ -384,12 +384,40 @@ export class BoardSlots {
 				ok: false,
 				errors: [`${this.label(from)} has no tasks to copy.`],
 			};
+		const placed = await this.place(to, tasks, this.label(from), ask);
+		return placed.ok
+			? {
+					ok: true,
+					lines: [
+						`Copied ${plural(tasks.length, "task")} from ${this.label(from)} to ${this.label(to)}.`,
+						...(placed.lines ?? []),
+					],
+				}
+			: placed;
+	}
+
+	/**
+	 * Put `tasks` (`task_plan` items) on a board the person can change, Add
+	 * or Replace when it has tasks already: a copied board's, a saved plan's.
+	 * `from` names them in the question.
+	 */
+	async place(
+		to: string,
+		tasks: Record<string, unknown>[],
+		from: string,
+		ask: (
+			question: string,
+			...buttons: string[]
+		) => Promise<string | undefined>,
+	): Promise<{ ok: boolean; lines?: string[]; errors?: string[] }> {
+		const refused = this.readOnly(to);
+		if (refused) return { ok: false, errors: [refused] };
 		const target = this.label(to);
 		const live = parseBoardKey(to)?.kind === "conversation";
 		let replace = false;
 		if (this.hasTasks(to)) {
 			const running = live && this.deps.turnRunning();
-			const question = `${target[0]?.toUpperCase()}${target.slice(1)} has tasks. Add the ${plural(tasks.length, "task")} from ${this.label(from)} after them, or replace them?${
+			const question = `${target[0]?.toUpperCase()}${target.slice(1)} has tasks. Add the ${plural(tasks.length, "task")} from ${from} after them, or replace them?${
 				running
 					? " Replace waits until the model stops working: tasks gone under it leave it acting on what is no longer there."
 					: ""
@@ -423,14 +451,12 @@ export class BoardSlots {
 		}
 		const planned = this.edit(to, { op: "plan", tasks });
 		if (!planned.ok) return { ok: false, errors: [...lines, ...planned.lines] };
-		return {
-			ok: true,
-			lines: [
-				`Copied ${plural(tasks.length, "task")} from ${this.label(from)} to ${target}.`,
-				...lines,
-				...planned.lines,
-			],
-		};
+		return { ok: true, lines: [...lines, ...planned.lines] };
+	}
+
+	/** A board's name in a sentence: "this conversation's board", "Draft 2". */
+	describe(key: string): string {
+		return this.label(key);
 	}
 
 	private topLevelIds(text: string | undefined): string[] {

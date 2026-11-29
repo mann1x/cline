@@ -815,7 +815,9 @@ export function BoardViewer({ transport }: BoardViewerProps) {
 					pipeline &&
 					void request(() =>
 						ask(post, { type: "boardViewer/toTemplate", slug: pipeline.slug }),
-					)
+					).then((reply) => {
+						if (reply.ok && reply.board) showBoard(reply.board);
+					})
 				}
 				pipeline={pipeline}
 				source={source}

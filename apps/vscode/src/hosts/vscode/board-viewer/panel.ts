@@ -45,6 +45,8 @@ export interface BoardViewerDeps {
 		pipeline: string
 		inputs: Record<string, unknown>
 	}) => Promise<{ ok: boolean; lines: string[]; run?: string }>
+	/** The conversation on screen made live without a turn, for a task plan put on its board. */
+	resumeConversation?: () => Promise<{ ok: true } | { ok: false; line: string }>
 	/** How the person is asked; VS Code's pickers and dialogs unless a test answers. */
 	ui?: BoardHostUi
 }
@@ -120,6 +122,7 @@ class BoardViewer {
 			...(deps.catalog ? { catalog: deps.catalog } : {}),
 			...(deps.runAction ? { runAction: deps.runAction } : {}),
 			...(deps.startRun ? { startRun: deps.startRun } : {}),
+			...(deps.resumeConversation ? { resumeConversation: deps.resumeConversation } : {}),
 			ui: deps.ui ?? vscodeBoardUi,
 			onError: (message, error) => Logger.error(message, error),
 		})

@@ -34,6 +34,7 @@ export {
 	nodePorts,
 	type PipelineDefinition,
 	type PipelineNode,
+	type PipelineWakeOn,
 	parseRef,
 	RUNNABLE_NODE_TYPES,
 	type RunStatus,
@@ -49,8 +50,10 @@ export {
 	resolveInputs,
 } from "./runner";
 export {
+	describeRunEnd,
 	type PipelineActOutcome,
 	type PipelineRunAction,
+	type PipelineRunEnded,
 	type PipelineRunSummary,
 	PipelineSession,
 	type PipelineSessionOptions,

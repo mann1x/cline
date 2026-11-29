@@ -650,6 +650,37 @@ describe("SdkFollowupCoordinator", () => {
 			expect(options.sessions.endActiveSession).toHaveBeenCalledWith("followupTargetChanged", { awaitStop: true })
 		})
 	})
+
+	describe("wakeIdleSession (a pipeline run ended)", () => {
+		const wake = { notice: "Pipeline run p-1 (P) failed at build.", prompt: "[PIPELINE] wake" }
+
+		it("gives the idle conversation on screen a turn, with an info row and no user bubble", async () => {
+			const activeSession = makeActiveSession()
+			const { coordinator, options } = makeCoordinator({ activeSession })
+
+			expect(await coordinator.wakeIdleSession("session-123", wake)).toBe(true)
+			expect(options.sessions.setRunning).toHaveBeenCalledWith(true)
+			expect(options.messages.appendAndEmit).toHaveBeenCalledWith(
+				[expect.objectContaining({ say: "info", text: wake.notice })],
+				{ type: "status", payload: { sessionId: "session-123", status: "running" } },
+			)
+			expect(options.sessions.fireAndForgetSend).toHaveBeenCalledWith(activeSession.sdkHost, "session-123", wake.prompt)
+		})
+
+		it("does nothing during a turn, or for a conversation that is not on screen", async () => {
+			const running = makeCoordinator({ activeSession: { ...makeActiveSession(), isRunning: true } })
+			expect(await running.coordinator.wakeIdleSession("session-123", wake)).toBe(false)
+			expect(running.options.sessions.fireAndForgetSend).not.toHaveBeenCalled()
+
+			const other = makeCoordinator({ activeSession: makeActiveSession() })
+			expect(await other.coordinator.wakeIdleSession("another-session", wake)).toBe(false)
+			expect(other.options.sessions.fireAndForgetSend).not.toHaveBeenCalled()
+			expect(other.options.messages.appendAndEmit).not.toHaveBeenCalled()
+
+			const none = makeCoordinator()
+			expect(await none.coordinator.wakeIdleSession("session-123", wake)).toBe(false)
+		})
+	})
 })
 
 function makeCoordinator(input: Partial<MakeCoordinatorInput> = {}) {

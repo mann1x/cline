@@ -302,6 +302,15 @@ export function validatePipeline(
 	) {
 		errors.push('"onFailure" names this pipeline itself');
 	}
+	if (
+		value.wakeOn !== undefined &&
+		value.wakeOn !== "end" &&
+		value.wakeOn !== "failure"
+	) {
+		errors.push(
+			'"wakeOn" is "end" (an idle conversation is given a turn when a run ends) or "failure" (only when it fails)',
+		);
+	}
 	if (!Array.isArray(value.nodes) || value.nodes.length === 0) {
 		errors.push('"nodes" is a list with at least one node');
 		return { ok: false, errors };

@@ -467,6 +467,20 @@ export interface CorePipelinesConfig {
 	/** A run started, changed or ended, for the host's panel. */
 	onRunChange?: (run: { id: string; view: () => unknown }) => void;
 	/**
+	 * A run ended, after the model's note about it was queued. With `wake`
+	 * (a top-level run, under the pipeline's `wakeOn`), the host gives the
+	 * conversation a turn if it is idle; otherwise the note waits for the
+	 * next message.
+	 */
+	onRunEnded?: (ended: {
+		sessionId: string;
+		run: string;
+		pipeline: string;
+		status: string;
+		line: string;
+		wake: boolean;
+	}) => void;
+	/**
 	 * Called once the session's pipeline runs exist, with the handle the
 	 * board viewer's Retry, Skip, Re-run and Stop go through. The model is
 	 * told what the person did.
