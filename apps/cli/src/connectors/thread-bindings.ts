@@ -7,7 +7,13 @@ export type ConnectorThreadState = {
 	autoApproveTools?: boolean;
 	cwd?: string;
 	workspaceRoot?: string;
+	/**
+	 * The thread's own prompt, only when it moved to a folder of its own
+	 * (`/cwd`, `/new <folder>`); otherwise the start request's applies.
+	 */
 	systemPrompt?: string;
+	/** `provider/model` the stored prompt was written for; stale after a switch. */
+	systemPromptKey?: string;
 	participantKey?: string;
 	participantLabel?: string;
 	welcomeSentAt?: string;
@@ -432,19 +438,22 @@ export function mergeThreadState<TState extends ConnectorThreadState>(
 			undefined,
 		enableTools:
 			threadState?.enableTools ?? bindingState?.enableTools ?? base.enableTools,
+		// Not seeded from the start request: a seeded value is saved at first
+		// contact and then outranks every later start, so a connector restarted
+		// with another --approvals kept the old one for every known chat. Only
+		// `/yolo` sets it.
 		autoApproveTools:
-			threadState?.autoApproveTools ??
-			bindingState?.autoApproveTools ??
-			base.autoApproveTools,
+			threadState?.autoApproveTools ?? bindingState?.autoApproveTools,
 		cwd: threadState?.cwd || bindingState?.cwd || base.cwd,
 		workspaceRoot:
 			threadState?.workspaceRoot ||
 			bindingState?.workspaceRoot ||
 			base.workspaceRoot,
-		systemPrompt:
-			threadState?.systemPrompt ||
-			bindingState?.systemPrompt ||
-			base.systemPrompt,
+		// Likewise never seeded: a copy of the start request's prompt saved at
+		// first contact froze the chat on it. On pandorum (2026-11-29) a chat
+		// that first met the built-in prompt kept it after the connector moved
+		// to the model's template.
+		systemPrompt: threadState?.systemPrompt || bindingState?.systemPrompt,
 		participantKey:
 			threadState?.participantKey ||
 			bindingState?.participantKey ||

@@ -573,11 +573,27 @@ and a task to @cerebriline_bot.
   segments apart (a blank line, or one message each). An internal nudge's
   reply should be folded in or dropped, not presented as part of the answer.
 - **No approval was asked**, though the session had `autoApproveTools:
-  false`: the CLI's default policy let the edit through. The connector's
-  policy (the user's setting, `ask` by default) has to govern every tool.
-- **Wrong profile and prompt**: `ollama` / `glm-5.3-flash:cloud` and
-  upstream's generic system prompt, instead of the owner's active profile
-  (xOllama, omnimerge-v6) and Cerebriline's template. Gap 4 above, live.
+  false`: an unlisted tool falls to the agent loop's default, auto-approve,
+  and the hub sent no policy for `false`. **Fixed (e6689c672d):** `false`
+  means "ask" in the hub; each connector takes the user's
+  `--approvals ask|auto|read-only` (default `ask`). Retested live: the
+  approval arrived in the chat and `Y` let the edit run.
+- **Wrong profile and prompt**: `ollama` / `glm-5.3-flash:cloud` (the
+  provider that last wrote providers.json, the escalation profile's) and
+  upstream's generic system prompt. **Fixed (e6689c672d):** a connector runs
+  what a VS Code window runs in that mode (the extension's provider and
+  model, the live providers.json entry with the profile in force filling its
+  gaps, the model's template); `--profile <name>` runs a saved profile
+  through core's new `providerSettingsOverlay`. Retested live: the turn ran
+  on xOllama / omnimerge-v6. The prompt was still generic, though: upstream
+  saves the start request's prompt (and `autoApproveTools`) into a chat's
+  binding at first contact, freezing every known chat on what it first met.
+  **Fixed next:** the binding keeps a prompt only for a folder of the
+  chat's own, tied to the model it was written for, and approvals only when
+  `/yolo` set them.
+- **The menu:** `/sessions`, `/use <n|id>`, `/new [folder]` (a background
+  conversation hosted by the hub, no VS Code window), `/status`, registered
+  as the bot's `/` menu. Retested live.
 - **Security, in upstream code we replace:**
   - **The allowlist is a shell hook that fails open.**
     `authorizeConnectorEvent` returns `allow` when the hook cannot run or
@@ -589,9 +605,10 @@ and a task to @cerebriline_bot.
     credentials never in arguments, only in the vault.
   - **Nothing checks which bot a token belongs to.** A token mix-up started
     our connector on the Hermes bot. The two pollers fought for 17 minutes,
-    and Hermes recovered on its last of five conflict retries. Phase 1: the
-    connector checks `getMe` against the configured bot before polling, and
-    stops on a 409 rather than taking the token over.
+    and Hermes recovered on its last of five conflict retries. **Fixed
+    (e6689c672d):** the connector asks `getMe` every start and refuses a
+    token for another bot. Still to do in phase 1: stop on a 409 rather than
+    taking the token over.
 - **SSH sessions on Windows kill their "detached" children** (job object),
   so starting a hub over SSH needs WMI or the service. The service makes
   this moot.

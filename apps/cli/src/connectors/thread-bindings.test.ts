@@ -9,6 +9,7 @@ import {
 	findBindingForDeliveryTarget,
 	isParticipantMuted,
 	isThreadMuted,
+	mergeThreadState,
 	readBindingForThread,
 	readBindings,
 	setParticipantMuted,
@@ -308,5 +309,33 @@ describe("clearBindingSessionIds", () => {
 		expect(serializedThread.sessionId).toBeUndefined();
 		expect(serializedThread.state?.sessionId).toBeUndefined();
 		expect(serializedThread.state?.cwd).toBe("/tmp/work");
+	});
+});
+
+describe("mergeThreadState", () => {
+	it("does not freeze the start request's prompt or approvals into a chat", () => {
+		// pandorum, 2026-11-29: the binding saved at first contact kept the
+		// built-in prompt after the connector moved to the model's template.
+		const base = {
+			cwd: "/w",
+			workspaceRoot: "/w",
+			enableTools: true,
+			autoApproveTools: false,
+			systemPrompt: "built-in",
+		};
+		const merged = mergeThreadState(null, undefined, base);
+		expect(merged.systemPrompt).toBeUndefined();
+		expect(merged.autoApproveTools).toBeUndefined();
+		expect(merged.cwd).toBe("/w");
+		const chosen = mergeThreadState(
+			{ autoApproveTools: true, systemPrompt: "own", cwd: "/other" },
+			undefined,
+			base,
+		);
+		expect(chosen).toMatchObject({
+			autoApproveTools: true,
+			systemPrompt: "own",
+			cwd: "/other",
+		});
 	});
 });

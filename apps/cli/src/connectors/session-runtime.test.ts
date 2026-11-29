@@ -76,6 +76,7 @@ vi.mock("./session-profile", async () => {
 import {
 	buildConnectorStartRequest,
 	buildThreadStartRequest,
+	connectorPromptKey,
 	isReusableConnectorSession,
 } from "./session-runtime";
 
@@ -321,6 +322,38 @@ describe("buildThreadStartRequest", () => {
 				{ enableTools: false },
 			).enableTeams,
 		).toBe(false);
+	});
+
+	it("uses a chat's own prompt only for its own folder and the model it was written for", () => {
+		const start = { ...base, systemPrompt: "template prompt" };
+		const key = connectorPromptKey(start);
+		expect(key).toBe("anthropic/m");
+		// Same folder as the connector: the start request's prompt.
+		expect(
+			buildThreadStartRequest(start, {
+				cwd: "/w",
+				systemPrompt: "own",
+				systemPromptKey: key,
+			}).systemPrompt,
+		).toBe("template prompt");
+		// A folder of its own, written for this model: its own.
+		expect(
+			buildThreadStartRequest(start, {
+				cwd: "/other",
+				systemPrompt: "own",
+				systemPromptKey: key,
+			}).systemPrompt,
+		).toBe("own");
+		// Written for another model, or before keys existed: stale.
+		for (const systemPromptKey of ["ollama/glm", undefined]) {
+			expect(
+				buildThreadStartRequest(start, {
+					cwd: "/other",
+					systemPrompt: "own",
+					systemPromptKey,
+				}).systemPrompt,
+			).toBe("template prompt");
+		}
 	});
 
 	it("follows /yolo with the policies, except on a read-only connector", () => {

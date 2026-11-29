@@ -35,6 +35,7 @@ import {
 import {
 	buildThreadStartRequest,
 	clearSession,
+	connectorPromptKey,
 	forgetThreadSession,
 	getOrCreateSessionId,
 	resolveConnectorSystemPrompt,
@@ -670,7 +671,14 @@ export async function handleConnectorUserTurn<
 						: next.autoApproveTools,
 					cwd: next.cwd,
 					workspaceRoot: next.workspaceRoot,
-					systemPrompt,
+					// Kept only for a folder of the thread's own, tied to the model
+					// it was written for; otherwise the start request's applies.
+					...(next.cwd !== input.baseStartRequest.cwd
+						? {
+								systemPrompt,
+								systemPromptKey: connectorPromptKey(input.baseStartRequest),
+							}
+						: { systemPrompt: undefined, systemPromptKey: undefined }),
 				};
 				const effectiveCurrent = applyForcedToolDisable(
 					currentState,

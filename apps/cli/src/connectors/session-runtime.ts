@@ -262,8 +262,31 @@ export function buildThreadStartRequest<TState extends ConnectorThreadState>(
 		autoApproveTools: readOnly ? false : autoApproveTools,
 		cwd: state.cwd || base.cwd,
 		workspaceRoot: state.workspaceRoot || base.workspaceRoot,
-		systemPrompt: state.systemPrompt || base.systemPrompt,
+		systemPrompt: threadOwnSystemPrompt(base, state) || base.systemPrompt,
 	};
+}
+
+/** What a thread's stored prompt is tied to: the model it was written for. */
+export function connectorPromptKey(base: ChatStartSessionRequest): string {
+	return `${base.provider}/${base.model}`;
+}
+
+/**
+ * The thread's stored prompt, when it still applies: the thread works in a
+ * folder of its own, and the prompt was written for the model the connector
+ * runs now. A prompt for another model is stale (another template); the start
+ * request's is used until the thread's folder is set again.
+ */
+function threadOwnSystemPrompt(
+	base: ChatStartSessionRequest,
+	state: ConnectorThreadState,
+): string | undefined {
+	const prompt = state.systemPrompt?.trim();
+	if (!prompt || state.systemPromptKey !== connectorPromptKey(base)) {
+		return undefined;
+	}
+	const cwd = state.cwd?.trim();
+	return cwd && cwd !== base.cwd ? state.systemPrompt : undefined;
 }
 
 /** Terminal hub statuses are not reusable for a new connector turn. */
