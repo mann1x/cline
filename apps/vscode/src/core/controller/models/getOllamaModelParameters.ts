@@ -1,5 +1,5 @@
 import { OllamaModelParameters, OllamaModelParametersRequest } from "@shared/proto/cline/models"
-import { resolveOllamaModelParameters, resolveOllamaModelThinkingLevels } from "@/sdk/ollama-model-family"
+import { forgetOllamaShowAnswer, resolveOllamaModelParameters, resolveOllamaModelThinkingLevels } from "@/sdk/ollama-model-family"
 import { Controller } from ".."
 
 /**
@@ -13,6 +13,10 @@ import { Controller } from ".."
  * It also carries the thinking levels the model states, for the Reasoning
  * Effort dropdown.
  *
+ * Always read afresh: the answer is shown to the user as what the model sets,
+ * and a model rebuilt under the same name must show its new values, not the
+ * ones the last session start read.
+ *
  * Failure is reported as no parameters rather than as an error: this only feeds
  * placeholder text, and an Ollama that is not running should not put an error
  * in a settings panel the user may have opened for something else entirely.
@@ -22,6 +26,7 @@ export async function getOllamaModelParameters(
 	request: OllamaModelParametersRequest,
 ): Promise<OllamaModelParameters> {
 	try {
+		forgetOllamaShowAnswer(request.baseUrl, request.modelId ?? "")
 		// One /api/show behind both: the resolvers share a per-model cache.
 		const [parameters, thinking] = await Promise.all([
 			resolveOllamaModelParameters(request.baseUrl, request.modelId ?? ""),

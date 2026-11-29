@@ -133,6 +133,18 @@ export function forgetOllamaShowAnswers(): void {
 	showCache.clear()
 }
 
+/**
+ * Forget one model's `/api/show` answer, so the next read asks again. For the
+ * settings panel: it reads what the model sets to show it, and a model rebuilt
+ * under the same name between two session starts kept showing the old
+ * Modelfile (pandorum: `repeat_last_n 128` and `repeat_penalty 1.043` added at
+ * 16:53, the panel still blank and 1).
+ */
+export function forgetOllamaShowAnswer(baseUrl: string | undefined, modelId: string): void {
+	const endpoint = baseUrl?.trim() || DEFAULT_OLLAMA_BASE_URL
+	showCache.delete(cacheKey(endpoint, modelId.trim()))
+}
+
 export function clearOllamaModelFamilyCache(): void {
 	showCache.clear()
 	showFailedAt.clear()

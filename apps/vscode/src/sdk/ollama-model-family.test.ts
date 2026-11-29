@@ -10,6 +10,7 @@ import { HostProvider } from "@/hosts/host-provider"
 import {
 	clearOllamaModelFamilyCache,
 	DEFAULT_OLLAMA_BASE_URL,
+	forgetOllamaShowAnswer,
 	OllamaModelInfoUnavailableError,
 	readThinkingLevels,
 	resolveOllamaContextWindow,
@@ -328,6 +329,25 @@ describe("resolveOllamaModelParameters", () => {
 		"think_budget                   medium",
 		"num_ctx                        128000",
 	].join("\n")
+
+	// pandorum, 2026-11-29: the model rebuilt at 16:53 with repeat_last_n 128 and
+	// repeat_penalty 1.043; the panel kept the answer read before the rebuild.
+	it("reads a model rebuilt under the same name again once its answer is forgotten", async () => {
+		const before = "repeat_penalty                 1\ntop_k                          20"
+		const after =
+			"repeat_last_n                  128\nrepeat_penalty                 1.043\ntop_k                          20"
+		post.mockResolvedValueOnce(ok({ parameters: before }) as never)
+		post.mockResolvedValueOnce(ok({ parameters: after }) as never)
+
+		const first = await resolveOllamaModelParameters("http://127.0.0.1:22434", "omnimerge:FIXED")
+		expect(first.repeat_last_n).toBeUndefined()
+		expect((await resolveOllamaModelParameters("http://127.0.0.1:22434", "omnimerge:FIXED")).repeat_penalty).toBe("1")
+
+		forgetOllamaShowAnswer("http://127.0.0.1:22434", "omnimerge:FIXED")
+		const rebuilt = await resolveOllamaModelParameters("http://127.0.0.1:22434", "omnimerge:FIXED")
+		expect(rebuilt.repeat_last_n).toBe("128")
+		expect(rebuilt.repeat_penalty).toBe("1.043")
+	})
 
 	it("reads what the model actually sets", async () => {
 		post.mockResolvedValueOnce(ok({ parameters: v7Coder }) as never)
