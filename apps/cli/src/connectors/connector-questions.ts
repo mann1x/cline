@@ -112,5 +112,24 @@ export function answerFromReply(
 
 /** A button label: Telegram cuts long ones mid-word. */
 export function connectorOptionLabel(option: string): string {
-	return option.length > 40 ? `${option.slice(0, 39)}…` : option;
+	return option.length > 60 ? `${option.slice(0, 59)}…` : option;
+}
+
+/** Options at most this long may share a row. */
+const SHORT_OPTION = 12;
+
+/**
+ * The options' rows, as indexes: one option per row, so a label is read whole,
+ * unless every option is short ("Yes", "No", "JSON"), then up to three a row.
+ */
+export function connectorOptionRows(options: readonly string[]): number[][] {
+	const indexes = options.map((_, index) => index);
+	if (!options.every((option) => option.length <= SHORT_OPTION)) {
+		return indexes.map((index) => [index]);
+	}
+	const rows: number[][] = [];
+	for (let start = 0; start < indexes.length; start += 3) {
+		rows.push(indexes.slice(start, start + 3));
+	}
+	return rows;
 }

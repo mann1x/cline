@@ -3,6 +3,7 @@ import {
 	answerFromReply,
 	CONNECTOR_QUESTION_CAPABILITY,
 	connectorOptionLabel,
+	connectorOptionRows,
 	formatConnectorQuestion,
 	parseConnectorQuestionRequest,
 } from "./connector-questions";
@@ -47,6 +48,21 @@ describe("connector questions", () => {
 		expect(answerFromReply(question, " 2 ")).toBe("b");
 		expect(answerFromReply(question, "3")).toBe("3");
 		expect(answerFromReply(question, "c instead")).toBe("c instead");
-		expect(connectorOptionLabel("x".repeat(60))).toHaveLength(40);
+		expect(connectorOptionLabel("x".repeat(80))).toHaveLength(60);
+	});
+
+	it("gives each option its row, unless every option is short", () => {
+		// pandorum, 2026-11-29: five options in one row read "JSON (.js…".
+		expect(
+			connectorOptionRows([
+				"JSON (.json)",
+				"YAML (.yml / .yaml)",
+				"TOML (.toml)",
+			]),
+		).toEqual([[0], [1], [2]]);
+		expect(connectorOptionRows(["Yes", "No", "Maybe", "Later"])).toEqual([
+			[0, 1, 2],
+			[3],
+		]);
 	});
 });

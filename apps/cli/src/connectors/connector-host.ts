@@ -25,6 +25,7 @@ import {
 	CONNECTOR_ANSWER_ACTION,
 	connectorAnswerValue,
 	connectorOptionLabel,
+	connectorOptionRows,
 	formatConnectorQuestion,
 	optionForAnswerValue,
 	type PendingConnectorQuestion,
@@ -1640,14 +1641,17 @@ async function postConnectorQuestion<TState extends ConnectorThreadState>(
 				Card({
 					children: [
 						CardText(prompt),
-						Actions(
-							question.options.map((option, index) =>
-								Button({
-									id: CONNECTOR_ANSWER_ACTION,
-									label: connectorOptionLabel(option),
-									...(index === 0 ? { style: "primary" as const } : {}),
-									value: connectorAnswerValue(question.requestId, index),
-								}),
+						// Each Actions block is a keyboard row.
+						...connectorOptionRows(question.options).map((row) =>
+							Actions(
+								row.map((index) =>
+									Button({
+										id: CONNECTOR_ANSWER_ACTION,
+										label: connectorOptionLabel(question.options[index] ?? ""),
+										...(index === 0 ? { style: "primary" as const } : {}),
+										value: connectorAnswerValue(question.requestId, index),
+									}),
+								),
 							),
 						),
 					],

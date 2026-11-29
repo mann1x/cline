@@ -253,7 +253,11 @@ export function buildThreadStartRequest<TState extends ConnectorThreadState>(
 		...base,
 		enableTools,
 		...(base.toolPolicies && !readOnly
-			? { toolPolicies: { "*": { autoApprove: autoApproveTools === true } } }
+			? {
+					toolPolicies: connectorToolPolicies(
+						autoApproveTools === true ? "auto" : "ask",
+					),
+				}
 			: {}),
 		enableSpawn: enableTools,
 		// Teammates are opt-in, as in VS Code and the CLI: tools alone do not

@@ -358,8 +358,11 @@ describe("buildThreadStartRequest", () => {
 
 	it("follows /yolo with the policies, except on a read-only connector", () => {
 		const ask = { ...base, toolPolicies: { "*": { autoApprove: false } } };
+		// A question is never held for approval (pandorum, 2026-11-29: the
+		// thread's policies dropped the ask_question exception).
 		expect(buildThreadStartRequest(ask, {}).toolPolicies).toEqual({
 			"*": { autoApprove: false },
+			ask_question: { autoApprove: true },
 		});
 		expect(
 			buildThreadStartRequest(ask, { autoApproveTools: true }).toolPolicies,
