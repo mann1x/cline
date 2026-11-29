@@ -483,6 +483,12 @@ export interface CorePipelineControl {
 		run: string;
 		node?: string;
 	}): { ok: boolean; lines: string[]; run?: string };
+	/** The board viewer's Run: the approved version of a workspace pipeline, started in this session. */
+	start(request: { pipeline: string; inputs?: Record<string, unknown> }): {
+		ok: boolean;
+		lines: string[];
+		run?: string;
+	};
 }
 
 export interface CoreTaskGraphConfig {

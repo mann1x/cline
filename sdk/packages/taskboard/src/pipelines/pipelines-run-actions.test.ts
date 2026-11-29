@@ -206,6 +206,41 @@ describe("the person's actions on a run", () => {
 	});
 });
 
+describe("the person's Run from the board (ol-201)", () => {
+	it("starts the approved version in this conversation, with the inputs, and tells the model", async () => {
+		const s = session();
+		approved({
+			name: "Greet",
+			inputs: { who: { type: "string" } },
+			nodes: [{ id: "say", type: "set", fields: { line: "{{ $vars.who }}" } }],
+		});
+		const outcome = s.startByPerson("greet", { who: "pandorum" });
+		expect(outcome).toMatchObject({ ok: true });
+		expect(outcome.lines[0]).toBe(`Started greet as ${outcome.run}.`);
+		expect(outcome.tell).toContain("started pipeline greet from the Board");
+		expect(outcome.tell).toContain('{"who":"pandorum"}');
+		const result = await settled(s, outcome.run);
+		expect(result.status).toBe("done");
+		const run = fold(outcome.run as string).run;
+		expect(run?.session).toBe("s1");
+	});
+
+	it("refuses a pipeline that is not approved, or not there, without starting anything", () => {
+		const s = session();
+		const saved = savePipeline(root, ship);
+		if (!saved.ok) throw new Error(saved.errors.join("; "));
+		const unapproved = s.startByPerson("ship");
+		expect(unapproved.ok).toBe(false);
+		expect(unapproved.lines[0]).toContain("has not been approved");
+		expect(unapproved.run).toBeUndefined();
+		expect(unapproved.tell).toBeUndefined();
+		expect(s.startByPerson("nope")).toMatchObject({
+			ok: false,
+			lines: ['no pipeline "nope"'],
+		});
+	});
+});
+
 describe("a task that is done by running a pipeline (use-pipeline)", () => {
 	const deploy: PipelineDefinition = {
 		name: "Deploy",

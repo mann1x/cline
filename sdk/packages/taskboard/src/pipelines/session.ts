@@ -975,6 +975,30 @@ export class PipelineSession {
 	}
 
 	/**
+	 * The person's Run from the board viewer: the approved version of a
+	 * workspace pipeline, started in this conversation with their inputs. The
+	 * same start as the model's `pipeline run`, refused the same way (no such
+	 * pipeline, not valid, not approved), and the model is told.
+	 */
+	startByPerson(
+		name: string,
+		inputs: Record<string, unknown> = {},
+	): PipelineActOutcome {
+		try {
+			const run = this.run(name, inputs);
+			const given = Object.keys(inputs).length > 0;
+			return {
+				ok: true,
+				lines: [`Started ${name} as ${run.id}.`],
+				run: run.id,
+				tell: `The person started pipeline ${name} from the Board as run ${run.id}${given ? ` with inputs ${JSON.stringify(inputs)}` : ""}; it is running.`,
+			};
+		} catch (error) {
+			return { ok: false, lines: [(error as Error).message] };
+		}
+	}
+
+	/**
 	 * After a reload: this session's runs that were running or waiting when
 	 * the host stopped are picked up from their journals. A run of another
 	 * session is left to it (its task is on that conversation's board), and a

@@ -130,6 +130,7 @@ export const BROWSER_TOOL_INPUT_SCHEMA = {
 			type: "string",
 			enum: [
 				"open",
+				"snapshot",
 				"click",
 				"type",
 				"scroll_down",

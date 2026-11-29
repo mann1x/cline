@@ -989,6 +989,29 @@ export class Controller {
 	}
 
 	/**
+	 * The board viewer's Run: an approved pipeline started in the conversation
+	 * on screen. A conversation reopened from history and not resumed yet is
+	 * resumed first, without a turn, so the run is its own; the model hears of
+	 * the run with the next message.
+	 */
+	async pipelineStart(
+		request: Parameters<CorePipelineControl["start"]>[0],
+	): Promise<{ ok: boolean; lines: string[]; run?: string }> {
+		const resumed = await this.followups.resumeWithoutTurn()
+		if (!resumed.ok) return { ok: false, lines: [resumed.line] }
+		const control = this.pipelineControl
+		if (!control || control.sessionId !== resumed.sessionId) {
+			return {
+				ok: false,
+				lines: [
+					"Pipelines are off for this conversation: turn them on in Features, then send a message to pick that up.",
+				],
+			}
+		}
+		return control.start(request)
+	}
+
+	/**
 	 * Saved plans (task graph phase 3 templates): the running session's view
 	 * when there is one, else read from the workspace and the user's folder,
 	 * so the panel can list them before the first message.

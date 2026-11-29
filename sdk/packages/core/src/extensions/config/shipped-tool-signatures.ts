@@ -198,6 +198,7 @@ export const HOST_TOOL_INPUT_SCHEMAS: readonly {
 					type: "string",
 					enum: [
 						"open",
+						"snapshot",
 						"click",
 						"type",
 						"scroll_down",
@@ -208,6 +209,7 @@ export const HOST_TOOL_INPUT_SCHEMAS: readonly {
 				},
 				browser: { type: "string" },
 				url: { type: "string" },
+				ref: { type: "string" },
 				coordinate: { type: "string" },
 				text: { type: "string" },
 			},

@@ -81,6 +81,14 @@ export interface BoardBackendOptions {
 		lines: string[];
 		run?: string;
 	};
+	/**
+	 * The person's Run: the approved version of a pipeline, started in the
+	 * conversation on screen (the host resumes one reopened from history).
+	 */
+	startRun?: (request: {
+		pipeline: string;
+		inputs: Record<string, unknown>;
+	}) => Promise<{ ok: boolean; lines: string[]; run?: string }>;
 	ui: BoardHostUi;
 	/** A part of the data failed to read; the tab is drawn without it. */
 	onError?: (message: string, error: unknown) => void;
@@ -110,6 +118,51 @@ export interface BoardBackend {
 	recentIsFresh(): boolean;
 	/** One message from the tab. */
 	handle(message: unknown): Promise<BoardAnswer>;
+}
+
+/**
+ * A Run input as typed: a string as it is, a number, `true`/`false`, or JSON
+ * for an object or array. Blank means the default (or nothing), unless the
+ * input is required and has none.
+ */
+export function parseRunInput(
+	text: string,
+	spec: { type?: string; required?: boolean; default?: unknown },
+): { value?: unknown; error?: string } {
+	const trimmed = text.trim();
+	if (trimmed === "") {
+		if (spec.default !== undefined) return { value: spec.default };
+		return spec.required ? { error: "required" } : {};
+	}
+	switch (spec.type) {
+		case "number": {
+			const value = Number(trimmed);
+			return Number.isFinite(value) ? { value } : { error: "not a number" };
+		}
+		case "boolean":
+			return trimmed === "true"
+				? { value: true }
+				: trimmed === "false"
+					? { value: false }
+					: { error: "true or false" };
+		case "object":
+		case "array": {
+			try {
+				const value: unknown = JSON.parse(trimmed);
+				const fits =
+					spec.type === "array"
+						? Array.isArray(value)
+						: typeof value === "object" &&
+							value !== null &&
+							!Array.isArray(value);
+				return fits ? { value } : { error: `not a JSON ${spec.type}` };
+			} catch {
+				return { error: `not valid JSON (${spec.type})` };
+			}
+		}
+		default:
+			return { value: text };
+	}
 }
 
 type Outcome = {
@@ -249,6 +302,78 @@ export function createBoardBackend(options: BoardBackendOptions): BoardBackend {
 			run,
 			...(node !== undefined ? { node } : {}),
 		});
+		return outcome.ok
+			? {
+					ok: true,
+					lines: outcome.lines,
+					...(outcome.run ? { run: outcome.run } : {}),
+				}
+			: { ok: false, errors: outcome.lines };
+	};
+
+	/**
+	 * Run: the pipeline's declared inputs asked one by one (the default
+	 * offered), then confirmed, then started by the host in the conversation
+	 * on screen. Refused before anything is asked when the file does not
+	 * validate or the version on disk is not the approved one.
+	 */
+	const startRun = async (
+		root: string | undefined,
+		slug: string,
+	): Promise<Outcome> => {
+		if (!options.startRun)
+			return { ok: false, errors: ["This editor cannot start runs."] };
+		if (!root) return { ok: false, errors: ["Open a workspace folder first."] };
+		const file = findPipeline(root, slug);
+		if (!file)
+			return { ok: false, errors: [`There is no pipeline "${slug}".`] };
+		if (!file.valid || !file.definition)
+			return {
+				ok: false,
+				errors: [`${file.name} does not validate: ${file.errors.join("; ")}`],
+			};
+		if (!file.isApproved)
+			return {
+				ok: false,
+				errors: [
+					file.approved
+						? `${file.name} changed since the approved version ${file.approved.hash}: approve this version first.`
+						: `${file.name} has not been approved: approve it first.`,
+				],
+			};
+		const inputs: Record<string, unknown> = {};
+		for (const [name, spec] of Object.entries(file.definition.inputs ?? {})) {
+			const answer = await ui.ask({
+				title: `Run ${file.name}: ${name}`,
+				prompt: [
+					spec.description ?? `Input "${name}"`,
+					spec.type ? `(${spec.type})` : "",
+					spec.required && spec.default === undefined ? "required" : "",
+				]
+					.filter(Boolean)
+					.join(" "),
+				...(spec.default !== undefined
+					? {
+							value:
+								typeof spec.default === "string"
+									? spec.default
+									: JSON.stringify(spec.default),
+						}
+					: {}),
+				validate: (value) => parseRunInput(value, spec).error,
+			});
+			if (answer === undefined) return { ok: false };
+			const parsed = parseRunInput(answer, spec);
+			if (parsed.error)
+				return { ok: false, errors: [`${name}: ${parsed.error}`] };
+			if (parsed.value !== undefined) inputs[name] = parsed.value;
+		}
+		const confirm = await ui.confirm(
+			`Run ${file.name} (version ${file.hash}) in the conversation on screen? A conversation opened from history is resumed for it, without a turn; the model hears of the run with your next message.`,
+			"Run",
+		);
+		if (confirm !== "Run") return { ok: false };
+		const outcome = await options.startRun({ pipeline: file.slug, inputs });
 		return outcome.ok
 			? {
 					ok: true,
@@ -534,6 +659,8 @@ export function createBoardBackend(options: BoardBackendOptions): BoardBackend {
 			}
 			case "boardViewer/runAction":
 				return runAction(request.op, request.run, request.node);
+			case "boardViewer/startRun":
+				return startRun(root, request.slug);
 		}
 		const boards = options.boards;
 		switch (request.type) {

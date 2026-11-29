@@ -802,6 +802,15 @@ export function BoardViewer({ transport }: BoardViewerProps) {
 						ask(post, onBoard({ type: "boardViewer/startFromDraft" as const })),
 					)
 				}
+				onRun={() =>
+					pipeline &&
+					void request(() =>
+						ask(post, { type: "boardViewer/startRun", slug: pipeline.slug }),
+					).then((reply) => {
+						if (reply.ok && reply.run)
+							setPending({ kind: "run", id: reply.run });
+					})
+				}
 				onToTemplate={() =>
 					pipeline &&
 					void request(() =>
@@ -1201,6 +1210,7 @@ function ActionBar({
 	onReject,
 	onChanges,
 	onToTemplate,
+	onRun,
 	onBoardToPipeline,
 	onLoadBoard,
 	onExportBoard,
@@ -1242,6 +1252,8 @@ function ActionBar({
 	onReject: () => void;
 	onChanges: () => void;
 	onToTemplate: () => void;
+	/** Start the approved version in the conversation on screen. */
+	onRun: () => void;
 	onBoardToPipeline: () => void;
 	/** Add tasks from a saved board, a saved plan or a file; write the board to a file. */
 	onLoadBoard: () => void;
@@ -1359,6 +1371,21 @@ function ActionBar({
 								</button>
 							)}
 						</>
+					)}
+					{pipeline.valid && pipeline.isApproved && (
+						<button
+							className="bv-button bv-primary"
+							disabled={busy || !conversationOpen}
+							onClick={onRun}
+							title={
+								conversationOpen
+									? "Start this version in the conversation on screen (one opened from history is resumed for it)"
+									: "Open a conversation first: a run belongs to one"
+							}
+							type="button"
+						>
+							Run
+						</button>
 					)}
 					{pipeline.valid && (
 						<button

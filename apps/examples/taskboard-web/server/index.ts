@@ -228,6 +228,11 @@ Bun.serve({
 							"Runs are acted on through the conversation that started them; open it first.",
 						],
 					},
+				startRun: async (request) =>
+					conversation?.board.pipelineControl?.start(request) ?? {
+						ok: false,
+						lines: ["Start a conversation first: a run belongs to one."],
+					},
 				onError: (what, error) => console.error(`[board] ${what}:`, error),
 			});
 			pages.add(page);

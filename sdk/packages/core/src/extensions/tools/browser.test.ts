@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	BROWSER_ACTIONS,
+	BROWSER_TOOL_INPUT_SCHEMA,
 	type BrowserActionResult,
 	type BrowserDriver,
 	createBrowserTool,
@@ -615,6 +617,15 @@ describe("choosing a browser", () => {
 });
 
 describe("element refs", () => {
+	it("the schema offers every action the tool takes, snapshot included", () => {
+		// ol-199 added `snapshot` to BROWSER_ACTIONS and the description but
+		// not to the schema's enum, so a validated call to it was refused.
+		expect([...BROWSER_TOOL_INPUT_SCHEMA.properties.action.enum]).toEqual([
+			...BROWSER_ACTIONS,
+		]);
+		expect(BROWSER_TOOL_INPUT_SCHEMA.properties).toHaveProperty("ref");
+	});
+
 	// 1795897838789_ifdbk: GLM read a button at y≈255 in a 900×600 screenshot
 	// whose page had it at 207-248; its coordinate clicks hit the body.
 	const page = {

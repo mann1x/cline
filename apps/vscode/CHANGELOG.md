@@ -57,13 +57,20 @@ Upstream Cline's own changelog is a separate document and is not reproduced here
   each one 4-5 minutes of council output. An image now counts about 1,340
   tokens, what glm-5.3-flash:cloud was measured to charge for a 1280×800
   screenshot.
-- **Browser: click and type by element ref.** \`open\`, \`click\` and
-  \`type\` now list the page's buttons, links, fields and headings, each
-  clickable one with a ref (\`@e3\`), and \`click\`/\`type\` take a \`ref\`
+- **Run a pipeline from the Board.** An approved pipeline now has a
+  **Run** button: it asks for the pipeline's inputs (the defaults filled
+  in), confirms, starts the run in the conversation on screen and opens it,
+  where Retry, Skip, Re-run from here and Stop work as before. A
+  conversation reopened from history is resumed for it without a model
+  turn; the model hears of the run with your next message. Before, only the
+  model could start a run.
+- **Browser: click and type by element ref.** `open`, `click` and
+  `type` now list the page's buttons, links, fields and headings, each
+  clickable one with a ref (`@e3`), and `click`/`type` take a `ref`
   instead of a coordinate: the element is scrolled into view and clicked at
   its centre, so a model that misreads a screenshot no longer misses. GLM's
   coordinate clicks landed on the page body; its ref clicks on the remote
-  browser never missed. A new \`snapshot\` action lists the elements alone.
+  browser never missed. A new `snapshot` action lists the elements alone.
   VS Code's integrated browser has no refs and keeps coordinates.
 - **Browser page size is a setting again, 1280×800 by default.** Its
   settings page had been removed upstream, so the size could not be
@@ -73,7 +80,7 @@ Upstream Cline's own changelog is a separate document and is not reproduced here
   900×600 stored keeps it until you pick another.
 - **The CLI's browser uses the viewport from the browser settings.** It
   always opened at 900×600; it now reads the size chosen in the extension
-  (e.g. 1280×800), shared through \`globalState.json\`.
+  (e.g. 1280×800), shared through `globalState.json`.
 - **`remote_write` without a path says so.** It used to report the conversation folder as "File not found", and GLM concluded relative paths were broken.
 - **Requests carry the latest screenshots, not all of them.** Tool
   screenshots older than the latest 4 to 7 are left out of each request

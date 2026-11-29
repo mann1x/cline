@@ -287,7 +287,9 @@ export type ViewerRequest =
 			op: ViewerRunOp;
 			run: string;
 			node?: string;
-	  };
+	  }
+	/** The person's Run: an approved pipeline started in the conversation on screen. */
+	| { type: "boardViewer/startRun"; id: number; slug: string };
 
 /**
  * A task as a board's text carries it: the task graph's `TaskSnapshot` as a

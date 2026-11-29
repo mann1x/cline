@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { findPipeline, savePipeline } from "../pipelines";
+import { approvePipeline, findPipeline, savePipeline } from "../pipelines";
 import { BOARD_VIEWER_REPLY } from "../protocol";
-import { type BoardHostUi, createBoardBackend } from "./backend";
+import { type BoardHostUi, createBoardBackend, parseRunInput } from "./backend";
 import { BoardSlots } from "./slots";
 
 let root: string;
@@ -174,5 +174,120 @@ describe("the Board tab's backend", () => {
 			"draft:2",
 			"draft:3",
 		]);
+	});
+
+	describe("Run (ol-201)", () => {
+		const greet = {
+			name: "Greet",
+			inputs: {
+				who: { type: "string", required: true },
+				times: { type: "number", default: 2 },
+			},
+			nodes: [{ id: "say", type: "set", fields: { x: 1 } }],
+		};
+
+		it("asks each input, confirms, and starts the approved version with them", async () => {
+			savePipeline(root, greet);
+			approvePipeline(root, "Greet", "person");
+			const answers = ["pandorum", ""];
+			const asked: { title?: string; value?: string }[] = [];
+			const host = fakeUi({ confirm: "Run" });
+			host.ui.ask = async (options) => {
+				asked.push({ title: options.title, value: options.value });
+				return answers.shift();
+			};
+			const started: unknown[] = [];
+			const backend = createBoardBackend({
+				workspaceRoot: () => root,
+				ui: host.ui,
+				startRun: async (request) => {
+					started.push(request);
+					return {
+						ok: true,
+						lines: ["Started greet as greet-1."],
+						run: "greet-1",
+					};
+				},
+			});
+			const answer = await backend.handle({
+				type: "boardViewer/startRun",
+				id: 3,
+				slug: "greet",
+			});
+			expect(asked).toEqual([
+				{ title: "Run Greet: who", value: undefined },
+				{ title: "Run Greet: times", value: "2" },
+			]);
+			expect(host.asked.at(-1)).toContain("Run Greet");
+			expect(started).toEqual([
+				{ pipeline: "greet", inputs: { who: "pandorum", times: 2 } },
+			]);
+			expect(answer.reply).toMatchObject({ ok: true, run: "greet-1" });
+		});
+
+		it("refuses an unapproved pipeline before asking anything; Escape or No starts nothing", async () => {
+			savePipeline(root, greet);
+			const started: unknown[] = [];
+			const startRun = async (request: unknown) => {
+				started.push(request);
+				return { ok: true, lines: [] };
+			};
+			const host = fakeUi({ confirm: "Run", ask: "x" });
+			const refused = await createBoardBackend({
+				workspaceRoot: () => root,
+				ui: host.ui,
+				startRun,
+			}).handle({
+				type: "boardViewer/startRun",
+				id: 1,
+				slug: "greet",
+			});
+			expect(refused.reply?.ok).toBe(false);
+			expect(refused.reply?.errors?.[0]).toContain("has not been approved");
+			expect(host.asked).toEqual([]);
+
+			approvePipeline(root, "Greet", "person");
+			const escaped = await createBoardBackend({
+				workspaceRoot: () => root,
+				ui: fakeUi({ confirm: "Run" }).ui,
+				startRun,
+			}).handle({
+				type: "boardViewer/startRun",
+				id: 2,
+				slug: "greet",
+			});
+			expect(escaped.reply?.ok).toBe(false);
+			const declined = await createBoardBackend({
+				workspaceRoot: () => root,
+				ui: fakeUi({ ask: "me" }).ui,
+				startRun,
+			}).handle({
+				type: "boardViewer/startRun",
+				id: 3,
+				slug: "greet",
+			});
+			expect(declined.reply?.ok).toBe(false);
+			expect(started).toEqual([]);
+		});
+
+		it("reads typed inputs: numbers, booleans, JSON, blanks and defaults", () => {
+			expect(parseRunInput("3", { type: "number" })).toEqual({ value: 3 });
+			expect(parseRunInput("x", { type: "number" }).error).toBe("not a number");
+			expect(parseRunInput("false", { type: "boolean" })).toEqual({
+				value: false,
+			});
+			expect(parseRunInput('["a"]', { type: "array" })).toEqual({
+				value: ["a"],
+			});
+			expect(parseRunInput("{}", { type: "array" }).error).toBe(
+				"not a JSON array",
+			);
+			expect(parseRunInput("", { required: true }).error).toBe("required");
+			expect(parseRunInput(" ", { default: 5 })).toEqual({ value: 5 });
+			expect(parseRunInput("", {})).toEqual({});
+			expect(parseRunInput(" keep spaces ", { type: "string" })).toEqual({
+				value: " keep spaces ",
+			});
+		});
 	});
 });

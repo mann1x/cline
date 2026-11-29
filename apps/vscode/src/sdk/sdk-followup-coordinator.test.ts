@@ -606,6 +606,50 @@ describe("SdkFollowupCoordinator", () => {
 		)
 		expect(options.postStateToWebview).toHaveBeenCalledOnce()
 	})
+
+	describe("resumeWithoutTurn (the Board's Run, ol-201)", () => {
+		it("rebuilds a conversation reopened from history and leaves it idle: no prompt is sent", async () => {
+			const task = makeTask("task-1")
+			const { coordinator, options } = makeCoordinator({ task })
+
+			const outcome = await coordinator.resumeWithoutTurn()
+
+			expect(options.sessions.startNewSession).toHaveBeenCalledWith(
+				expect.objectContaining({ config: expect.objectContaining({ sessionId: "task-1" }), interactive: true }),
+			)
+			expect(outcome).toEqual({ ok: true, sessionId: "resumed-session" })
+			expect(options.sessions.fireAndForgetSend).not.toHaveBeenCalled()
+			expect(options.messages.appendAndEmit).not.toHaveBeenCalled()
+			expect(options.onFollowUpAbandoned).not.toHaveBeenCalled()
+			expect(options.postStateToWebview).toHaveBeenCalledOnce()
+		})
+
+		it("uses the live session of the conversation on screen as it is", async () => {
+			const activeSession = makeActiveSession()
+			const { coordinator, options } = makeCoordinator({ activeSession, task: makeTask("session-123") })
+
+			expect(await coordinator.resumeWithoutTurn()).toEqual({ ok: true, sessionId: "session-123" })
+			expect(options.sessions.startNewSession).not.toHaveBeenCalled()
+		})
+
+		it("refuses with no conversation on screen, and ends a resume whose conversation changed", async () => {
+			const none = makeCoordinator()
+			expect((await none.coordinator.resumeWithoutTurn()).ok).toBe(false)
+			expect(none.options.sessions.startNewSession).not.toHaveBeenCalled()
+
+			const task = makeTask("task-1")
+			const { coordinator, options } = makeCoordinator({ task })
+			options.sessions.startNewSession.mockImplementationOnce(async () => {
+				const sdkHost = { send: vi.fn() }
+				options.getTask.mockReturnValue(makeTask("task-2"))
+				options.sessions.getActiveSession.mockReturnValue({ sessionId: "resumed-session", sdkHost, isRunning: false })
+				return { startResult: { sessionId: "resumed-session" }, sdkHost }
+			})
+			const outcome = await coordinator.resumeWithoutTurn()
+			expect(outcome.ok).toBe(false)
+			expect(options.sessions.endActiveSession).toHaveBeenCalledWith("followupTargetChanged", { awaitStop: true })
+		})
+	})
 })
 
 function makeCoordinator(input: Partial<MakeCoordinatorInput> = {}) {

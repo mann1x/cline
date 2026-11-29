@@ -482,6 +482,57 @@ describe("the board viewer", () => {
 		expect(sentOf("boardViewer/runAction").at(-1)).not.toHaveProperty("node");
 	});
 
+	it("runs an approved pipeline in the conversation on screen, even one reopened and not resumed, and opens the run", async () => {
+		const reopened = {
+			key: "live",
+			kind: "conversation",
+			label: "This conversation",
+			tasks: 0,
+			open: 0,
+			editable: false,
+		};
+		render(<BoardViewer transport={transport} />);
+		// No conversation on screen: Run is there, but cannot be pressed.
+		send({ ...data, boards: [], focus: { pipeline: "release" } });
+		expect(
+			(screen.getByRole("button", { name: "Run" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+
+		send({ ...data, boards: [reopened], focus: { pipeline: "release" } });
+		const run = screen.getByRole("button", {
+			name: "Run",
+		}) as HTMLButtonElement;
+		expect(run.disabled).toBe(false);
+		fireEvent.click(run);
+		expect(sentOf("boardViewer/startRun").at(-1)).toMatchObject({
+			slug: "release",
+		});
+		answer("boardViewer/startRun", {
+			ok: true,
+			lines: ["Started release as release-2."],
+			run: "release-2",
+		});
+		await screen.findByText("Started release as release-2.");
+		const second = { ...data.runs[0], id: "release-2", status: "running" };
+		send({ ...data, boards: [reopened], runs: [second, data.runs[0]] });
+		await waitFor(() =>
+			expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+				"Run release-2",
+			),
+		);
+	});
+
+	it("offers no Run for a version that is not approved", () => {
+		render(<BoardViewer transport={transport} />);
+		send({
+			...data,
+			pipelines: [{ ...data.pipelines[0], isApproved: false }],
+			focus: { pipeline: "release" },
+		});
+		expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
+	});
+
 	it("offers no Skip for a node that picks an output", () => {
 		const branch = {
 			...data.pipelines[0],

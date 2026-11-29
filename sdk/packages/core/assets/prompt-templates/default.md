@@ -186,8 +186,9 @@ Use it after editing any HTML, CSS or JavaScript the page loads, and before repo
 
 Actions:
 - `open` — go to `url` and report the console output. Launches the browser on first use. A local file is a URL: pass the absolute path and it is converted for you.
-- `click` — click at `coordinate` ("x,y" in page pixels, from the screenshot).
-- `type` — type `text` at the current focus.
+- `snapshot` — list the page's buttons, links, fields and headings, each clickable one with a ref (`@e3`). `open`, `click` and `type` report the same list.
+- `click` — click the element with `ref` (preferred: it cannot miss), or at `coordinate` ("x,y" in page pixels, from the screenshot).
+- `type` — type `text`: into the element with `ref` (clicked first), or at the current focus.
 - `scroll_down`, `scroll_up` — one viewport.
 - `close` — shut the browser down. Do this when finished with it.
 - `list_browsers` — list the browsers this machine can open a page in, by id.

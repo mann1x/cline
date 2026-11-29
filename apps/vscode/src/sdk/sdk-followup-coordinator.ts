@@ -217,6 +217,59 @@ export class SdkFollowupCoordinator {
 		this.options.sessions.fireAndForgetSend(sdkHost, sessionId, resolvedPrompt, images, files)
 	}
 
+	/**
+	 * The conversation on screen, made live without a turn: for the Board's
+	 * Run on a conversation reopened from history and not resumed yet. The
+	 * session is rebuilt from history exactly as a follow-up rebuilds it
+	 * (same id, same transcript), and then left idle; the next message
+	 * continues it in place. Returns the live session's id, or why there is
+	 * none.
+	 */
+	async resumeWithoutTurn(): Promise<{ ok: true; sessionId: string } | { ok: false; line: string }> {
+		let outcome: { ok: true; sessionId: string } | { ok: false; line: string } = {
+			ok: false,
+			line: "Open the conversation to run the pipeline in.",
+		}
+		await this.options.runExclusive(async () => {
+			const task = this.options.getTask()
+			const current = this.options.sessions.getActiveSession()
+			if (current && (!task || current.sessionId === task.taskId)) {
+				outcome = { ok: true, sessionId: current.sessionId }
+				return
+			}
+			if (!task) return
+			const taskId = task.taskId
+			Logger.log(`[SdkController] Resuming ${taskId} without a turn (Board Run)`)
+			try {
+				const resumeStart = await prepareTaskResumeStartInput(this.options, taskId)
+				if (this.options.getTask()?.taskId !== taskId) {
+					outcome = { ok: false, line: "The conversation changed while it was being resumed; nothing was started." }
+					return
+				}
+				const { startResult, sdkHost } = await this.options.sessions.startNewSession({
+					...resumeStart,
+					interactive: true,
+				})
+				if (this.options.getTask()?.taskId !== taskId) {
+					await this.endStartedResume(sdkHost, startResult.sessionId)
+					outcome = { ok: false, line: "The conversation changed while it was being resumed; nothing was started." }
+					return
+				}
+				if (task.taskId !== startResult.sessionId) task.taskId = startResult.sessionId
+				this.options.resetMessageTranslator()
+				await this.options.postStateToWebview()
+				outcome = { ok: true, sessionId: startResult.sessionId }
+			} catch (error) {
+				Logger.error("[SdkController] Resume without a turn failed:", error)
+				outcome = {
+					ok: false,
+					line: `The conversation could not be resumed: ${error instanceof Error ? error.message : String(error)}`,
+				}
+			}
+		})
+		return outcome
+	}
+
 	private async tryResumeSessionFromTask(task: TaskProxy, prompt?: string, images?: string[], files?: string[]): Promise<void> {
 		try {
 			await this.resumeSessionFromTask(task, prompt, images, files)

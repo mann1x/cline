@@ -1429,6 +1429,17 @@ export class LocalRuntimeHost implements RuntimeHost {
 							...(outcome.run ? { run: outcome.run } : {}),
 						};
 					},
+					start: (request) => {
+						const outcome = pipelineSession.startByPerson(
+							request.pipeline,
+							request.inputs,
+						);
+						return {
+							ok: outcome.ok,
+							lines: outcome.lines,
+							...(outcome.run ? { run: outcome.run } : {}),
+						};
+					},
 				},
 			);
 		}

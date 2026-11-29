@@ -40,6 +40,11 @@ export interface BoardViewerDeps {
 	catalog?: () => ViewerCatalog
 	/** The person's action on a run, through the conversation that started it. */
 	runAction?: (action: { op: ViewerRunOp; run: string; node?: string }) => { ok: boolean; lines: string[]; run?: string }
+	/** The person's Run, in the conversation on screen (resumed first when reopened from history). */
+	startRun?: (request: {
+		pipeline: string
+		inputs: Record<string, unknown>
+	}) => Promise<{ ok: boolean; lines: string[]; run?: string }>
 	/** How the person is asked; VS Code's pickers and dialogs unless a test answers. */
 	ui?: BoardHostUi
 }
@@ -114,6 +119,7 @@ class BoardViewer {
 			...(deps.boards ? { boards: deps.boards } : {}),
 			...(deps.catalog ? { catalog: deps.catalog } : {}),
 			...(deps.runAction ? { runAction: deps.runAction } : {}),
+			...(deps.startRun ? { startRun: deps.startRun } : {}),
 			ui: deps.ui ?? vscodeBoardUi,
 			onError: (message, error) => Logger.error(message, error),
 		})

@@ -138,7 +138,7 @@ export interface TaskBoardControl {
 	render(): string;
 }
 
-/** What the person can do to a pipeline run (Retry, Skip, Re-run from here, Stop). */
+/** What the person can do to a pipeline run (Retry, Skip, Re-run from here, Stop), and Run to start one. */
 export interface PipelineRunControl {
 	sessionId: string;
 	act(action: {
@@ -146,6 +146,12 @@ export interface PipelineRunControl {
 		run: string;
 		node?: string;
 	}): { ok: boolean; lines: string[]; run?: string };
+	/** The approved version of a workspace pipeline, started in this conversation. */
+	start(request: { pipeline: string; inputs?: Record<string, unknown> }): {
+		ok: boolean;
+		lines: string[];
+		run?: string;
+	};
 }
 
 export interface AttachedTaskBoard {
@@ -294,6 +300,18 @@ export function attachTaskBoard(
 				sessionId,
 				act: (action) => {
 					const outcome = pipelines.act(action);
+					if (outcome.tell) tracker.notePipelineNews([outcome.tell]);
+					return {
+						ok: outcome.ok,
+						lines: outcome.lines,
+						...(outcome.run ? { run: outcome.run } : {}),
+					};
+				},
+				start: (request) => {
+					const outcome = pipelines.startByPerson(
+						request.pipeline,
+						request.inputs,
+					);
 					if (outcome.tell) tracker.notePipelineNews([outcome.tell]);
 					return {
 						ok: outcome.ok,

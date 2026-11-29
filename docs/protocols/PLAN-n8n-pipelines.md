@@ -443,6 +443,19 @@ pandorum as a local vsix, and keeps the feature off by default.
      the node, and the viewer moves to the new run once its journal is
      read. The model is told each action with the next tool result
      (`notePipelineNews`).
+   - Run, to start a run from the viewer, came after (ol-201): before it the
+     first run of a pipeline needed the model's `pipeline run`. The action
+     bar of an approved version has Run (disabled with no conversation on
+     screen). The backend (`boardViewer/startRun`) refuses an invalid or
+     unapproved version before asking anything, asks each declared input
+     (`ui.ask`, default prefilled, typed by `parseRunInput`), confirms, and
+     hands `{pipeline, inputs}` to the host's `startRun`. The extension
+     resumes a conversation reopened from history without a turn
+     (`SdkFollowupCoordinator.resumeWithoutTurn`: the same rebuild a
+     follow-up does, same session id, no prompt), then calls
+     `CorePipelineControl.start` → `PipelineSession.startByPerson`, which
+     is the model's `run` (approved version only, a `use-pipeline:` task
+     takes the gate) and tells the model. The viewer opens the new run.
    - Built with it, for the person who starts from nothing: a task can be
      done by a pipeline (gate `use-pipeline:<name>`, not a wait: starting
      the task tells the model to run it, and the run's start turns the gate
