@@ -1,6 +1,6 @@
 # Plan: messaging gateway: manage and chat with Cerebriline sessions from Telegram, WhatsApp and others
 
-Status: proposal, 2026-11-29. Nothing built.
+Status: plan, 2026-11-29. Owner's decisions taken the same day (see *Decisions*). Nothing built.
 
 ## The goal
 
@@ -121,15 +121,54 @@ Smaller gaps:
   One process per platform credential, so the 409 Conflict cannot happen
   whatever opens and closes. A window or the CLI asks the hub to start or
   stop a connector. It never runs one itself.
-- Whoever comes first spawns the hub, detached, so it outlives the window that
-  started it. Closing every window keeps the bots up: they can still list
-  history, start CLI-hosted sessions, and say that window-hosted sessions are
-  offline. A setting, **Stop messaging when the last window closes**, covers
-  owners who do not want a background process.
+- The hub runs in the background, behind a user setting (see *Background and
+  auto-start* below). Closing every window keeps the bots up: they can still
+  list history, start CLI-hosted sessions, and say that window-hosted
+  sessions are offline.
 - Version skew between windows (two Cerebriline builds open at once) is
   handled by the hub's protocol version and runtime build id. When an
   extension newer than the running hub connects, the hub is asked to drain and
   restart (`hub.drain`), and the connectors come back with their state files.
+
+### Background and auto-start
+
+Two settings on the Messaging tab, shared by every window and the CLI:
+
+- **Keep messaging running in the background** (on by default once a
+  connector is enabled). Off: the hub is started on demand and stops a few
+  minutes after its last client leaves, as upstream's does.
+- **Start at login** (off by default). On: the OS starts the hub at login,
+  so the bots answer before VS Code is opened.
+
+The hub as upstream launches it does not survive this as is. It runs with the
+spawner's executable (`process.execPath`, which is `Code.exe` from VS Code)
+and the daemon entry inside the extension's folder
+(`hub/daemon/index.ts`, `resolveLaunchCommand`). Both paths change on every
+update, and a process running from the extension folder blocks the
+extension's reinstall on Windows (it has, here: a watcher inside the folder
+did). So:
+
+1. **Staging.** On activation, the extension (or the CLI) copies the hub
+   bundle to `<cline data dir>/hub/<version>/` and records the runtime that
+   can run it: the CLI's Node or Bun when installed, otherwise VS Code's
+   Electron with `ELECTRON_RUN_AS_NODE=1` and its current path. The hub always
+   runs from a staged copy, never from the extension folder.
+2. **A stable launcher**, `<cline data dir>/hub/launch` (`.cmd` on Windows,
+   `.sh` elsewhere), starts the newest staged version with its recorded
+   runtime. If that runtime is gone (VS Code was updated and nothing has
+   activated since), it exits quietly, and the next activation restages and
+   starts the hub.
+3. **The login entry** points only at the launcher: a Task Scheduler task at
+   logon on Windows (what restarts reliably on these machines), a
+   `systemd --user` unit on Linux (XDG autostart as the fallback on a desktop
+   without user units), and a LaunchAgent on macOS. The setting adds and
+   removes the entry itself. Nothing needs administrator rights.
+4. **Upgrades.** A client newer than the running hub stages its version and
+   asks the hub to drain (`hub.drain`). The launcher brings up the new one,
+   and the connectors resume from their state files. Old staged versions are
+   pruned after the switch (the previous one is kept for a rollback).
+5. **The standalone daemon (phase 5)** takes this over: when it is
+   installed, its own service is the hub, and the login entry points at it.
 
 ### 2. One configuration, edited from anywhere
 
@@ -230,10 +269,14 @@ alternative, and it is folded into phase 5 rather than done first (see
 - **Admin and user roles:** users can chat with bound sessions. Only admins
   can `/new`, `/resume`, `/model`, `/profile`, change tool policy, or bind
   a session in another workspace.
-- **Tool policy per connector:** `ask` (approvals come to the chat, the
-  default), `read-only` (no writes or commands from chat-driven turns), or
-  `auto` (the session's own auto-approve settings). YOLO from a chat is off
-  unless the connector's settings allow it.
+- **Tool approval is the user's setting.** Each connector has a policy, set
+  by the user: `ask` (approvals come to the chat as buttons, the default),
+  `auto` (the session's own auto-approve settings decide, as in VS Code), or
+  `read-only` (no writes or commands from chat-driven turns). The owner's
+  intent: chat is for **remote, autonomous** work, and approving from the
+  chat is mostly for testing. So `ask` stays the safe default, but the
+  approval UI is kept to the minimum (two buttons and a `Y`/`N` reply), and the
+  effort goes into reporting what an autonomous run did.
 - **Group chats** need the bot to be mentioned, and never receive approval
   buttons for a session bound from a private chat.
 - **An audit log** of every command a chat sent, with who sent it, in the
@@ -249,6 +292,9 @@ rough and assume one developer.
 - Run our CLI's `cline connect telegram` against a hub on pandorum with a
   Cerebriline profile (xOllama). Record what works, what breaks with our
   providers in hub mode, and what the Chat SDK update (4.23 → 4.45) changes.
+- Spawn the hub from the VS Code extension on pandorum (Windows, Electron as
+  the runtime) and from a staged copy, and check that a running hub no
+  longer blocks `code --install-extension --force`.
 - Read the hub's session and approval paths end to end, and confirm that
   capability requests addressed to a client can carry the bridge (latency,
   reconnect, replay).
@@ -256,6 +302,8 @@ rough and assume one developer.
 
 ### Phase 1: the hub owns messaging, Telegram end to end (about 2 weeks)
 
+- Background and auto-start: staging, the launcher, the login entry on
+  Windows, Linux and macOS, and the upgrade hand-over.
 - Connectors only as hub-supervised children. The shared `connectors.json`
   and secret vault. A Messaging tab in VS Code Settings (platform, token,
   allowlist with pairing, default workspace, tool policy, home chat). CLI
@@ -266,7 +314,9 @@ rough and assume one developer.
 - **Exit:** from Telegram, start a session in a workspace, follow it, answer
   its question with a button, approve a command, stop it. Two VS Code windows
   and the CLI open at once all show the same Messaging settings and the same
-  running connector, and closing any of them changes nothing.
+  running connector, and closing any of them changes nothing. With **Start
+  at login** on, the bot answers after a reboot of pandorum before VS Code
+  is opened, and still does after an extension update.
 
 ### Phase 2: the session bridge for VS Code (about 2–3 weeks)
 
@@ -291,12 +341,15 @@ rough and assume one developer.
 
 ### Phase 4: more platforms (about 1 week each)
 
-- **Slack** and **Discord** (Chat SDK adapters exist: commands, buttons,
+- **WhatsApp, the unofficial way, as Hermes does it**: Baileys (WhatsApp Web)
+  on your own number, linked by scanning a QR code once, with no Business
+  account and no public URL. Hermes runs it as a separate Node bridge because
+  it is written in Python. We are Node, so Baileys runs inside the connector
+  as a Chat SDK adapter of our own, with its session files in the vault
+  directory. It is unofficial: WhatsApp can break it or ban the number. The
+  Messaging tab says so when it is enabled.
+- **Discord**, then **Slack** (Chat SDK adapters exist: commands, buttons,
   threads).
-- **WhatsApp**: either the Cloud API through the Chat SDK adapter (a Business
-  number, and a public webhook through a tunnel), or a Baileys bridge
-  (your own number through WhatsApp Web, no public URL, unofficial, and at
-  some risk of a ban), or both (Hermes ships both).
 - **Teams**, **SMS** (Twilio), then **Signal** and **Matrix** as our own
   adapters on the Chat SDK adapter interface, after Hermes's.
 - **Exit per platform:** phase 1's checks pass on it.
@@ -329,15 +382,18 @@ rough and assume one developer.
 - **Live on pandorum per phase,** with a test bot and an allowlisted
   account.
 
-## Decisions for the owner
+## Decisions (owner, 2026-11-29)
 
-1. **The bridge first, or VS Code sessions in the hub first?** Recommended:
-   the bridge. It reaches today's sessions without moving the extension's
-   runtime, and becomes the hand-off path in phase 5.
-2. **WhatsApp: Cloud API, Baileys, or both?**
-3. **Default tool policy for chat-driven turns:** `ask` (recommended) or
-   `read-only`.
-4. **Keep the hub running when the last window closes?** Recommended: yes,
-   with the setting to turn it off.
-5. **Platforms after Telegram, in order.** Proposed: WhatsApp, Slack, Discord,
-   then the rest.
+1. **The bridge first.** VS Code sessions stay in their windows and are
+   published through `session.host`. Moving them into the hub is reconsidered
+   in phase 5.
+2. **WhatsApp the unofficial way, like Hermes**: Baileys on the owner's own
+   number.
+3. **Tool approval is the user's setting**, `ask` by default. Chat is meant
+   for remote, autonomous work, so approval from the chat matters mostly for
+   testing, and its UI stays minimal.
+4. **The hub runs in the background behind a user option.** How it starts at
+   login is designed in *Background and auto-start*: a staged copy, a stable
+   launcher, and a login entry per OS.
+5. **Platform order:** Telegram, WhatsApp, Discord, Slack, then the rest
+   (Teams, SMS, Signal, Matrix).
