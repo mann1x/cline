@@ -275,6 +275,9 @@ export class SdkSessionLifecycle {
 			runStartedAt: Date.now(),
 			queuedPromptCount: 0,
 		}
+		// Born running, so `setRunning` will never see this edge either: the
+		// task header's clock stayed at 0 for a new conversation's first run.
+		this.options.onRunningChanged?.(true, startResult.sessionId)
 
 		return { startResult, sdkHost }
 	}

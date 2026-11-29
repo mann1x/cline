@@ -3091,6 +3091,9 @@ export class Controller {
 				this.turnStateTracker.currentPhase,
 				snapshotSession?.isRunning === true,
 			)
+			// And reconciled on every post: a path that sets the running flag
+			// without an edge (a session born running) is caught here.
+			this.turnClock.running(snapshotSession?.isRunning === true, snapshotTask?.taskId)
 			return {
 				...state,
 				currentTaskItem,

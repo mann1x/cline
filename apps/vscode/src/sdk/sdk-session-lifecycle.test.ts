@@ -58,6 +58,21 @@ describe("SdkSessionLifecycle", () => {
 		expect(startedAt).toBeLessThanOrEqual(Date.now())
 	})
 
+	// The task header's clock listens for the running flag's changes; a new
+	// conversation's first run had none, so its clock stayed at 0.
+	it("reports a session born running as running", async () => {
+		mockCreateSessionHost.mockResolvedValueOnce(makeSdkHost({ startResult: { sessionId: "session-123" } }))
+		const onRunningChanged = vi.fn()
+		const lifecycle = makeLifecycle({ onRunningChanged })
+
+		// biome-ignore lint/suspicious/noExplicitAny: focused fake for lifecycle unit test
+		await lifecycle.startNewSession({} as any)
+
+		expect(onRunningChanged).toHaveBeenCalledWith(true, "session-123")
+		lifecycle.setRunning(false)
+		expect(onRunningChanged).toHaveBeenLastCalledWith(false, "session-123")
+	})
+
 	it("stores the provider and model config used to start the active session", async () => {
 		const sdkHost = makeSdkHost({ startResult: { sessionId: "session-123" } })
 		mockCreateSessionHost.mockResolvedValueOnce(sdkHost)
