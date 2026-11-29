@@ -4,7 +4,13 @@ import { join } from "node:path";
 import type { SentMessage } from "chat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { enqueueThreadTurn } from "./chat-runtime";
-import { handleConnectorUserTurn } from "./connector-host";
+import {
+	CONNECTOR_APPROVE_ACTION,
+	CONNECTOR_DENY_ACTION,
+	connectorApprovalTag,
+	handleConnectorApprovalAction,
+	handleConnectorUserTurn,
+} from "./connector-host";
 
 vi.mock("./hooks", () => ({
 	authorizeConnectorEvent: vi.fn(async () => ({ action: "allow" })),
@@ -2096,5 +2102,82 @@ describe("handleConnectorUserTurn", () => {
 		);
 		expect(getState().sessionId).toBe("session-1");
 		expect(posts.at(-1)).toEqual({ raw: "fresh reply" });
+	});
+});
+
+describe("approval buttons", () => {
+	const approval = {
+		approvalId: "approval-0123456789abcdef-XYZ",
+		sessionId: "session-1",
+		toolCallId: "call-1",
+		toolName: "editor",
+	};
+	function setup() {
+		const posts: unknown[] = [];
+		const thread = {
+			id: "thread-1",
+			post: async (message: unknown) => {
+				posts.push(message);
+				return {} as never;
+			},
+		};
+		const respondToolApproval = vi.fn(async () => undefined);
+		const pendingApprovals = new Map([["thread-1", { ...approval }]]);
+		const press = (
+			actionId: string,
+			value: string | undefined,
+			authorized = true,
+		) =>
+			handleConnectorApprovalAction({
+				thread: thread as never,
+				actionId,
+				value,
+				authorized,
+				client: { respondToolApproval } as never,
+				clientId: "client-1",
+				pendingApprovals,
+				transport: "telegram",
+			});
+		return { posts, respondToolApproval, pendingApprovals, press };
+	}
+
+	it("answers the pending approval its button belongs to", async () => {
+		const { posts, respondToolApproval, pendingApprovals, press } = setup();
+		const tag = connectorApprovalTag(approval.approvalId);
+		expect(
+			new TextEncoder().encode(`chat:${CONNECTOR_APPROVE_ACTION}:${tag}`)
+				.length,
+		).toBeLessThanOrEqual(64);
+		await press(CONNECTOR_APPROVE_ACTION, tag);
+		expect(respondToolApproval).toHaveBeenCalledWith(
+			expect.objectContaining({
+				approvalId: approval.approvalId,
+				approved: true,
+			}),
+		);
+		expect(pendingApprovals.size).toBe(0);
+		expect(posts).toEqual([{ raw: 'Approved "editor".' }]);
+		// Pressed again: nothing is pending any more.
+		await press(CONNECTOR_DENY_ACTION, tag);
+		expect(respondToolApproval).toHaveBeenCalledTimes(1);
+		expect(posts.at(-1)).toEqual({
+			raw: "That approval is no longer pending.",
+		});
+	});
+
+	it("ignores a stale button and refuses someone the connector does not serve", async () => {
+		const { respondToolApproval, pendingApprovals, posts, press } = setup();
+		await press(CONNECTOR_APPROVE_ACTION, "an-older-prompt");
+		await press(
+			CONNECTOR_DENY_ACTION,
+			connectorApprovalTag(approval.approvalId),
+			false,
+		);
+		expect(respondToolApproval).not.toHaveBeenCalled();
+		expect(pendingApprovals.size).toBe(1);
+		expect(posts).toEqual([
+			{ raw: "That approval is no longer pending." },
+			{ raw: "You are not authorized to answer this approval." },
+		]);
 	});
 });

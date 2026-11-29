@@ -24,6 +24,9 @@ import { createChatSdkLogger, enqueueThreadTurn } from "../chat-runtime";
 import { CONNECT_ALREADY_RUNNING_EXIT_CODE, isProcessRunning } from "../common";
 import {
 	type ActiveConnectorTurn,
+	CONNECTOR_APPROVE_ACTION,
+	CONNECTOR_DENY_ACTION,
+	handleConnectorApprovalAction,
 	handleConnectorUserTurn,
 	maybeHandleConnectorApprovalReply,
 } from "../connector-host";
@@ -188,6 +191,49 @@ async function resolveTelegramBotUsername(
  * list `/help` prints. A bot keeps its menu until it is set again, so this
  * runs at each start.
  */
+/** Telegram's answer to a second poller on the same token (HTTP 409). */
+const TELEGRAM_POLLING_CONFLICT =
+	/Conflict: terminated by other getUpdates request/i;
+
+/**
+ * Notices another program polling this bot's token, from the adapter's own
+ * "polling request failed" warnings.
+ *
+ * The adapter retries a 409 forever, so two pollers fight over every update:
+ * on pandorum (2026-11-29) our connector and Hermes did for 17 minutes, and
+ * Hermes recovered only on its last retry. A conflict just after a restart is
+ * normal (Telegram holds the previous long poll open for up to ~30 s), so a
+ * streak is tolerated for `toleranceMs`; a streak longer than that is another
+ * program, and this connector steps aside. Conflicts further apart than
+ * `gapMs` start a new streak.
+ */
+export function createTelegramConflictWatch(
+	options: { toleranceMs?: number; gapMs?: number; now?: () => number } = {},
+): (message: string, args: readonly unknown[]) => boolean {
+	const toleranceMs = options.toleranceMs ?? 90_000;
+	const gapMs = options.gapMs ?? 60_000;
+	const now = options.now ?? Date.now;
+	let streakStart: number | undefined;
+	let last: number | undefined;
+	return (message, args) => {
+		if (!/polling request failed/i.test(message)) {
+			return false;
+		}
+		const detail = args
+			.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg)))
+			.join(" ");
+		if (!TELEGRAM_POLLING_CONFLICT.test(detail)) {
+			return false;
+		}
+		const at = now();
+		if (last === undefined || at - last > gapMs) {
+			streakStart = at;
+		}
+		last = at;
+		return at - (streakStart ?? at) >= toleranceMs;
+	};
+}
+
 async function registerTelegramCommandMenu(
 	botToken: string,
 	fetchImpl: FetchLike = fetch,
@@ -861,7 +907,18 @@ class TelegramConnector extends ConnectorBase<
 			runtime: "cli",
 			component: "telegram-connect",
 		});
-		const logger = createChatSdkLogger(loggerAdapter);
+		const baseLogger = createChatSdkLogger(loggerAdapter);
+		const conflictWatch = createTelegramConflictWatch();
+		let onPollingConflict: (() => void) | undefined;
+		const logger = {
+			...baseLogger,
+			warn(message: string, ...args: unknown[]) {
+				baseLogger.warn(message, ...args);
+				if (conflictWatch(message, args)) {
+					onPollingConflict?.();
+				}
+			},
+		};
 		const consoleLogger = new ConsoleLogger("info", "telegram-connect");
 		const telegram = createTelegramAdapter({
 			mode: "polling",
@@ -969,6 +1026,17 @@ class TelegramConnector extends ConnectorBase<
 				pid: process.pid,
 			});
 			resolveStop?.();
+		};
+
+		onPollingConflict = () => {
+			loggerAdapter.core.log(
+				`Another program is polling @${options.botUsername} (Telegram 409 for over 90 s); stopping so it keeps the bot`,
+				{ severity: "warn", transport: "telegram" },
+			);
+			io.writeErr(
+				`[telegram] another program is polling @${options.botUsername}; stopped. One token, one poller.`,
+			);
+			requestStop("telegram_polling_conflict");
 		};
 
 		const handleTurn = async (
@@ -1167,6 +1235,34 @@ class TelegramConnector extends ConnectorBase<
 			await handleTurn(thread, message.text);
 		});
 
+		// Approve / Deny on an approval prompt (Telegram's inline keyboard). The
+		// person pressing must be one this connector serves: on the allowlist,
+		// or, with a hook instead, the chat's own participant.
+		bot.onAction(
+			[CONNECTOR_APPROVE_ACTION, CONNECTOR_DENY_ACTION],
+			async (event) => {
+				const thread = event.thread as Thread<TelegramThreadState> | null;
+				if (!thread) {
+					return;
+				}
+				const actorKey = `telegram:id:${event.user.userId}`;
+				const authorized = options.allowedParticipantKeys?.length
+					? options.allowedParticipantKeys.includes(actorKey)
+					: (await loadThreadState(thread, bindingsPath, startRequest))
+							.participantKey === actorKey;
+				await handleConnectorApprovalAction({
+					thread,
+					actionId: event.actionId,
+					value: event.value,
+					authorized,
+					client,
+					clientId,
+					pendingApprovals,
+					transport: "telegram",
+				});
+			},
+		);
+
 		bot.onSlashCommand(
 			createTelegramSlashCommandHandler({
 				bot,
@@ -1331,6 +1427,7 @@ export const __test__ = {
 	createTelegramSlashCommandHandler,
 	fetchTelegramBotUsername,
 	readTelegramBotId,
+	createTelegramConflictWatch,
 	registerTelegramCommandMenu,
 	resolveTelegramBotUsername,
 	resolveTelegramParticipant,

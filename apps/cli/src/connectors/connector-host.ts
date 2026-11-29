@@ -9,6 +9,7 @@ import type {
 import { isUnusableSessionError } from "@cline/core";
 import type { GeneratedMedia } from "@cline/shared";
 import type { SentMessage, Thread } from "chat";
+import { Actions, Button, Card, CardText } from "chat";
 import type { CliLoggerAdapter } from "../logging/adapter";
 import { buildUserInputMessage } from "../runtime/prompt";
 import {
@@ -1381,10 +1382,10 @@ async function runConnectorRuntimeTurn<
 				},
 				onApprovalRequested: async (approval) => {
 					input.pendingApprovals.set(input.thread.id, approval);
-					await postConnectorText(
+					await postConnectorApprovalPrompt(
 						input.thread,
 						input.transport,
-						formatConnectorApprovalPrompt(approval),
+						approval,
 					);
 				},
 				onMedia: (media) => {
@@ -1421,6 +1422,118 @@ async function runConnectorRuntimeTurn<
 			await toolStatusMessage.delete().catch(() => undefined);
 		}
 	}
+}
+
+/** Button ids of an approval prompt; the value is the approval's tag. */
+export const CONNECTOR_APPROVE_ACTION = "cline-approve";
+export const CONNECTOR_DENY_ACTION = "cline-deny";
+
+/** Platforms whose cards carry buttons (an inline keyboard on Telegram). */
+const BUTTON_TRANSPORTS = new Set(["telegram", "slack", "discord"]);
+
+/**
+ * What a button carries to name its approval. Telegram's callback data is at
+ * most 64 bytes, so not the whole id: its tail, enough to tell a stale button
+ * from the pending request.
+ */
+export function connectorApprovalTag(approvalId: string): string {
+	return approvalId.slice(-16);
+}
+
+/**
+ * The approval prompt: Approve and Deny buttons where the platform has them,
+ * the text prompt (reply Y or N) everywhere and as the fallback.
+ */
+async function postConnectorApprovalPrompt<TState extends ConnectorThreadState>(
+	thread: Thread<TState>,
+	transport: string,
+	approval: PendingConnectorApproval,
+): Promise<void> {
+	const prompt = formatConnectorApprovalPrompt(approval);
+	if (BUTTON_TRANSPORTS.has(transport)) {
+		const tag = connectorApprovalTag(approval.approvalId);
+		try {
+			await thread.post(
+				Card({
+					children: [
+						CardText(prompt),
+						Actions([
+							Button({
+								id: CONNECTOR_APPROVE_ACTION,
+								label: "Approve",
+								style: "primary",
+								value: tag,
+							}),
+							Button({
+								id: CONNECTOR_DENY_ACTION,
+								label: "Deny",
+								style: "danger",
+								value: tag,
+							}),
+						]),
+					],
+				}),
+			);
+			return;
+		} catch {
+			// The text prompt below still works.
+		}
+	}
+	await postConnectorText(thread, transport, prompt);
+}
+
+/**
+ * A press of an approval prompt's button. Answers the pending approval of
+ * that chat when the button is its own (a button from an earlier prompt is
+ * stale) and the person pressing it may answer.
+ */
+export async function handleConnectorApprovalAction<
+	TState extends ConnectorThreadState,
+>(input: {
+	thread: Thread<TState>;
+	actionId: string;
+	value?: string;
+	authorized: boolean;
+	client: HubSessionClient;
+	clientId: string;
+	pendingApprovals: Map<string, PendingConnectorApproval>;
+	transport: string;
+}): Promise<void> {
+	const approved = input.actionId === CONNECTOR_APPROVE_ACTION;
+	if (!approved && input.actionId !== CONNECTOR_DENY_ACTION) {
+		return;
+	}
+	const pending = input.pendingApprovals.get(input.thread.id);
+	if (!pending || connectorApprovalTag(pending.approvalId) !== input.value) {
+		await postConnectorText(
+			input.thread,
+			input.transport,
+			"That approval is no longer pending.",
+		);
+		return;
+	}
+	if (!input.authorized) {
+		await postConnectorText(
+			input.thread,
+			input.transport,
+			"You are not authorized to answer this approval.",
+		);
+		return;
+	}
+	input.pendingApprovals.delete(input.thread.id);
+	await input.client.respondToolApproval({
+		approvalId: pending.approvalId,
+		approved,
+		reason: approved ? undefined : "Denied from the chat",
+		responderClientId: input.clientId,
+	});
+	await postConnectorText(
+		input.thread,
+		input.transport,
+		approved
+			? `Approved "${pending.toolName}".`
+			: `Denied "${pending.toolName}".`,
+	);
 }
 
 export async function maybeHandleConnectorApprovalReply<

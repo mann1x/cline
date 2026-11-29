@@ -377,6 +377,35 @@ describe("telegram bot username resolution", () => {
 		);
 	});
 
+	it("steps aside when another program keeps polling the token", () => {
+		let now = 0;
+		const watch = __test__.createTelegramConflictWatch({ now: () => now });
+		const conflict = [
+			{
+				error:
+					"ValidationError: Conflict: terminated by other getUpdates request; make sure that only one bot instance is running",
+			},
+		];
+		// A restart's leftover long poll: a few conflicts, then quiet.
+		expect(watch("Telegram polling request failed", conflict)).toBe(false);
+		now = 30_000;
+		expect(watch("Telegram polling request failed", conflict)).toBe(false);
+		// Other failures and other messages are not conflicts.
+		expect(
+			watch("Telegram polling request failed", [{ error: "ECONNRESET" }]),
+		).toBe(false);
+		expect(watch("Something else", conflict)).toBe(false);
+		// Much later, a new streak: tolerated for 90 s, then stop.
+		now = 200_000;
+		expect(watch("Telegram polling request failed", conflict)).toBe(false);
+		for (const at of [230_000, 260_000]) {
+			now = at;
+			expect(watch("Telegram polling request failed", conflict)).toBe(false);
+		}
+		now = 290_000;
+		expect(watch("Telegram polling request failed", conflict)).toBe(true);
+	});
+
 	it("registers the commands /help lists as the bot's menu", async () => {
 		const fetchImpl = vi.fn(async () => new Response("{}"));
 		await __test__.registerTelegramCommandMenu(
