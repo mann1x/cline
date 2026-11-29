@@ -552,11 +552,50 @@ the boot start and what DPAPI does then. That needs the owner's go, because it
 reboots pandorum. The spike stays installed, manual start, until then.
 `uninstall-spike.ps1` removes it.
 
+**Live Telegram run on pandorum (2026-11-29)**
+
+Our CLI compiled for Windows (3.0.70, cross-compiled on solidPC), a hub
+and the Telegram connector started outside the SSH job (WMI
+`Win32_Process.Create`), an isolated data dir with the owner's real
+`providers.json` (`CLINE_PROVIDER_SETTINGS_PATH`), the token only in the
+environment, and a scratch workspace. The owner sent `/help`, `/whereami`
+and a task to @cerebriline_bot.
+
+- **A turn works end to end**: the connector started a hub session, the
+  model planned, created `hello.txt`, read it back and ran `check_file`;
+  Cerebriline's guards ran (the unchecked-edit reminder, the end-of-run
+  nudge).
+- **Only the last assistant text reached the chat.** The real answer came
+  before the end-of-run nudge, and the connector delivered only the model's
+  reply to the nudge ("The task is finished…", 167 characters). Delivery must
+  send the turn's answer, not its last message.
+- **No approval was asked**, though the session had `autoApproveTools:
+  false`: the CLI's default policy let the edit through. The connector's
+  policy (the user's setting, `ask` by default) has to govern every tool.
+- **Wrong profile and prompt**: `ollama` / `glm-5.3-flash:cloud` and
+  upstream's generic system prompt, instead of the owner's active profile
+  (xOllama, omnimerge-v6) and Cerebriline's template. Gap 4 above, live.
+- **Security, in upstream code we replace:**
+  - **The allowlist is a shell hook that fails open.**
+    `authorizeConnectorEvent` returns `allow` when the hook cannot run or
+    answers nothing parseable. On Windows the hook (`sh -lc 'jq … | grep …'`)
+    cannot find `jq` in MSYS's login shell, so it denied the owner too, until
+    `MSYS2_PATH_TYPE=inherit`. Phase 1: a built-in, fail-closed allowlist.
+  - **`-k <token>` is saved in plain text**: `persistConnectorConnection`
+    records the raw arguments in the connector store to reconnect. Phase 1:
+    credentials never in arguments, only in the vault.
+  - **Nothing checks which bot a token belongs to.** A token mix-up started
+    our connector on the Hermes bot. The two pollers fought for 17 minutes,
+    and Hermes recovered on its last of five conflict retries. Phase 1: the
+    connector checks `getMe` against the configured bot before polling, and
+    stops on a 409 rather than taking the token over.
+- **SSH sessions on Windows kill their "detached" children** (job object),
+  so starting a hub over SSH needs WMI or the service. The service makes
+  this moot.
+
 **Pending, needs the owner**
 
-- **A live Telegram run** needs a **test bot** (not the Hermes bot: a second
-  poller on its token would take Hermes offline).
-- **The reboot test** above.
+- **The reboot test** above, last.
 
 ## Tests
 
