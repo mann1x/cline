@@ -568,6 +568,7 @@ export class Controller {
 				})
 			},
 			onDidBecomeIdle: () => this.handleSessionBecameIdle(),
+			onRunningChanged: (isRunning, sessionId) => this.turnClock.running(isRunning, sessionId),
 			beforeStartSession: () => this.ensureRemoteConfigForSessionStart(),
 			getRemoteConfigIntegration: () => this.remoteConfigCoreIntegration,
 			foregroundCommands: this.foregroundCommands,
@@ -3088,6 +3089,7 @@ export class Controller {
 						}
 					: undefined,
 				this.turnStateTracker.currentPhase,
+				snapshotSession?.isRunning === true,
 			)
 			return {
 				...state,

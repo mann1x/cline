@@ -71,6 +71,8 @@ export interface SdkSessionLifecycleOptions {
 	 */
 	consumeModeSwitchNotice?: (sessionId: string) => ModeSwitchNotice | null
 	onDidBecomeIdle?: () => void
+	/** Each change of the active session's running flag, for the task header's time line. */
+	onRunningChanged?: (isRunning: boolean, sessionId: string) => void
 	/**
 	 * Throws when another window has this conversation open. Asked before a
 	 * session is started on an existing id, the last point at which this
@@ -119,6 +121,7 @@ export class SdkSessionLifecycle {
 			return
 		}
 		activeSession.isRunning = isRunning
+		this.options.onRunningChanged?.(isRunning, activeSession.sessionId)
 		if (isRunning) {
 			// Stamped on the idle→running edge, which is the start of one request.
 			activeSession.runStartedAt = Date.now()

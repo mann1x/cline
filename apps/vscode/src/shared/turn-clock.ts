@@ -1,11 +1,12 @@
 /**
  * The task header's time line: where a conversation's time went.
  *
- * - last turn: the newest turn's working time (from the message that started
- *   it to its end), without the time it waited on an approval or a question;
- * - working: every turn's working time, summed the same way;
- * - waiting: the time it waited on the person (an approval, a question, the
- *   next message) while the conversation was open;
+ * - last turn: the newest run's working time, from the message that started
+ *   it until it stopped (answers, approvals and automatic continues stay
+ *   inside it), without the time it waited on the person;
+ * - working: every run's working time, summed the same way;
+ * - waiting: the time a run waited on the person (an approval, a question);
+ *   an idle conversation counts nothing;
  * - total: working + waiting.
  *
  * The extension keeps the sums (saved with the conversation, so a resume

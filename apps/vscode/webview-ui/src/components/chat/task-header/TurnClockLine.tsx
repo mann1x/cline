@@ -37,19 +37,19 @@ export function TurnClockLine() {
 			<TooltipContent className="max-w-72" side="bottom">
 				<div className="flex flex-col gap-1 text-xs">
 					<div>
-						<b>Last turn {formatTimeSpan(times.lastTurnMs)}</b>: the newest turn, from your message to its end,
-						without the time it waited on you (an approval or a question).
+						<b>Last turn {formatTimeSpan(times.lastTurnMs)}</b>: the newest run, from your message until it stopped,
+						without the time it waited on you for an approval or an answer.
 					</div>
 					<div>
-						<b>Working {formatTimeSpan(times.workMs)}</b>: every turn, summed the same way.
+						<b>Working {formatTimeSpan(times.workMs)}</b>: every run, summed the same way.
 					</div>
 					<div>
-						<b>Waiting {formatTimeSpan(times.waitMs)}</b>: the time it waited on you (an approval, a question, your
-						next message) while the conversation was open.
+						<b>Waiting {formatTimeSpan(times.waitMs)}</b>: the time a run waited on you for an approval or an answer.
+						An idle conversation counts nothing.
 					</div>
 					<div>
 						<b>Total {formatTimeSpan(times.totalMs)}</b>: working and waiting together. Kept with the conversation, so
-						a resume goes on from here; time it was closed does not count.
+						a resume goes on from here.
 					</div>
 				</div>
 			</TooltipContent>
