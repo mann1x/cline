@@ -137,8 +137,9 @@ Two settings on the Messaging tab, shared by every window and the CLI:
 - **Keep messaging running in the background** (on by default once a
   connector is enabled). Off: the hub is started on demand and stops a few
   minutes after its last client leaves, as upstream's does.
-- **Start at login** (off by default). On: the OS starts the hub at login,
-  so the bots answer before VS Code is opened.
+- **Start automatically** (off by default). On: the hub starts with the
+  machine, before anyone logs on, so the bots answer before VS Code is
+  opened.
 
 The hub as upstream launches it does not survive this as is. It runs with the
 spawner's executable (`process.execPath`, which is `Code.exe` from VS Code)
@@ -156,19 +157,94 @@ did). So:
 2. **A stable launcher**, `<cline data dir>/hub/launch` (`.cmd` on Windows,
    `.sh` elsewhere), starts the newest staged version with its recorded
    runtime. If that runtime is gone (VS Code was updated and nothing has
-   activated since), it exits quietly, and the next activation restages and
-   starts the hub.
-3. **The login entry** points only at the launcher: a Task Scheduler task at
-   logon on Windows (what restarts reliably on these machines), a
-   `systemd --user` unit on Linux (XDG autostart as the fallback on a desktop
-   without user units), and a LaunchAgent on macOS. The setting adds and
-   removes the entry itself. Nothing needs administrator rights.
+   activated since), an on-demand hub just waits for the next activation,
+   which restages and starts it. **The service cannot wait like that**: it
+   starts at boot, and a VS Code update must not leave it down until someone
+   opens VS Code. So installing the service also stages a **pinned Node
+   runtime** of its own (`<cline data dir>/hub/runtime/node-<version>/`,
+   downloaded once from nodejs.org and checked against its published SHA-256),
+   and the service always runs on that, never on VS Code's Electron.
+3. **A system service, not a logon task**, runs the launcher (see *The hub
+   as a native service* below). The owner's ruling: running in the background
+   or starting automatically must not depend on a user logging on, which rules
+   out Task Scheduler at logon (upstream's app uses that) and LaunchAgents.
 4. **Upgrades.** A client newer than the running hub stages its version and
    asks the hub to drain (`hub.drain`). The launcher brings up the new one,
    and the connectors resume from their state files. Old staged versions are
    pruned after the switch (the previous one is kept for a rollback).
-5. **The standalone daemon (phase 5)** takes this over: when it is
-   installed, its own service is the hub, and the login entry points at it.
+5. **The standalone app (phase 5) uses the same service.** It does not
+   install a second one.
+
+### The hub as a native service
+
+When **Keep messaging running in the background** or **Start
+automatically** is on, the hub runs as an OS service. The same service is the
+host for the standalone app later, so whichever product enables it first
+installs it, and the other finds it by name and protocol version and uses it.
+
+**Windows: the `CerebrilineHub` service.**
+
+- **The service host** is a small native executable,
+  `cerebriline-hub-service.exe`, in Rust on the `windows-service` crate, and
+  built on the same CI as the sandbox launchers (`sandbox-binaries.yml`,
+  `sandbox/cerebriline-sandbox`). Node cannot answer the Service Control
+  Manager itself. The host:
+  - starts the launcher (the staged hub with its recorded runtime), and
+    supervises it, restarting with backoff (the SCM recovery actions are set
+    too, as a second line);
+  - on stop or shutdown, asks the hub to drain (`hub.drain`) and waits for it
+    up to a bound before ending it, so a running turn is saved, not cut;
+  - reports status to the SCM, and writes to the Event Log and a log file in
+    the data directory.
+- **It runs as the user's own account**, not LocalSystem. Sessions run tools
+  against the user's workspaces, git and SSH credentials, `~/.cline`, and
+  secrets that Windows protects per user (DPAPI). LocalSystem would see none
+  of them, and a service running other people's code as SYSTEM would be a
+  privilege escalation. A service under a user account needs that account's
+  Windows password, entered once in a Windows credential prompt during setup.
+  It goes straight to the SCM (stored there as an LSA secret) and is never
+  kept by Cerebriline. Setup also grants the account *Log on as a service*.
+  - When the Windows password changes, the service fails to log on (error
+    1069). The Messaging tab detects it on the next connection and asks for
+    the new password.
+  - An account that has no password (passwordless Windows Hello sign-in) has
+    no way to run a user-account service. Setup says so, and offers a password
+    or on-demand mode only. Phase 0 checks what pandorum's account is.
+- **Elevation is needed once per change of the service itself**: installing,
+  removing, a new password. That is one UAC prompt. Installation sets the
+  service's permissions (its DACL) so that the user's account can start, stop
+  and query it, and day-to-day control then needs no prompt: a client starting
+  an on-demand hub, an upgrade restarting it.
+- **Start type follows the two settings**:
+
+  | Background | Start automatically | Service |
+  | --- | --- | --- |
+  | off | off | none: the hub is spawned on demand, as upstream's, and stops when its last client leaves |
+  | on | off | installed, **Manual**: the first client starts it, and it keeps running after the last one leaves |
+  | either | on | installed, **Automatic (Delayed Start)**: up at boot, before anyone logs on |
+
+  Turning both off removes the service (one UAC prompt).
+- **Upgrades without elevation.** The host executable lives in the data
+  directory (`<cline data dir>\hub\service\`), where the user can write.
+  This is safe because the service runs as that same user, so it grants
+  nothing the user does not already have. An upgrade stops the service
+  (drain), replaces the host or stages the new hub, and starts it, all
+  allowed by the DACL.
+- **Session 0.** A service has no desktop. The hub is headless, so this only
+  matters for things that need one: desktop notifications stay with the VS
+  Code windows and the app, and a local browser for the browser tools runs
+  headless under the service.
+- **Several products, one service.** A small registry of consumers in the
+  data directory (the extension, the CLI, the app) decides removal. The
+  service is removed only when the last consumer turns it off or is
+  uninstalled.
+
+**Linux:** a `systemd --user` unit plus `loginctl enable-linger <user>`, so it
+starts at boot without a logon and without root. Where lingering is not
+allowed, a system unit with `User=<user>` (sudo once).
+
+**macOS:** a LaunchDaemon with `UserName` set to the user (admin once), not a
+LaunchAgent, which would wait for a logon.
 
 ### 2. One configuration, edited from anywhere
 
@@ -295,6 +371,11 @@ rough and assume one developer.
 - Spawn the hub from the VS Code extension on pandorum (Windows, Electron as
   the runtime) and from a staged copy, and check that a running hub no
   longer blocks `code --install-extension --force`.
+- Prove the service model on pandorum with a stub host: a user-account
+  service with a password, its profile loaded (HKCU, DPAPI secrets, `~/.cline`
+  readable), Electron or Node runnable in session 0, and start/stop by the
+  user without UAC after the DACL is set. Check whether pandorum's account
+  has a password.
 - Read the hub's session and approval paths end to end, and confirm that
   capability requests addressed to a client can carry the bridge (latency,
   reconnect, replay).
@@ -302,8 +383,10 @@ rough and assume one developer.
 
 ### Phase 1: the hub owns messaging, Telegram end to end (about 2 weeks)
 
-- Background and auto-start: staging, the launcher, the login entry on
-  Windows, Linux and macOS, and the upgrade hand-over.
+- Background and auto-start: staging, the launcher, the `CerebrilineHub`
+  service and its Rust host (install with one UAC prompt, user-account logon,
+  DACL for no-prompt control, drain on stop), the Linux unit with lingering,
+  the macOS LaunchDaemon, and the upgrade hand-over.
 - Connectors only as hub-supervised children. The shared `connectors.json`
   and secret vault. A Messaging tab in VS Code Settings (platform, token,
   allowlist with pairing, default workspace, tool policy, home chat). CLI
@@ -315,8 +398,9 @@ rough and assume one developer.
   its question with a button, approve a command, stop it. Two VS Code windows
   and the CLI open at once all show the same Messaging settings and the same
   running connector, and closing any of them changes nothing. With **Start
-  at login** on, the bot answers after a reboot of pandorum before VS Code
-  is opened, and still does after an extension update.
+  automatically** on, the bot answers after pandorum reboots **with nobody
+  logged on**, and still does after an extension update. Stopping the
+  service from `services.msc` saves a running turn before it ends.
 
 ### Phase 2: the session bridge for VS Code (about 2–3 weeks)
 
@@ -392,8 +476,9 @@ rough and assume one developer.
 3. **Tool approval is the user's setting**, `ask` by default. Chat is meant
    for remote, autonomous work, so approval from the chat matters mostly for
    testing, and its UI stays minimal.
-4. **The hub runs in the background behind a user option.** How it starts at
-   login is designed in *Background and auto-start*: a staged copy, a stable
-   launcher, and a login entry per OS.
+4. **The hub runs in the background behind a user option**, as a **native OS
+   service** that does not depend on a logon (on Windows the `CerebrilineHub`
+   service under the user's account), shared later with the standalone app.
+   Not a Task Scheduler task. See *The hub as a native service*.
 5. **Platform order:** Telegram, WhatsApp, Discord, Slack, then the rest
    (Teams, SMS, Signal, Matrix).
