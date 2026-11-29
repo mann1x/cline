@@ -1,4 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConnectTelegramOptions } from "@cline/shared";
@@ -99,6 +105,21 @@ describe("telegramConnector", () => {
 			"telegram:id:42",
 		]);
 		expect(options.hookCommand).toBeUndefined();
+	});
+
+	it("takes the token out of an argument list, in either flag form", () => {
+		expect(
+			telegramConnector.splitSecretArgs!([
+				"-k",
+				"123:secret",
+				"--cwd",
+				"/w",
+				"--bot-token=456:other",
+			]),
+		).toEqual({ args: ["--cwd", "/w"], secret: "456:other" });
+		expect(telegramConnector.splitSecretArgs!(["--cwd", "/w"])).toEqual({
+			args: ["--cwd", "/w"],
+		});
 	});
 
 	it("refuses to serve everyone: an allowlist or a hook is required", () => {
@@ -286,9 +307,32 @@ describe("telegramConnector", () => {
 			),
 		).resolves.toBe(0);
 
+		// Never the token: stored for the bot, read back by the reconnect.
+		const secretPath = join(
+			dataDir,
+			"connectors",
+			"telegram",
+			"resolved_bot.secret",
+		);
+		if (process.platform !== "win32") {
+			expect(statSync(secretPath).mode & 0o777).toBe(0o600);
+		}
+		expect(
+			(
+				telegramConnector as unknown as {
+					loadSecret(id: string): string | undefined;
+				}
+			).loadSecret("resolved_bot"),
+		).toBe("123:test");
+		expect(
+			parseTelegramArgs([
+				"--bot-username",
+				"resolved_bot",
+				"--cwd",
+				"/tmp/work",
+			]).botToken,
+		).toBe("123:test");
 		expect(setPersistenceArgs).toHaveBeenCalledWith([
-			"--bot-token",
-			"123:test",
 			"--cwd",
 			"/tmp/work",
 			"--allowed-user-id",

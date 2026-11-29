@@ -252,6 +252,35 @@ export async function runRestartConnector(
 	return replacement.exitCode;
 }
 
+/** The part of a connector that keeps its credential off command lines. */
+type SecretCarrier = {
+	splitSecretArgs?: (args: readonly string[]) => {
+		args: string[];
+		secret?: string;
+	};
+	storeSecret?: (instanceId: string, secret: string) => void;
+};
+
+/**
+ * `args` without the connector's credential flag. A credential found there is
+ * stored for `instanceId` first, so the process that runs without the flag
+ * can read it back.
+ */
+export function withoutSecret(
+	connector: SecretCarrier,
+	instanceId: string,
+	args: string[],
+): string[] {
+	if (!connector.splitSecretArgs) {
+		return args;
+	}
+	const split = connector.splitSecretArgs(args);
+	if (split.secret) {
+		connector.storeSecret?.(instanceId, split.secret);
+	}
+	return split.args;
+}
+
 interface ConnectAdapterResult {
 	exitCode: number;
 	instanceId?: string;
@@ -315,7 +344,7 @@ async function runConnectAdapterWithResult(
 		persistConnectorConnection(
 			connector.name,
 			persistenceInstanceId,
-			persistenceArgs,
+			withoutSecret(connector, persistenceInstanceId, persistenceArgs),
 		);
 	}
 	return { exitCode, instanceId: persistenceInstanceId };
@@ -334,7 +363,7 @@ async function tryDelegateToHub(
 		name: string;
 		validate: (args: string[], io: ConnectIo) => Promise<number>;
 		resolveInstanceId?: (args: string[]) => string | undefined;
-	},
+	} & SecretCarrier,
 	passthroughArgs: string[],
 	io: ConnectIo,
 	options: { restart?: boolean } = {},
@@ -359,10 +388,13 @@ async function tryDelegateToHub(
 	if (validationExitCode !== 0) {
 		return validationExitCode;
 	}
+	// The hub starts the connector with these arguments on its command line:
+	// never the credential, which the started process reads from the store.
+	const handedArgs = withoutSecret(connector, instanceId, passthroughArgs);
 	const outcome = await startConnectorViaHub({
 		channel: connector.name,
 		instanceId,
-		args: passthroughArgs,
+		args: handedArgs,
 		...(options.restart === undefined ? {} : { restart: options.restart }),
 		io,
 	});
@@ -372,7 +404,7 @@ async function tryDelegateToHub(
 	if (outcome.exitCode === 0) {
 		// Recorded here rather than in the hub-spawned process: this is the
 		// invocation that expressed the intent to keep the connector running.
-		persistConnectorConnection(connector.name, instanceId, passthroughArgs);
+		persistConnectorConnection(connector.name, instanceId, handedArgs);
 	}
 	return outcome.exitCode;
 }

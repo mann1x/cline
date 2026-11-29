@@ -1,12 +1,16 @@
 import {
+	chmodSync,
 	closeSync,
 	existsSync,
+	mkdirSync,
 	openSync,
 	readdirSync,
+	readFileSync,
 	readSync,
 	statSync,
+	writeFileSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { resolveClineDataDir } from "@cline/core";
 import { isSupervisedConnectorProcess } from "@cline/shared";
 import { Command, CommanderError } from "commander";
@@ -166,6 +170,80 @@ export abstract class ConnectorBase<Options, State>
 	 * omitted — return undefined, and the caller falls back to starting the
 	 * connector locally.
 	 */
+	/**
+	 * The flag that carries this connector's credential, and the environment
+	 * variable that may carry it instead.
+	 *
+	 * A credential on a command line is readable by every local user (`ps`,
+	 * WMI's Win32_Process), and the arguments were saved as given for
+	 * reconnecting: Telegram's `-k <token>` sat in plain text in the connector
+	 * store. `connect` takes it out of every argument list it saves or hands to
+	 * the hub, and stores it once (`storeSecret`); a process started without
+	 * the flag reads it back (`loadSecret`).
+	 */
+	readonly secretOption?: { flags: readonly string[]; env: string };
+
+	/** `rawArgs` without the credential flag, and the credential it carried. */
+	splitSecretArgs(rawArgs: readonly string[]): {
+		args: string[];
+		secret?: string;
+	} {
+		const flags = this.secretOption?.flags ?? [];
+		const args: string[] = [];
+		let secret: string | undefined;
+		for (let index = 0; index < rawArgs.length; index += 1) {
+			const arg = rawArgs[index] ?? "";
+			const inline = flags.find((flag) => arg.startsWith(`${flag}=`));
+			if (inline) {
+				secret = arg.slice(inline.length + 1);
+				continue;
+			}
+			if (flags.includes(arg)) {
+				secret = rawArgs[index + 1];
+				index += 1;
+				continue;
+			}
+			args.push(arg);
+		}
+		return { args, ...(secret?.trim() ? { secret: secret.trim() } : {}) };
+	}
+
+	private secretPath(instanceId: string): string {
+		return this.resolveConnectorPath(`${this.sanitizeKey(instanceId)}.secret`);
+	}
+
+	/**
+	 * Keeps the credential for `instanceId`: owner-only (0600), in the data
+	 * directory beside the connector's state, as `secrets.json` keeps provider
+	 * keys. The vault of the messaging gateway's phase 1 replaces this.
+	 */
+	storeSecret(instanceId: string, secret: string): void {
+		const path = this.secretPath(instanceId);
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
+		try {
+			chmodSync(path, 0o600);
+		} catch {
+			// Windows keeps the profile's ACL; there is no mode to set.
+		}
+	}
+
+	loadSecret(instanceId: string | undefined): string | undefined {
+		if (!instanceId?.trim()) {
+			return undefined;
+		}
+		try {
+			const parsed = JSON.parse(
+				readFileSync(this.secretPath(instanceId), "utf8"),
+			);
+			return typeof parsed?.secret === "string" && parsed.secret.trim()
+				? parsed.secret.trim()
+				: undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
 	resolveInstanceId(rawArgs: string[]): string | undefined {
 		let options: Options;
 		try {

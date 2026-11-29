@@ -30,6 +30,13 @@ export interface ConnectCommandDefinition {
 	 * before spawning; undefined sends the caller to the local start path.
 	 */
 	resolveInstanceId?(args: string[]): string | undefined;
+	/** `args` without the credential flag, and the credential it carried. */
+	splitSecretArgs?(args: readonly string[]): {
+		args: string[];
+		secret?: string;
+	};
+	/** Keeps the credential for an instance, for a start without the flag. */
+	storeSecret?(instanceId: string, secret: string): void;
 	stopAll?(io: ConnectIo): Promise<ConnectStopResult>;
 	stopInstance?(instanceId: string, io: ConnectIo): Promise<ConnectStopResult>;
 }

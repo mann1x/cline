@@ -519,6 +519,11 @@ class TelegramConnector extends ConnectorBase<
 	ConnectTelegramOptions,
 	TelegramConnectorState
 > {
+	override readonly secretOption = {
+		flags: ["-k", "--bot-token"],
+		env: "TELEGRAM_BOT_TOKEN",
+	} as const;
+
 	constructor() {
 		super("telegram", "Bridge Telegram bot messages into RPC chat sessions");
 	}
@@ -605,7 +610,11 @@ class TelegramConnector extends ConnectorBase<
 				process.env.TELEGRAM_BOT_USERNAME?.trim() ?? "",
 			);
 		const botToken =
-			opts.botToken?.trim() || process.env.TELEGRAM_BOT_TOKEN?.trim();
+			opts.botToken?.trim() ||
+			process.env.TELEGRAM_BOT_TOKEN?.trim() ||
+			// Started without the flag (a reconnect, the hub's child): the token
+			// stored when the connector was set up.
+			this.loadSecret(botUsername);
 		if (!botToken) {
 			throw new Error("connect telegram requires -k/--bot-token <token>");
 		}
@@ -807,9 +816,15 @@ class TelegramConnector extends ConnectorBase<
 			...inputOptions,
 			botUsername: resolvedBotUsername,
 		};
+		// The background child and the saved reconnect arguments never carry
+		// the token: it is stored for this bot and read back from there.
+		const argsWithoutToken = this.splitSecretArgs(rawArgs).args;
+		if (!options.interactive) {
+			this.storeSecret(resolvedBotUsername, inputOptions.botToken);
+		}
 		const backgroundArgs = inputOptions.botUsername
-			? rawArgs
-			: [...rawArgs, "--bot-username", resolvedBotUsername];
+			? argsWithoutToken
+			: [...argsWithoutToken, "--bot-username", resolvedBotUsername];
 		context.setPersistenceArgs(backgroundArgs);
 		context.setPersistenceInstanceId(options.botUsername);
 		const statePath = this.resolveConnectorStatePath(options.botUsername);
