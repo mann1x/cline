@@ -214,17 +214,42 @@ function parseAddress(
  * section — `s/a;b/c/` is one command, and splitting on `;` first would break
  * it. So the script is walked rather than split.
  */
+/**
+ * A word where a command should be (`line 90 only?`) is text, not a
+ * command: sed commands are one letter. A model's own note pasted after `s/…/…/` was
+ * refused as "`l` (unambiguous printing) is not supported", which says
+ * nothing about what went wrong. Undefined for a single letter.
+ */
+function textAfterCommand(
+	script: string,
+	previous: [number, number] | undefined,
+	at: number,
+): string | undefined {
+	if (!/^[A-Za-z]{2}/.test(script.slice(at))) return undefined;
+	const rest = script.slice(at).split("\n")[0];
+	const shown = rest.length > 40 ? `${rest.slice(0, 40)}…` : rest;
+	const where = previous
+		? `After \`${script.slice(previous[0], previous[1]).trim()}\` comes`
+		: "The script has";
+	return `${where} \`${shown}\`, which is not a sed command. Separate commands with \`;\` or a newline, and start a comment with \`#\`.`;
+}
+
 export function parseSedScript(script: string, extended = false): Command[] {
 	const commands: Command[] = [];
 	// The `{` commands whose group is still open, innermost last.
 	const groups: Command[] = [];
 	let index = 0;
+	// The command parsed last, as [start, end), for a message about what follows it.
+	let commandStart: number | undefined;
+	let previous: [number, number] | undefined;
 
 	while (index < script.length) {
+		if (commandStart !== undefined) previous = [commandStart, index];
 		// Skip separators and whitespace between commands.
 		while (index < script.length && /[;\s]/.test(script[index])) {
 			index += 1;
 		}
+		commandStart = index;
 		if (index >= script.length) {
 			break;
 		}
@@ -407,6 +432,8 @@ export function parseSedScript(script: string, extended = false): Command[] {
 			continue;
 		}
 
+		const prose = textAfterCommand(script, previous, index - 1);
+		if (prose) throw new Error(prose);
 		const why = UNSUPPORTED_COMMANDS[name];
 		throw new Error(
 			why

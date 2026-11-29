@@ -24,7 +24,8 @@ export type Token =
 	| { kind: "name"; value: string }
 	| { kind: "builtin"; value: string }
 	| { kind: "keyword"; value: string }
-	| { kind: "punct"; value: string }
+	/** `at`: where it starts in the program, for messages that point at it. */
+	| { kind: "punct"; value: string; at?: number }
 	| { kind: "newline" }
 	| { kind: "eof" };
 
@@ -274,7 +275,7 @@ export function tokenizeAwk(source: string): Token[] {
 			source.startsWith(candidate, index),
 		);
 		if (punct) {
-			tokens.push({ kind: "punct", value: punct });
+			tokens.push({ kind: "punct", value: punct, at: index });
 			index += punct.length;
 			continue;
 		}
@@ -349,7 +350,10 @@ export interface Rule {
 class Parser {
 	private position = 0;
 
-	constructor(private readonly tokens: Token[]) {}
+	constructor(
+		private readonly tokens: Token[],
+		private readonly source = "",
+	) {}
 
 	private peek(offset = 0): Token {
 		return this.tokens[this.position + offset] ?? { kind: "eof" };
@@ -376,6 +380,35 @@ class Parser {
 			throw new Error(`Expected \`${value}\` in the program.`);
 		}
 		this.position += 1;
+	}
+
+	/**
+	 * The program ended inside a block: which `{` are still open, outermost
+	 * first, each with the text that opens it (`if(NR==95){`) and its column,
+	 * and how many `}` would close them. "Expected `}`" alone made a model
+	 * resend the same program.
+	 */
+	private unclosedBlocksMessage(): string {
+		const open: number[] = [];
+		for (const token of this.tokens) {
+			if (token.kind !== "punct") continue;
+			if (token.value === "{") open.push(token.at ?? -1);
+			else if (token.value === "}") open.pop();
+		}
+		const described = open.map((at) => {
+			if (at < 0 || !this.source) return "`{`";
+			const text = openingText(this.source, at);
+			const column = columnOf(this.source, at);
+			return text === "{"
+				? `\`{\` at column ${column}`
+				: `\`${text}\` (its \`{\` at column ${column})`;
+		});
+		const count = Math.max(open.length, 1);
+		const list =
+			described.length <= 1
+				? (described[0] ?? "`{`")
+				: `${described.slice(0, -1).join(", ")} and ${described.at(-1)}`;
+		return `The program ends with ${count} \`{\` still open: ${list}. Add \`${"}".repeat(count)}\` at the end, or close ${count === 1 ? "it where its block ends" : "each where its block ends"}.`;
 	}
 
 	private skipNewlines(): void {
@@ -507,6 +540,9 @@ class Parser {
 		while (!this.isPunct("}") && this.peek().kind !== "eof") {
 			body.push(this.parseStatement());
 			this.skipNewlines();
+		}
+		if (this.peek().kind === "eof") {
+			throw new Error(this.unclosedBlocksMessage());
 		}
 		this.expectPunct("}");
 		return { type: "block", body };
@@ -990,6 +1026,30 @@ class Parser {
 	}
 }
 
+/**
+ * The text that opens the block whose `{` is at `at`: back to the previous
+ * `{`, `}`, `;` or newline outside parentheses, so a `for(…;…;…){` keeps its
+ * header. At most 40 characters, cut at the front.
+ */
+function openingText(source: string, at: number): string {
+	let depth = 0;
+	let start = at;
+	for (let index = at - 1; index >= 0; index -= 1) {
+		const char = source[index];
+		if (char === ")") depth += 1;
+		else if (char === "(") depth -= 1;
+		else if (depth <= 0 && "{};\n".includes(char)) break;
+		start = index;
+	}
+	const text = source.slice(start, at + 1).trim();
+	return text.length > 40 ? `…${text.slice(-39)}` : text;
+}
+
+/** 1-based column of `at` on its line. */
+function columnOf(source: string, at: number): number {
+	return at - source.lastIndexOf("\n", at - 1);
+}
+
 export function parseAwk(source: string): Rule[] {
-	return new Parser(tokenizeAwk(source)).parseProgram();
+	return new Parser(tokenizeAwk(source), source).parseProgram();
 }

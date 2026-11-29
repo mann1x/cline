@@ -238,6 +238,24 @@ describe("grouping", () => {
 		);
 	});
 
+	it("reads a word after a command as pasted text, not as a command letter", () => {
+		// pandorum hdus6, with in_place: it was refused as "`l` (unambiguous printing)".
+		expect(() =>
+			parseSedScript(
+				"s/c.fill();}}/c.fill());}/ line 90 only? no — sed runs per line: /c.fill();}}/ on any matching line",
+			),
+		).toThrow(
+			"After `s/c.fill();}}/c.fill());}/` comes `line 90 only? no — sed runs per line: /c…`, which is not a sed command. Separate commands with `;` or a newline, and start a comment with `#`.",
+		);
+		expect(() => parseSedScript("note this")).toThrow(
+			/^The script has `note this`, which is not a sed command/,
+		);
+		// A single letter is still named as the command it is.
+		expect(() => parseSedScript("s/a/b/; l")).toThrow(
+			/`l` \(unambiguous printing\) is not supported/,
+		);
+	});
+
 	it("refuses a `}` that closes nothing", () => {
 		expect(() => parseSedScript("s/a/b/}")).toThrow(/no `\{` opened/);
 	});

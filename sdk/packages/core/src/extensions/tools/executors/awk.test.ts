@@ -234,6 +234,20 @@ describe("built-in functions", () => {
 });
 
 describe("refusing rather than pretending", () => {
+	it("names the blocks a program leaves open, with where each opens", () => {
+		// pandorum yne4z: "Expected `}`" alone, and the model sent it twice more.
+		const program =
+			'{if(NR==95){s=$0; n=0; for(i=1;i<=length(s);i++){c=substr(s,i,1); if(c=="{"){n++; print i":{ d="n} if(c=="}"){n--; print i":} d="n}}';
+		expect(() => parseAwk(program)).toThrow(
+			"The program ends with 2 `{` still open: `{` at column 1 and `if(NR==95){` (its `{` at column 12). Add `}}` at the end, or close each where its block ends.",
+		);
+		expect(() =>
+			parseAwk("NR==1 {\n  for (i = 1; i <= NF; i++) {\n    print $i\n}"),
+		).toThrow(
+			"The program ends with 1 `{` still open: `NR==1 {` (its `{` at column 7). Add `}` at the end, or close it where its block ends.",
+		);
+	});
+
 	it("refuses getline, as a statement and inside an expression", () => {
 		expect(() => parseAwk("{getline line}")).toThrow(
 			/getline. is not supported/,
