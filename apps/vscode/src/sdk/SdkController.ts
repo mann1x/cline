@@ -987,21 +987,35 @@ export class Controller {
 
 	/**
 	 * The board viewer's Retry, Skip, Re-run and Stop on a pipeline run, as
-	 * the person's. A run belongs to the session that started it, which acts
-	 * on it only while it is the active one; the model is told.
+	 * the person's. A run belongs to the conversation that started it
+	 * (`session`, read from its journal). When that is the conversation on
+	 * screen, reopened from history and not resumed yet, it is resumed first,
+	 * without a turn, as the Board's Run does; the model is told with the
+	 * next message.
 	 */
-	pipelineRunAction(action: Parameters<CorePipelineControl["act"]>[0]): { ok: boolean; lines: string[]; run?: string } {
+	async pipelineRunAction(
+		action: Parameters<CorePipelineControl["act"]>[0] & { session?: string },
+	): Promise<{ ok: boolean; lines: string[]; run?: string }> {
+		const { session, ...act } = action
+		const onScreen = this.task?.taskId
+		if (session && session !== onScreen) {
+			return {
+				ok: false,
+				lines: [`${action.run} belongs to another conversation: open that one from history, then act on the run here.`],
+			}
+		}
+		const resumed = await this.followups.resumeWithoutTurn()
+		if (!resumed.ok) return { ok: false, lines: [resumed.line] }
 		const control = this.pipelineControl
-		const active = this.sessions.getActiveSession()?.sessionId
-		if (!control || !active || control.sessionId !== active) {
+		if (!control || control.sessionId !== resumed.sessionId) {
 			return {
 				ok: false,
 				lines: [
-					"A run is acted on from its conversation while that conversation is open, with Pipelines on in Features. Open it and send a message to resume it.",
+					"Pipelines are off for this conversation: turn them on in Features, then send a message to pick that up.",
 				],
 			}
 		}
-		return control.act(action)
+		return control.act(act)
 	}
 
 	/**

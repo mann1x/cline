@@ -62,7 +62,9 @@ Upstream Cline's own changelog is a separate document and is not reproduced here
   in), confirms, starts the run in the conversation on screen and opens it,
   where Retry, Skip, Re-run from here and Stop work as before. A
   conversation reopened from history is resumed for it without a model
-  turn. Before, only the model could start a run.
+  turn, and so it is for Retry, Skip, Re-run and Stop on one of its runs
+  (they used to ask you to send a message first). Before, only the model
+  could start a run.
 - **A pipeline run wakes an idle conversation when it ends.** A run that
   finishes or fails while its conversation is idle now gives the model a
   turn with the outcome, so it can carry on the plan or deal with the

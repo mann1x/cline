@@ -18,10 +18,13 @@ import {
 	approvePipeline,
 	boardToPipeline,
 	findPipeline,
+	foldJournal,
 	listPipelines,
+	PIPELINE_RUNS_DIR,
 	type PipelineDefinition,
 	pipelineSlug,
 	pipelineToTemplate,
+	readJournal,
 	rejectPipeline,
 	savePipeline,
 	validatePipeline,
@@ -79,11 +82,15 @@ export interface BoardBackendOptions {
 	/** What the step form completes from: the tools, the agents, the functions. */
 	catalog?: () => ViewerCatalog;
 	/** The person's action on a run, through the conversation that started it. */
-	runAction?: (action: { op: ViewerRunOp; run: string; node?: string }) => {
-		ok: boolean;
-		lines: string[];
-		run?: string;
-	};
+	runAction?: (action: {
+		op: ViewerRunOp;
+		run: string;
+		node?: string;
+		/** The conversation that started the run, from its journal: the host resumes it when it is the one on screen. */
+		session?: string;
+	}) =>
+		| { ok: boolean; lines: string[]; run?: string }
+		| Promise<{ ok: boolean; lines: string[]; run?: string }>;
 	/**
 	 * The person's Run: the approved version of a pipeline, started in the
 	 * conversation on screen (the host resumes one reopened from history).
@@ -309,10 +316,16 @@ export function createBoardBackend(options: BoardBackendOptions): BoardBackend {
 		const { label, question } = RUN_OPS[op];
 		const answer = await ui.confirm(question(run, node ?? ""), label);
 		if (answer !== label) return { ok: false };
-		const outcome = options.runAction({
+		const root = options.workspaceRoot();
+		const session = root
+			? foldJournal(readJournal(join(root, PIPELINE_RUNS_DIR, `${run}.jsonl`)))
+					.run?.session
+			: undefined;
+		const outcome = await options.runAction({
 			op,
 			run,
 			...(node !== undefined ? { node } : {}),
+			...(session ? { session } : {}),
 		});
 		return outcome.ok
 			? {

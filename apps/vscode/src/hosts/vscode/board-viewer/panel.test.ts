@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { approvePipeline, findPipeline, savePipeline, TaskGraphStore } from "@cline/core"
@@ -282,6 +282,16 @@ describe("the board viewer's requests", () => {
 		ui.warning = "Retry"
 		const refused = await request({ type: "boardViewer/runAction", op: "retry", run: "deploy-1", node: "up" })
 		expect(refused).toMatchObject({ ok: false, errors: ["deploy-1 is still running. Stop it first."] })
+
+		// The run's conversation, from its journal, goes with the action: the host resumes it when it is on screen.
+		mkdirSync(join(root, ".cerebriline", "pipeline-runs"), { recursive: true })
+		writeFileSync(
+			join(root, ".cerebriline", "pipeline-runs", "deploy-1.jsonl"),
+			`${JSON.stringify({ t: "run", ts: 1, run: "deploy-1", pipeline: "deploy", hash: "h", inputs: {}, session: "c1" })}\n`,
+		)
+		ui.warning = "Re-run"
+		await request({ type: "boardViewer/runAction", op: "rerun", run: "deploy-1", node: "up" })
+		expect(runAction).toHaveBeenLastCalledWith({ op: "rerun", run: "deploy-1", node: "up", session: "c1" })
 
 		// A node action without a node is not asked about.
 		runAction.mockClear()

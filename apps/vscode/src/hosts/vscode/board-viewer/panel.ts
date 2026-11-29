@@ -39,7 +39,12 @@ export interface BoardViewerDeps {
 	/** What the step form completes from. */
 	catalog?: () => ViewerCatalog
 	/** The person's action on a run, through the conversation that started it. */
-	runAction?: (action: { op: ViewerRunOp; run: string; node?: string }) => { ok: boolean; lines: string[]; run?: string }
+	runAction?: (action: {
+		op: ViewerRunOp
+		run: string
+		node?: string
+		session?: string
+	}) => { ok: boolean; lines: string[]; run?: string } | Promise<{ ok: boolean; lines: string[]; run?: string }>
 	/** The person's Run, in the conversation on screen (resumed first when reopened from history). */
 	startRun?: (request: {
 		pipeline: string
