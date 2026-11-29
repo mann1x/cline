@@ -645,15 +645,20 @@ Done (2026-11-29, live on pandorum's spike connector):
   (Telegram's token so far); configure sends them to the vault, never to the
   stored values or the arguments.
 
+- **Questions as buttons** (8e9e61114a): Telegram serves the askQuestion
+  executor as a hub client contribution; options come as buttons, a number
+  or the user's own words answer too. The hub refuses a capability request
+  aimed at a client that disconnected (a session outlives its connector).
+  Typed approval answers are now authorized like the buttons.
+
 Next, in order:
 
-1. `ask_question` as buttons (the recommended option first).
-2. An encrypted vault backend (DPAPI on Windows when it works for the
+1. An encrypted vault backend (DPAPI on Windows when it works for the
    service's logon; the reboot test answers that).
-3. The `CerebrilineHub` service from the spike: installer with one UAC
+2. The `CerebrilineHub` service from the spike: installer with one UAC
    prompt, filtered token, HOME, drain on stop, staged runtime, upgrade
    hand-over; then the Linux unit and the macOS LaunchDaemon.
-4. The Messaging tab in VS Code Settings.
+3. The Messaging tab in VS Code Settings.
 
 ## Tests
 
