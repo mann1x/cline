@@ -633,13 +633,23 @@ Done (2026-11-29, live on pandorum's spike connector):
   by a start without the flag. Checked live: no `cline.exe` command line on
   pandorum carries the token.
 
+- **Approval buttons** (9414440a8d): Approve / Deny on Telegram's inline
+  keyboard (Slack and Discord cards too); a stale button is refused; only an
+  allowlisted account (or the chat's own participant, with a hook) answers.
+- **A second poller steps the connector aside** (9414440a8d): a Telegram 409
+  streak longer than 90 s stops it with a message, instead of fighting.
+- **The vault** (71e256a51c): `<dataDir>/connectors/vault.json`, owner-only,
+  one module in shared for the hub and the CLI. Upstream's connector store
+  (SQLite, `connector.configure` from the hub) is the shared configuration:
+  no separate `connectors.json`. Catalog fields can be marked `secret`
+  (Telegram's token so far); configure sends them to the vault, never to the
+  stored values or the arguments.
+
 Next, in order:
 
-1. Approvals and `ask_question` as buttons (Telegram inline keyboard), and a
-   409 from Telegram stops the connector instead of fighting for the token.
-2. `connectors.json` and the vault (DPAPI on Windows when it works for the
-   service's logon; the reboot test answers that), with `cline connect`
-   reading it.
+1. `ask_question` as buttons (the recommended option first).
+2. An encrypted vault backend (DPAPI on Windows when it works for the
+   service's logon; the reboot test answers that).
 3. The `CerebrilineHub` service from the spike: installer with one UAC
    prompt, filtered token, HOME, drain on stop, staged runtime, upgrade
    hand-over; then the Linux unit and the macOS LaunchDaemon.
