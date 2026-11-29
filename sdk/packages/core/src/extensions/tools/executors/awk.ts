@@ -59,6 +59,24 @@ class ExitSignal extends Error {
 }
 class BreakSignal extends Error {}
 class ContinueSignal extends Error {}
+class ReturnSignal extends Error {
+	constructor(readonly value: Value) {
+		super("return");
+	}
+}
+
+/**
+ * How long a program may run, and how much it may print.
+ *
+ * The interpreter is synchronous, in the extension host: the tool's timeout
+ * races a promise and cannot interrupt it, so a loop that never ends (the
+ * pandorum sessions hold `while(n!=0){... n=index(...)+n}`, which never
+ * reaches 0) would hang every conversation in the window. The budget is
+ * checked as the program runs and stops it with a sentence instead.
+ */
+const DEFAULT_TIME_BUDGET_MS = 10_000;
+const MAX_OUTPUT_CHARS = 16 * 1024 * 1024;
+const MAX_CALL_DEPTH = 500;
 
 /**
  * Whether input text is a strnum: a decimal number, blanks either side.
@@ -294,6 +312,8 @@ export interface RunAwkOptions {
 	variables?: Record<string, string>;
 	/** Named so FILENAME can answer. */
 	fileName?: string;
+	/** How long the run may take before it is stopped (default 10 s). */
+	timeBudgetMs?: number;
 }
 
 interface RunState {
@@ -393,9 +413,56 @@ export function runAwkProgram(
 		state.globals.set(name, fromInput(value));
 	}
 
-	const getVar = (name: string): Value => state.globals.get(name) ?? UNSET;
+	// A function call's parameters and locals; the innermost call is last.
+	// Scalars are passed by value and arrays by reference, as in awk.
+	interface Frame {
+		params: Set<string>;
+		scalars: Map<string, Value>;
+		arrays: Map<string, Map<string, Value>>;
+	}
+	const frames: Frame[] = [];
+	const frameFor = (name: string): Frame | undefined => {
+		const frame = frames[frames.length - 1];
+		return frame?.params.has(name) ? frame : undefined;
+	};
+	const getVar = (name: string): Value => {
+		const frame = frameFor(name);
+		return (frame ? frame.scalars.get(name) : state.globals.get(name)) ?? UNSET;
+	};
 	const setVar = (name: string, value: Value): void => {
-		state.globals.set(name, value);
+		const frame = frameFor(name);
+		if (frame) {
+			frame.scalars.set(name, value);
+		} else {
+			state.globals.set(name, value);
+		}
+	};
+	const hasScalar = (name: string): boolean => {
+		const frame = frameFor(name);
+		return frame ? frame.scalars.has(name) : state.globals.has(name);
+	};
+	const hasArray = (name: string): boolean => {
+		const frame = frameFor(name);
+		return frame ? frame.arrays.has(name) : state.arrays.has(name);
+	};
+
+	const functions = new Map(
+		rules
+			.filter((rule) => rule.kind === "function")
+			.map((rule) => [rule.name as string, rule]),
+	);
+	const timeBudgetMs = options.timeBudgetMs ?? DEFAULT_TIME_BUDGET_MS;
+	const deadline = Date.now() + timeBudgetMs;
+	let ticks = 0;
+	let printed = 0;
+	/** Called on every loop turn and function call. */
+	const tick = (): void => {
+		ticks += 1;
+		if ((ticks & 0x3ff) === 0 && Date.now() > deadline) {
+			throw new Error(
+				`The program was stopped after ${timeBudgetMs / 1000} s: a loop that never ends? Check that each loop's condition can become false.`,
+			);
+		}
 	};
 
 	const setRecord = (line: string): void => {
@@ -438,13 +505,59 @@ export function runAwkProgram(
 	};
 
 	const arrayFor = (name: string): Map<string, Value> => {
-		let array = state.arrays.get(name);
+		const arrays = frameFor(name)?.arrays ?? state.arrays;
+		let array = arrays.get(name);
 		if (!array) {
 			array = new Map();
-			state.arrays.set(name, array);
+			arrays.set(name, array);
 		}
 		return array;
 	};
+
+	function callFunction(name: string, args: Expr[]): Value {
+		const rule = functions.get(name);
+		if (!rule?.action) {
+			throw new Error(`\`${name}\` is not a function the program defines.`);
+		}
+		const params = rule.params ?? [];
+		if (args.length > params.length) {
+			throw new Error(
+				`\`${name}\` takes ${params.length} argument${params.length === 1 ? "" : "s"} and was given ${args.length}.`,
+			);
+		}
+		if (frames.length >= MAX_CALL_DEPTH) {
+			throw new Error(
+				`\`${name}\` called itself more than ${MAX_CALL_DEPTH} levels deep: a recursion that never stops?`,
+			);
+		}
+		tick();
+		const frame: Frame = {
+			params: new Set(params),
+			scalars: new Map(),
+			arrays: new Map(),
+		};
+		// Evaluated in the caller's scope, before the new frame is pushed.
+		args.forEach((arg, at) => {
+			const param = params[at] as string;
+			if (arg.type === "var" && hasArray(arg.name) && !hasScalar(arg.name)) {
+				frame.arrays.set(param, arrayFor(arg.name));
+			} else {
+				frame.scalars.set(param, evaluate(arg));
+			}
+		});
+		frames.push(frame);
+		try {
+			runAction(rule.action);
+			return UNSET;
+		} catch (error) {
+			if (error instanceof ReturnSignal) {
+				return error.value;
+			}
+			throw error;
+		} finally {
+			frames.pop();
+		}
+	}
 
 	const keyOf = (keys: Expr[]): string =>
 		keys
@@ -481,7 +594,7 @@ export function runAwkProgram(
 					return state.record.length;
 				}
 				const target = args[0];
-				if (target.type === "var" && state.arrays.has(target.name)) {
+				if (target.type === "var" && hasArray(target.name)) {
 					return arrayFor(target.name).size;
 				}
 				return toStringValue(evaluate(target)).length;
@@ -507,7 +620,9 @@ export function runAwkProgram(
 				const text = toStringValue(evaluate(args[0]));
 				const target = args[1];
 				if (target.type !== "var" && target.type !== "index") {
-					throw new Error("`split` needs an array as its second argument.");
+					throw new Error(
+						'`split` needs an array as its second argument, to put the pieces in: `n = split(s, parts, "{")` returns how many pieces there are (one more than the separators).',
+					);
 				}
 				const arrayName = target.type === "var" ? target.name : target.name;
 				const separator =
@@ -651,7 +766,7 @@ export function runAwkProgram(
 			case "grouping":
 				return evaluate(expr.inner);
 			case "var": {
-				if (state.arrays.has(expr.name) && !state.globals.has(expr.name)) {
+				if (hasArray(expr.name) && !hasScalar(expr.name)) {
 					return UNSET;
 				}
 				return getVar(expr.name);
@@ -688,6 +803,8 @@ export function runAwkProgram(
 					.join("");
 			case "call":
 				return callBuiltin(expr.name, expr.args);
+			case "ucall":
+				return callFunction(expr.name, expr.args);
 			case "match": {
 				const text = toStringValue(evaluate(expr.left));
 				const hit = regexFrom(expr.right).test(text);
@@ -794,6 +911,12 @@ export function runAwkProgram(
 	}
 
 	function emit(text: string): void {
+		printed += text.length;
+		if (printed > MAX_OUTPUT_CHARS) {
+			throw new Error(
+				`The program printed more than ${MAX_OUTPUT_CHARS / (1024 * 1024)} MB and was stopped: a loop that prints without end?`,
+			);
+		}
 		state.out.push(text);
 	}
 
@@ -841,6 +964,7 @@ export function runAwkProgram(
 				return;
 			case "while":
 				while (truthy(evaluate(statement.test))) {
+					tick();
 					try {
 						execute(statement.body);
 					} catch (error) {
@@ -859,6 +983,7 @@ export function runAwkProgram(
 					execute(statement.init);
 				}
 				while (statement.test ? truthy(evaluate(statement.test)) : true) {
+					tick();
 					try {
 						execute(statement.body);
 					} catch (error) {
@@ -911,6 +1036,25 @@ export function runAwkProgram(
 				throw new ExitSignal(
 					statement.code ? Math.trunc(toNumber(evaluate(statement.code))) : 0,
 				);
+			case "return":
+				throw new ReturnSignal(
+					statement.value ? evaluate(statement.value) : UNSET,
+				);
+		}
+	}
+
+	/** A rule's or function's body: a `break` or `continue` that reaches here had no loop. */
+	function runAction(action: Stmt): void {
+		try {
+			execute(action);
+		} catch (error) {
+			if (error instanceof BreakSignal || error instanceof ContinueSignal) {
+				const word = error instanceof BreakSignal ? "break" : "continue";
+				throw new Error(
+					`\`${word}\` is only valid inside a loop. To skip to the next line use \`next\`; to stop the program use \`exit\`.`,
+				);
+			}
+			throw error;
 		}
 	}
 
@@ -922,7 +1066,7 @@ export function runAwkProgram(
 	try {
 		for (const rule of beginRules) {
 			if (rule.action) {
-				execute(rule.action);
+				runAction(rule.action);
 			}
 		}
 
@@ -958,7 +1102,7 @@ export function runAwkProgram(
 							continue;
 						}
 						if (rule.action) {
-							execute(rule.action);
+							runAction(rule.action);
 						} else {
 							emit(state.record + toStringValue(getVar("ORS")));
 						}
@@ -984,7 +1128,7 @@ export function runAwkProgram(
 	try {
 		for (const rule of endRules) {
 			if (rule.action) {
-				execute(rule.action);
+				runAction(rule.action);
 			}
 		}
 	} catch (error) {
@@ -1021,13 +1165,49 @@ export interface AwkInput {
 	variables?: Record<string, string>;
 }
 
+/**
+ * The program without the quotes a command line puts round it: `'{print $1}'`.
+ *
+ * Done before parsing, because a `'...'` inside a program is read as a string,
+ * and the whole program read as one string would be a pattern that prints
+ * every line.
+ */
+export function unquoteAwkProgram(program: string): string {
+	let text = program.trim();
+	// What a command line leaves after the program: its closing quote, and
+	// often the file name too (`{print $0}' /c:/repo/file.html`). Only quotes
+	// and path-like words after the last `}`, with a quote among them.
+	const last = text.lastIndexOf("}");
+	if (last !== -1) {
+		const tail = text.slice(last + 1);
+		if (
+			/['"]/.test(tail) &&
+			/^[\s'"]*(?:[^\s{}()'"=<>!~]+[\s'"]*)*$/.test(tail)
+		) {
+			text = text.slice(0, last + 1);
+		}
+	}
+	const quote = text[0];
+	if (quote === "'" || quote === '"') {
+		const inner = text.slice(
+			1,
+			text.endsWith(quote) && text.length > 1 ? -1 : undefined,
+		);
+		// Quoted whole, or the opening quote alone once the tail is gone.
+		if (!inner.includes(quote)) {
+			return inner;
+		}
+	}
+	return text === program.trim() ? program : text;
+}
+
 export function createAwkExecutor(options: AwkExecutorOptions = {}) {
 	// `cwd` is taken per call, the way `EditorExecutor` takes it: the tool
 	// layer knows the workspace root and the executor is built before it is
 	// known. The creation-time one is the fallback, not the authority.
 	return async (input: AwkInput, callCwd?: string): Promise<string> => {
 		const cwd = callCwd || options.cwd || process.cwd();
-		const rules = parseAwk(input.program);
+		const rules = parseAwk(unquoteAwkProgram(input.program));
 		if (rules.length === 0) {
 			throw new Error(
 				"The program is empty. Write something like `{print $1}` or `NR>1 {sum+=$2} END {print sum}`.",

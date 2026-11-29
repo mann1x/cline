@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createReadReceipts } from "./read-receipts";
 import {
 	createSedExecutor,
+	normalizeSedInput,
 	parseSedScript,
 	printedTwiceNote,
 	runSedScript,
@@ -218,9 +219,77 @@ describe("refusing rather than silently doing nothing", () => {
 	it("rejects an unterminated s", () => {
 		expect(() => parseSedScript("s/foo/bar")).toThrow(/Unterminated/);
 	});
+});
 
-	it("says grouping is unsupported and what to do instead", () => {
-		expect(() => parseSedScript("/x/{s/a/b/}")).toThrow(/separately/);
+describe("grouping", () => {
+	it("applies a group's commands only where its address selects", () => {
+		expect(run("a1\na2\na3\n", "2,3{s/a/b/;p}", true)).toBe("b2\nb3\n");
+		expect(run("xa\nya\n", "/x/{s/a/b/}")).toBe("xb\nya\n");
+	});
+
+	it("nests, negates, and closes a group left open at the end", () => {
+		expect(run("1\n2\n3\n4\n", "2,4{3!{s/^/>/}}")).toBe("1\n>2\n3\n>4\n");
+		expect(run("a\nb\n", "1!{s/b/B/")).toBe("a\nB\n");
+	});
+
+	it("names the command missing its closing delimiter, not the line after it", () => {
+		expect(() => parseSedScript("91s/};/};\n92s/};/};/")).toThrow(
+			/Unterminated `\/` in `91s\/};\/};`/,
+		);
+	});
+
+	it("refuses a `}` that closes nothing", () => {
+		expect(() => parseSedScript("s/a/b/}")).toThrow(/no `\{` opened/);
+	});
+});
+
+describe("the script a model meant", () => {
+	it("takes the script out of the quotes round it", () => {
+		expect(
+			normalizeSedInput({ script: "'s/a/b/g'", files: ["f"] }).script,
+		).toBe("s/a/b/g");
+	});
+
+	it("reads a whole sed command line, its options becoming the tool's", () => {
+		expect(
+			normalizeSedInput({
+				script: "sed -n -E '90,95p' manic_miner.html",
+				files: ["manic_miner.html"],
+			}),
+		).toEqual({
+			script: "90,95p",
+			files: ["manic_miner.html"],
+			quiet: true,
+			extended: true,
+		});
+		expect(
+			normalizeSedInput({ script: 'sed -e "s/a/b/" -e "2d" f', files: ["f"] })
+				.script,
+		).toBe("s/a/b/\n2d");
+	});
+
+	it("refuses a command line that redirects, and -i without in_place", () => {
+		expect(() =>
+			normalizeSedInput({
+				script: "sed 's/}));}/});/g' m.html > temp && mv temp m.html",
+				files: ["m.html"],
+			}),
+		).toThrow(/shell command line with `>`/);
+		expect(() =>
+			normalizeSedInput({ script: "sed -i 's/a/b/' f", files: ["f"] }),
+		).toThrow(/in_place: true/);
+		expect(
+			normalizeSedInput({
+				script: "sed -i 's/a/b/' f",
+				files: ["f"],
+				in_place: true,
+			}).script,
+		).toBe("s/a/b/");
+	});
+
+	it("leaves a script that is only a script alone", () => {
+		const input = { script: "s/'/\"/g", files: ["f"] };
+		expect(normalizeSedInput(input)).toBe(input);
 	});
 });
 

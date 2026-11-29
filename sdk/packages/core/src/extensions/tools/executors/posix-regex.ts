@@ -109,6 +109,58 @@ function escapeLiteral(text: string): string {
 }
 
 /**
+ * Where the pattern's groups open and close, and which of those have no partner.
+ *
+ * A model escapes by habit: `s/\}\}\);/x/` in a basic expression, where `\)`
+ * closes a group that never opened, or `s/}});/x/` with `-E`, where `)` does.
+ * GNU reads a lone BRE `\)` as an error and a lone ERE `)` as one too, but the
+ * intent cannot be anything other than the character itself, and refusing it
+ * cost a tool call each time (the pandorum sessions hold dozens). So a group
+ * delimiter without a partner is taken as the literal character; a balanced
+ * pattern means exactly what it meant before.
+ */
+function unpairedGroupDelimiters(
+	pattern: string,
+	extended: boolean,
+): Set<number> {
+	const open: number[] = [];
+	const unpaired = new Set<number>();
+	let index = 0;
+	while (index < pattern.length) {
+		const char = pattern[index];
+		if (char === "[") {
+			index = translateBracket(pattern, index).next;
+			continue;
+		}
+		let delimiter: string | undefined;
+		let width = 1;
+		if (char === "\\") {
+			const next = pattern[index + 1];
+			if (!extended && (next === "(" || next === ")")) {
+				delimiter = next;
+			}
+			width = 2;
+		} else if (extended && (char === "(" || char === ")")) {
+			delimiter = char;
+		}
+		if (delimiter === "(") {
+			open.push(index);
+		} else if (delimiter === ")") {
+			if (open.length > 0) {
+				open.pop();
+			} else {
+				unpaired.add(index);
+			}
+		}
+		index += width;
+	}
+	for (const at of open) {
+		unpaired.add(at);
+	}
+	return unpaired;
+}
+
+/**
  * Convert a POSIX pattern to JavaScript regex source.
  *
  * The two dialects are handled in one pass because they differ only in which
@@ -126,6 +178,7 @@ export function posixToJsSource(
 	}
 
 	const extended = options.extended === true;
+	const unpaired = unpairedGroupDelimiters(pattern, extended);
 	let out = "";
 	let index = 0;
 	// Where a new expression starts: the pattern's start, after a group opens,
@@ -137,6 +190,14 @@ export function posixToJsSource(
 		const char = pattern[index];
 		const startHere = atStart;
 		atStart = false;
+
+		// A group delimiter with no partner is the character itself.
+		if (unpaired.has(index)) {
+			const literal = char === "\\" ? pattern[index + 1] : char;
+			out += `\\${literal}`;
+			index += char === "\\" ? 2 : 1;
+			continue;
+		}
 
 		// A leading `*` has nothing to repeat: it is a literal in BRE, and GNU
 		// reads it the same way in ERE. JavaScript rejected the pattern.

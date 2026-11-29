@@ -8,9 +8,13 @@
  *
  * The subset is the one a coding model actually writes: `{print $1}`,
  * `-F, '$3>10 {print $1}'`, `NR>1 {sum+=$2} END {print sum}`,
- * `/ERROR/ {print NR": "$0}`. User-defined functions and `getline` are not
- * supported and are refused by name — see the interpreter's note on why
+ * `/ERROR/ {print NR": "$0}`, and user-defined functions. `getline` is not
+ * supported and is refused by name — see the interpreter's note on why
  * refusing beats silently doing nothing.
+ *
+ * Lenient where the intent is unambiguous: a `'...'` string is read as a
+ * string (no awk has them, but a model writing `index(s,'{')` cannot mean
+ * anything else, and the refusal used to read as "backticks are rejected").
  */
 
 export type Token =
@@ -166,6 +170,16 @@ export function tokenizeAwk(source: string): Token[] {
 			continue;
 		}
 
+		if (char === "'") {
+			const end = source.indexOf("'", index + 1);
+			if (end === -1) {
+				throw new Error("Unterminated string: a ' has no closing quote.");
+			}
+			tokens.push({ kind: "string", value: source.slice(index + 1, end) });
+			index = end + 1;
+			continue;
+		}
+
 		if (char === '"') {
 			let value = "";
 			index += 1;
@@ -265,7 +279,11 @@ export function tokenizeAwk(source: string): Token[] {
 			continue;
 		}
 
-		throw new Error(`Unexpected character \`${char}\` in the program.`);
+		// Quoted as JSON, not in backticks: a backtick or quote inside backticks
+		// was read as "backticks are rejected" and the model retried unchanged.
+		throw new Error(
+			`Unexpected character ${JSON.stringify(char)} in the program.`,
+		);
 	}
 
 	tokens.push({ kind: "eof" });
@@ -292,6 +310,8 @@ export type Expr =
 	| { type: "match"; negated: boolean; left: Expr; right: Expr }
 	| { type: "in"; key: Expr; array: string }
 	| { type: "call"; name: string; args: Expr[] }
+	/** A call to a function the program defines. */
+	| { type: "ucall"; name: string; args: Expr[] }
 	| { type: "concat"; parts: Expr[] }
 	| { type: "grouping"; inner: Expr }
 	/** `(a, b)`: only after `print` or before `in`. */
@@ -310,10 +330,14 @@ export type Stmt =
 	| { type: "exit"; code?: Expr }
 	| { type: "break" }
 	| { type: "continue" }
-	| { type: "delete"; name: string; keys: Expr[] };
+	| { type: "delete"; name: string; keys: Expr[] }
+	| { type: "return"; value?: Expr };
 
 export interface Rule {
-	kind: "begin" | "end" | "pattern";
+	kind: "begin" | "end" | "pattern" | "function";
+	/** For a function: its name and parameters (the extra ones are its locals). */
+	name?: string;
+	params?: string[];
 	pattern?: Expr;
 	/** For a range pattern: `/a/,/b/`. */
 	patternEnd?: Expr;
@@ -366,6 +390,10 @@ class Parser {
 		}
 	}
 
+	/** Names called as functions, checked against the definitions at the end. */
+	private readonly called = new Set<string>();
+	private inFunction = false;
+
 	parseProgram(): Rule[] {
 		const rules: Rule[] = [];
 		this.skipNewlines();
@@ -373,17 +401,68 @@ class Parser {
 			rules.push(this.parseRule());
 			this.skipNewlines();
 		}
+		const defined = new Set(
+			rules.filter((rule) => rule.kind === "function").map((rule) => rule.name),
+		);
+		for (const name of this.called) {
+			if (!defined.has(name)) {
+				throw new Error(
+					`\`${name}(...)\` calls a function the program does not define. Define it with \`function ${name}(...) { ... }\`, or use a built-in: length, substr, index, split, sub, gsub, match, sprintf, toupper, tolower, int, sqrt, exp, log, sin, cos, atan2, rand, srand.`,
+				);
+			}
+		}
 		return rules;
+	}
+
+	private parseFunction(): Rule {
+		this.position += 1;
+		const name = this.next();
+		if (name.kind !== "name") {
+			throw new Error(
+				`\`function\` needs a name that is not a keyword or built-in, as in \`function count(s) { ... }\`.`,
+			);
+		}
+		this.expectPunct("(");
+		const params: string[] = [];
+		this.skipOptionalNewlines();
+		while (!this.isPunct(")")) {
+			const param = this.next();
+			if (param.kind !== "name") {
+				throw new Error(
+					`The parameters of \`${name.value}\` must be plain names.`,
+				);
+			}
+			params.push(param.value);
+			this.skipOptionalNewlines();
+			if (this.isPunct(",")) {
+				this.position += 1;
+				this.skipOptionalNewlines();
+			} else if (!this.isPunct(")")) {
+				throw new Error(
+					`Expected \`,\` or \`)\` in the parameters of \`${name.value}\`.`,
+				);
+			}
+		}
+		this.position += 1;
+		this.skipOptionalNewlines();
+		const wasInFunction = this.inFunction;
+		this.inFunction = true;
+		const action = this.parseBlock();
+		this.inFunction = wasInFunction;
+		return { kind: "function", name: name.value, params, action };
 	}
 
 	private parseRule(): Rule {
 		// These are rule-level constructs, so they never reach the statement
 		// parser that also refuses them — and an unhandled keyword there surfaces
 		// as "the program is not valid awk", which says nothing useful.
-		if (this.isKeyword("function")) {
-			throw new Error(
-				"User-defined functions are not supported. Write the logic inline, or use several rules.",
-			);
+		if (
+			this.isKeyword("function") ||
+			(this.peek().kind === "name" &&
+				(this.peek() as { value: string }).value === "func" &&
+				this.peek(1).kind === "name")
+		) {
+			return this.parseFunction();
 		}
 		if (this.isKeyword("BEGIN")) {
 			this.position += 1;
@@ -588,11 +667,27 @@ class Parser {
 				}
 				case "function":
 					throw new Error(
-						"User-defined functions are not supported. Write the logic inline, or use several rules.",
+						"A function is defined at the top of the program, beside the rules, not inside a block.",
 					);
+				case "return": {
+					if (!this.inFunction) {
+						throw new Error(
+							"`return` is only valid inside a function. To stop on this line use `next`; to stop the program use `exit`.",
+						);
+					}
+					this.position += 1;
+					const done =
+						this.isPunct(";") ||
+						this.isPunct("}") ||
+						this.peek().kind === "newline" ||
+						this.peek().kind === "eof";
+					return done
+						? { type: "return" }
+						: { type: "return", value: this.parseExpr() };
+				}
 				case "getline":
 					throw new Error(
-						"`getline` is not supported. The program is run over the files given to the tool.",
+						"`getline` is not supported. The program is run over the files given to the tool: each line is $0 in turn, and NR is its number.",
 					);
 				case "do":
 					throw new Error(
@@ -860,11 +955,29 @@ class Parser {
 				return { type: "index", name: token.value, keys };
 			}
 			if (this.isPunct("(")) {
-				throw new Error(
-					`\`${token.value}(...)\` looks like a user-defined function, which is not supported.`,
-				);
+				this.position += 1;
+				const args: Expr[] = [];
+				const wasInPrintArgs = this.inPrintArgs;
+				this.inPrintArgs = false;
+				if (!this.isPunct(")")) {
+					args.push(this.parseExpr());
+					while (this.isPunct(",")) {
+						this.position += 1;
+						this.skipOptionalNewlines();
+						args.push(this.parseExpr());
+					}
+				}
+				this.inPrintArgs = wasInPrintArgs;
+				this.expectPunct(")");
+				this.called.add(token.value);
+				return { type: "ucall", name: token.value, args };
 			}
 			return { type: "var", name: token.value };
+		}
+		if (token.kind === "keyword" && token.value === "getline") {
+			throw new Error(
+				"`getline` is not supported. The program is run over the files given to the tool: each line is $0 in turn, and NR is its number.",
+			);
 		}
 
 		throw new Error(

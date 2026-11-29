@@ -147,7 +147,7 @@ describe("grep / sed / awk reach a host that asks for the defaults", () => {
 	it("reports a bad pattern as a failed call rather than throwing", async () => {
 		const { byName } = build();
 		const result = await callOne(byName.get("grep") as never, {
-			pattern: "a\\(b",
+			pattern: "a\\{2,1\\}",
 			paths: ["data.txt"],
 		});
 		expect(result.success).toBe(false);

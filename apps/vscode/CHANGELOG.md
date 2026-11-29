@@ -98,6 +98,19 @@ Upstream Cline's own changelog is a separate document and is not reproduced here
   Boards | Pipelines strip: boards scroll on their own, and pipelines and
   their runs are together under the other tab, each list keeping its
   scroll. It follows what you open.
+- **`sed` and `awk` take what models write.** From the 169 refused calls in
+  the stored pandorum sessions (of 952): a `)` or `\)` with no partner in a
+  pattern is the character itself (`s/}}\);};/x/` was "unmatched paren");
+  `sed` groups commands (`30,40{s/a/b/;p}`); a script sent in quotes, or as a
+  whole `sed -n -E '...' file` command line, is taken as the script (a
+  redirect or `-i` without `in_place: true` is refused with the reason);
+  `awk` has user-defined functions and `return`, reads `'{'` as a string,
+  and drops the closing quote and file name a command line leaves after the
+  program. Better refusals: `getline` anywhere names itself; an unterminated
+  `s///` names its own line; `continue` outside a loop says so instead of
+  nothing; a call to an undefined function lists the built-ins. A runaway
+  `awk` loop is stopped after 10 seconds (one stored program never ends,
+  and would have hung the extension host).
 - **Time line in the task header.** Beside the close button:
   last turn / working / waiting / total (`45m / 1h43m / 2h02m / 3h45m`;
   seconds under a minute, days past one). A turn is one run, from your

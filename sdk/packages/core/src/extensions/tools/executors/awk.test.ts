@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createAwkExecutor, runAwkProgram } from "./awk";
+import { createAwkExecutor, runAwkProgram, unquoteAwkProgram } from "./awk";
 import { parseAwk } from "./awk-parser";
 import { createReadReceipts } from "./read-receipts";
 
@@ -234,14 +234,41 @@ describe("built-in functions", () => {
 });
 
 describe("refusing rather than pretending", () => {
-	it("refuses user-defined functions by name", () => {
-		expect(() => parseAwk("function f(x) {return x}")).toThrow(
-			/User-defined functions/,
+	it("refuses getline, as a statement and inside an expression", () => {
+		expect(() => parseAwk("{getline line}")).toThrow(
+			/getline. is not supported/,
+		);
+		// The pandorum form: it fell through to "Unexpected `getline`".
+		expect(() =>
+			parseAwk('line90 = getline; if (NR == 90) { print "x" }'),
+		).toThrow(/getline. is not supported/);
+	});
+
+	it("names a called function the program does not define", () => {
+		expect(() => parseAwk("{ print chr(123) }")).toThrow(
+			/`chr\(\.\.\.\)` calls a function the program does not define/,
 		);
 	});
 
-	it("refuses getline", () => {
-		expect(() => parseAwk("{getline line}")).toThrow(/getline/);
+	it("says a continue outside a loop has no loop, rather than nothing", () => {
+		expect(() => run("{ if (NR == 2) continue; print }", "a\nb\n")).toThrow(
+			/only valid inside a loop/,
+		);
+	});
+
+	it("refuses return outside a function", () => {
+		expect(() => parseAwk("{ if (x) return }")).toThrow(
+			/only valid inside a function/,
+		);
+	});
+
+	it("stops a loop that never ends, with a sentence", () => {
+		const rules = parseAwk(
+			'{ n=1; while(n!=0){ n=index(substr($0,n+1),"{")+n } }',
+		);
+		expect(() => runAwkProgram(rules, "a\n", { timeBudgetMs: 50 })).toThrow(
+			/stopped after .* a loop that never ends/,
+		);
 	});
 
 	it("refuses output redirection and says what to use instead", () => {
@@ -369,5 +396,91 @@ describe("what an awk run credits as read", () => {
 		} finally {
 			await fs.rm(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("user-defined functions", () => {
+	it("calls a function with locals, returning a value", () => {
+		const program =
+			"function count(s, ch,   n, i) { n = 0; for (i = 1; i <= length(s); i++) if (substr(s, i, 1) == ch) n++; return n }\n" +
+			'{ print NR, count($0, "{") - count($0, "}") }';
+		expect(run(program, "a{b{c}\n}}\n")).toBe("1 1\n2 -2\n");
+	});
+
+	it("keeps parameters local and globals global", () => {
+		expect(
+			run(
+				"function f(x) { x = 5; y = 7 } BEGIN { x = 1; f(x); print x, y }",
+				"",
+			),
+		).toBe("1 7\n");
+	});
+
+	it("passes arrays by reference", () => {
+		expect(
+			run(
+				'function fill(a) { a["k"] = 3 } BEGIN { fill(arr); for (k in arr) print k, arr[k] }',
+				"",
+			),
+		).toBe("");
+		expect(
+			run(
+				'function fill(a) { a["k"] = 3 } BEGIN { arr["z"] = 1; fill(arr); print arr["k"] }',
+				"",
+			),
+		).toBe("3\n");
+	});
+
+	it("recurses, and stops a recursion that never ends", () => {
+		expect(
+			run(
+				"function fact(n) { return n <= 1 ? 1 : n * fact(n - 1) } BEGIN { print fact(10) }",
+				"",
+			),
+		).toBe("3628800\n");
+		expect(() =>
+			run("function f(n) { return f(n + 1) } BEGIN { f(1) }", ""),
+		).toThrow(/levels deep/);
+	});
+
+	it("accepts the pandorum shape: a helper called from a rule", () => {
+		const program =
+			'function tail(n,lo,hi){print "---- L"n" ----";for(i=lo;i<=hi;i++){printf "col%d %s\\n",i,substr($0,i,1)}}\nNR==2{tail(2,1,2)}';
+		expect(run(program, "xx\nab\n")).toBe("---- L2 ----\ncol1 a\ncol2 b\n");
+	});
+});
+
+describe("lenient where the intent is unambiguous", () => {
+	it("reads a single-quoted string as a string", () => {
+		expect(run("{ print index($0, '{') }", "ab{c\n")).toBe("3\n");
+	});
+
+	it("reports an unexpected character without backticks round it", () => {
+		expect(() => parseAwk("{ print `x` }")).toThrow(
+			'Unexpected character "`" in the program.',
+		);
+	});
+});
+
+describe("the program a model meant, from a command line", () => {
+	it.each([
+		["'{print $1}'", "{print $1}"],
+		['{print NR": "$0}\'', '{print NR": "$0}'],
+		[
+			"{print $0}' /c:/Users/manni/source/repos/test/manic_miner.html",
+			"{print $0}",
+		],
+		["{ n++ }\n'c:\\Users\\manni\\repo\\manic_miner.html'", "{ n++ }"],
+		['\'{ print index($0, "x") }', '{ print index($0, "x") }'],
+	])("%j", (program, meant) => {
+		expect(unquoteAwkProgram(program)).toBe(meant);
+	});
+
+	it("leaves a program that uses quotes inside alone", () => {
+		const program = "{ print index($0, '{') }";
+		expect(unquoteAwkProgram(program)).toBe(program);
+		expect(unquoteAwkProgram('$1 == "a" { print }')).toBe(
+			'$1 == "a" { print }',
+		);
 	});
 });

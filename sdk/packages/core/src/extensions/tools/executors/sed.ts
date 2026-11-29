@@ -13,8 +13,9 @@
  * read guard, which is the one thing that must not happen: an in-place edit
  * here answers to exactly the same receipts as `editor`.
  *
- * What is supported: addresses (line number, `$`, `/regex/`, ranges, `!`), and
- * the commands `s`, `y`, `d`, `p`, `q`, `a`, `i`, `c` and `=`. Flow control
+ * What is supported: addresses (line number, `$`, `/regex/`, ranges, `!`),
+ * grouping (`30,40{s/a/b/;p}`), and the commands `s`, `y`, `d`, `p`, `q`,
+ * `a`, `i`, `c` and `=`. Flow control
  * (`b`, `t`, `n`, `N`, hold space) is not, and is refused by name rather than
  * ignored — a script that silently does nothing is worse than one that says it
  * cannot run.
@@ -92,6 +93,8 @@ interface Command {
 	closesAt?: number;
 	/** Set by `selects`: this line is the last one of the command's range. */
 	closing?: boolean;
+	/** For `{`: the index of the first command after its group. */
+	skipTo?: number;
 }
 
 /** Read a delimited section of an `s` or `y` command, honouring `\` escapes. */
@@ -118,11 +121,19 @@ function readDelimited(
 		if (char === delimiter) {
 			return { text: out, next: index + 1 };
 		}
+		// An unescaped newline ends the command, as in GNU. Reading on took the
+		// next line's command into this one and blamed whatever came after it.
+		if (char === "\n") {
+			break;
+		}
 		out += char;
 		index += 1;
 	}
+	const lineStart = script.lastIndexOf("\n", start - 1) + 1;
+	const lineEnd = script.indexOf("\n", start);
+	const command = script.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
 	throw new Error(
-		`Unterminated \`${delimiter}\` in the script: every s/// and y/// needs its closing delimiter.`,
+		`Unterminated \`${delimiter}\` in \`${command}\`: every s/// and y/// needs its closing delimiter.`,
 	);
 }
 
@@ -205,6 +216,8 @@ function parseAddress(
  */
 export function parseSedScript(script: string, extended = false): Command[] {
 	const commands: Command[] = [];
+	// The `{` commands whose group is still open, innermost last.
+	const groups: Command[] = [];
 	let index = 0;
 
 	while (index < script.length) {
@@ -374,10 +387,24 @@ export function parseSedScript(script: string, extended = false): Command[] {
 			continue;
 		}
 
-		if (name === "{" || name === "}") {
-			throw new Error(
-				"Command grouping with `{ }` is not supported. Write the commands separately, each with its own address.",
-			);
+		if (name === "{") {
+			const group: Command = { ...base };
+			commands.push(group);
+			groups.push(group);
+			continue;
+		}
+		if (name === "}") {
+			const group = groups.pop();
+			if (!group) {
+				throw new Error("A `}` closes a group that no `{` opened.");
+			}
+			if (base.start) {
+				throw new Error(
+					"A `}` takes no address: the address goes before the `{` that opens the group.",
+				);
+			}
+			group.skipTo = commands.length;
+			continue;
 		}
 
 		const why = UNSUPPORTED_COMMANDS[name];
@@ -388,6 +415,11 @@ export function parseSedScript(script: string, extended = false): Command[] {
 		);
 	}
 
+	// A group still open at the end closes there: GNU refuses it, but nothing
+	// else can have been meant.
+	for (const group of groups) {
+		group.skipTo = commands.length;
+	}
 	return commands;
 }
 
@@ -657,11 +689,19 @@ export function runSedScript(
 		let quit = false;
 		let explicit = false;
 
-		for (const command of commands) {
+		for (let at = 0; at < commands.length; at++) {
+			const command = commands[at];
 			if (line === undefined) {
 				break;
 			}
 			if (!selects(command, lineNumber, line, lastLine)) {
+				// A group its address does not select is skipped whole.
+				if (command.name === "{") {
+					at = (command.skipTo ?? commands.length) - 1;
+				}
+				continue;
+			}
+			if (command.name === "{") {
 				continue;
 			}
 			if (command.name !== "s") {
@@ -881,6 +921,147 @@ export interface SedFileOutcome {
 	note?: string;
 }
 
+/** Split a shell command line into words, honouring '...' and "..." quoting. */
+function shellWords(line: string): string[] {
+	const words: string[] = [];
+	let word: string | undefined;
+	let index = 0;
+	while (index < line.length) {
+		const char = line[index];
+		if (/\s/.test(char)) {
+			if (word !== undefined) words.push(word);
+			word = undefined;
+			index += 1;
+			continue;
+		}
+		if (char === "'") {
+			const end = line.indexOf("'", index + 1);
+			if (end === -1)
+				throw new Error("The command line has a `'` with no closing quote.");
+			word = (word ?? "") + line.slice(index + 1, end);
+			index = end + 1;
+			continue;
+		}
+		if (char === '"') {
+			let text = "";
+			index += 1;
+			while (index < line.length && line[index] !== '"') {
+				if (line[index] === "\\" && /["\\$`]/.test(line[index + 1] ?? "")) {
+					text += line[index + 1];
+					index += 2;
+					continue;
+				}
+				text += line[index];
+				index += 1;
+			}
+			if (index >= line.length)
+				throw new Error('The command line has a `"` with no closing quote.');
+			word = (word ?? "") + text;
+			index += 1;
+			continue;
+		}
+		word = (word ?? "") + char;
+		index += 1;
+	}
+	if (word !== undefined) words.push(word);
+	return words;
+}
+
+const SHELL_OPERATORS = new Set([
+	">",
+	">>",
+	"<",
+	"|",
+	"||",
+	"&&",
+	";",
+	"&",
+	"2>",
+	"2>&1",
+]);
+
+/**
+ * Take the script a model meant, from the forms it writes by habit.
+ *
+ * - quoted whole, as it would be on a command line: `'s/a/b/g'`;
+ * - the whole command line: `sed -n -E '90,95p' file`. Its options become the
+ *   tool's own (`-n` quiet, `-E`/`-r` extended, `-e` the script); the file
+ *   names are the `files` the call already carries.
+ *
+ * Refused: a command line that redirects or pipes (here it would do something
+ * other than what it says), and `-i` without `in_place: true`. Writing is
+ * decided from `in_place` before this runs, by the plan-mode guard and the
+ * approval policy, so a write may never be read out of the script text.
+ */
+export function normalizeSedInput(input: SedInput): SedInput {
+	const script = input.script.trim();
+	if (/^sed\s/.test(script)) {
+		const words = shellWords(script).slice(1);
+		const operator = words.find((word) => SHELL_OPERATORS.has(word));
+		if (operator) {
+			throw new Error(
+				`The script is a shell command line with \`${operator}\` in it. Send only the sed script in \`script\` and the files in \`files\`; set \`in_place: true\` to write a file rather than redirecting.`,
+			);
+		}
+		let quiet = input.quiet;
+		let extended = input.extended;
+		let wantsInPlace = false;
+		const scripts: string[] = [];
+		for (let at = 0; at < words.length; at++) {
+			const word = words[at];
+			if (word === "-e" || word === "--expression") {
+				scripts.push(words[at + 1] ?? "");
+				at += 1;
+			} else if (word.startsWith("--expression=")) {
+				scripts.push(word.slice("--expression=".length));
+			} else if (word === "-n" || word === "--quiet" || word === "--silent") {
+				quiet = true;
+			} else if (
+				word === "-E" ||
+				word === "-r" ||
+				word === "--regexp-extended"
+			) {
+				extended = true;
+			} else if (/^-i/.test(word) || word.startsWith("--in-place")) {
+				wantsInPlace = true;
+			} else if (/^-[nErsi]+$/.test(word)) {
+				// Bundled short options: -nE, -ni.
+				if (word.includes("n")) quiet = true;
+				if (word.includes("E") || word.includes("r")) extended = true;
+				if (word.includes("i")) wantsInPlace = true;
+			} else if (word.startsWith("-")) {
+				throw new Error(
+					`The script is a sed command line with the option \`${word}\`, which this tool has no equivalent for. Send only the sed script in \`script\`.`,
+				);
+			} else if (scripts.length === 0) {
+				scripts.push(word);
+			}
+			// Any later word is a file name: the call's own \`files\` say which.
+		}
+		if (wantsInPlace && input.in_place !== true) {
+			throw new Error(
+				"The script is a sed command line with `-i`. Writing is asked for with `in_place: true` on the call, not in the script: send the sed script alone in `script`, with `in_place: true`.",
+			);
+		}
+		return {
+			...input,
+			script: scripts.join("\n"),
+			...(quiet !== undefined ? { quiet } : {}),
+			...(extended !== undefined ? { extended } : {}),
+		};
+	}
+	const quote = script[0];
+	if (
+		(quote === "'" || quote === '"') &&
+		script.length > 1 &&
+		script.endsWith(quote) &&
+		!script.slice(1, -1).includes(quote)
+	) {
+		return { ...input, script: script.slice(1, -1) };
+	}
+	return input;
+}
+
 export function createSedExecutor(options: SedExecutorOptions = {}) {
 	const { receipts, overlay } = options;
 
@@ -895,6 +1076,7 @@ export function createSedExecutor(options: SedExecutorOptions = {}) {
 		if (!input.files || input.files.length === 0) {
 			throw new Error("`files` is required: name at least one file to run on.");
 		}
+		input = normalizeSedInput(input);
 		const commands = parseSedScript(input.script, input.extended === true);
 		if (commands.length === 0) {
 			throw new Error(

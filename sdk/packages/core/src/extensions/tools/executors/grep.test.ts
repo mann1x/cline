@@ -289,7 +289,7 @@ describe("grep", () => {
 
 	it("reports an invalid pattern in the dialect it was read as", async () => {
 		await expect(
-			grep({ pattern: "a\\(b", paths: ["sample.txt"] }),
+			grep({ pattern: "a\\{2,1\\}", paths: ["sample.txt"] }),
 		).rejects.toThrow(/basic regular expression/);
 	});
 });

@@ -104,17 +104,45 @@ describe("failure reporting", () => {
 	it("names the pattern the user wrote, not the translated one", () => {
 		// Showing translated source to a model that wrote POSIX would be quoting
 		// back something it never typed.
-		expect(() => compilePosixRegex("a\\(b", { extended: false })).toThrow(
-			/`a\\\(b`/,
+		expect(() => compilePosixRegex("a\\{2,1\\}", { extended: false })).toThrow(
+			/`a\\\{2,1\\\}`/,
 		);
 	});
 
 	it("says which dialect it was read as", () => {
-		expect(() => compilePosixRegex("a\\(b")).toThrow(
+		expect(() => compilePosixRegex("a\\{2,1\\}")).toThrow(
 			/basic regular expression/,
 		);
-		expect(() => compilePosixRegex("(", { extended: true })).toThrow(
+		expect(() => compilePosixRegex("a{2,1}", { extended: true })).toThrow(
 			/extended regular expression/,
+		);
+	});
+});
+
+describe("a group delimiter with no partner is the character itself", () => {
+	// The forms models wrote on pandorum, each refused before as "unmatched paren".
+	it.each([
+		["}}\\);};", false, "x}});};", "x"],
+		["\\}\\})\\};$", false, "a}})};", "a"],
+		["}});", true, "f(a}});", "f(a"],
+		// Balanced: a real group, matching what GNU sed -E matches.
+		["(c\\.fill\\(\\);}})\\};", true, "x(c.fill();}}};", "x("],
+		["\\(\\}\\}\\});\\}", false, "(}}});}", ""],
+	])("%s (extended %s)", (pattern, extended, text, rest) => {
+		expect(text.replace(compilePosixRegex(pattern, { extended }), "")).toBe(
+			rest,
+		);
+	});
+
+	it("leaves a balanced group a group", () => {
+		expect("abab".replace(compilePosixRegex("\\(ab\\)*"), "[\\1]")).toBe(
+			"[\\1]",
+		);
+		expect(
+			compilePosixRegex("(a)(b)", { extended: true }).exec("ab")?.[2],
+		).toBe("b");
+		expect(compilePosixRegex("(a))", { extended: true }).exec("a)")?.[1]).toBe(
+			"a",
 		);
 	});
 });
