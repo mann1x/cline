@@ -46,6 +46,7 @@ function stubServer(features: string[]) {
 async function probeBodies(
 	features: string[],
 	options: Record<string, unknown>,
+	all = false,
 ): Promise<Array<Record<string, unknown>>> {
 	const { chats, fetchStub } = stubServer(features);
 	const gateway = createGateway({
@@ -77,9 +78,11 @@ async function probeBodies(
 	} catch {
 		// The stub's chat answer is not a stream; only the probe is under test.
 	}
-	return chats.filter(
-		(chat) => (chat.options as { num_predict?: number })?.num_predict === 1,
-	);
+	return all
+		? chats
+		: chats.filter(
+				(chat) => (chat.options as { num_predict?: number })?.num_predict === 1,
+			);
 }
 
 describe("xOllama: the reasoning-replay probe", () => {
@@ -99,6 +102,33 @@ describe("xOllama: the reasoning-replay probe", () => {
 				num_ctx_min: 1024,
 				num_ctx_hold: false,
 			});
+		}
+	});
+
+	// xollama #2457: the probe sent `options: { num_predict: 1 }` alone, so the
+	// server loaded the model at its Modelfile's num_ctx (131072) and the turn
+	// loaded it back at the configured 128000, after every settings change.
+	it("loads the model with the num_ctx the turn's chat sends", {
+		timeout: 60_000,
+	}, async () => {
+		const chats = await probeBodies(
+			UNBOOKED,
+			{
+				requestedContextWindow: 128_000,
+				polykv: { dynamicContextSize: false },
+			},
+			true,
+		);
+		const probes = chats.filter(
+			(chat) => (chat.options as { num_predict?: number })?.num_predict === 1,
+		);
+		const turn = chats.find((chat) => !probes.includes(chat));
+		expect(probes).toHaveLength(2);
+		const turnCtx = (turn?.options as { num_ctx?: number } | undefined)
+			?.num_ctx;
+		expect(turnCtx).toBeTypeOf("number");
+		for (const probe of probes) {
+			expect((probe.options as { num_ctx?: number }).num_ctx).toBe(turnCtx);
 		}
 	});
 

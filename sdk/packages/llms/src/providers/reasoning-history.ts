@@ -246,10 +246,14 @@ export async function primeOllamaReinjection(
 	modelId: string,
 	fetchImpl: typeof fetch = fetch,
 	/**
-	 * Fields added to both requests. xOllama's window: the probe is usually the
-	 * first request to reach the model, and the engine loads it at the size the
-	 * probe asks for -- its own default when it asks for none, which the
-	 * conversation's first turn then reloads.
+	 * Fields added to both requests: xOllama's window, and the `options` the
+	 * conversation's chats load the model with (`num_ctx`). The probe is
+	 * usually the first request to reach the model, and the server loads it
+	 * with what the probe asks for -- the Modelfile's own `num_ctx` when it
+	 * asks for none, which the conversation's first turn then reloads (on
+	 * pandorum, 131072 then back to 128000, ~10 s each, after every settings
+	 * change: xollama #2457). `options` is merged under the probe's own
+	 * `num_predict`.
 	 */
 	extraBody?: Readonly<Record<string, unknown>>,
 	/** This request's stop: it ends the wait, and the probe once nobody waits. */
@@ -287,6 +291,10 @@ async function probeOllamaReinjection(
 		if (thinking !== undefined) {
 			assistant.thinking = thinking;
 		}
+		const extraOptions =
+			extraBody?.options && typeof extraBody.options === "object"
+				? (extraBody.options as Record<string, unknown>)
+				: {};
 		const response = await fetchImpl(`${ollamaApiRoot(baseUrl)}/chat`, {
 			method: "POST",
 			signal,
@@ -296,7 +304,7 @@ async function probeOllamaReinjection(
 				model: modelId,
 				stream: false,
 				think: true,
-				options: { num_predict: 1 },
+				options: { ...extraOptions, num_predict: 1 },
 				messages: [
 					{ role: "user", content: "probe" },
 					assistant,

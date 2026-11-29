@@ -98,6 +98,11 @@ Upstream Cline's own changelog is a separate document and is not reproduced here
   Boards | Pipelines strip: boards scroll on their own, and pipelines and
   their runs are together under the other tab, each list keeping its
   scroll. It follows what you open.
+- **No double model load after a settings change.** The reasoning-replay
+  probe, the first request to reach the model after a settings change, sent
+  no `num_ctx`, so Ollama/xOllama loaded the model at its Modelfile's size
+  (131072) and the turn loaded it back at the configured one (128000): ~10 s
+  each on pandorum. The probe now asks for the turn's own `num_ctx`.
 - **`sed` and `awk` take what models write.** From the 169 refused calls in
   the stored pandorum sessions (of 952): a `)` or `\)` with no partner in a
   pattern is the character itself (`s/}}\);};/x/` was "unmatched paren");

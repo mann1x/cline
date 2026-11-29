@@ -1337,7 +1337,12 @@ export async function createOllamaProviderModule(
 			config.baseUrl,
 			context.model.id,
 			timeoutFetch,
-			placement ? { placement } : undefined,
+			{
+				...(placement ? { placement } : {}),
+				// The chat's own `num_ctx` (provider-option-rules reads the same),
+				// so the probe loads the model the way the turn will.
+				options: { num_ctx: readOllamaNumCtx(context) },
+			},
 			context.signal,
 		);
 	}
