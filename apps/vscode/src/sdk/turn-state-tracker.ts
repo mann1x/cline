@@ -17,12 +17,17 @@ export class TurnStateTracker {
 	private anchorTs: number | undefined
 	private seq: number
 
-	constructor(private readonly minter: MessageIdMinter) {
+	constructor(
+		private readonly minter: MessageIdMinter,
+		/** Every phase set, for the task header's time line (turn-clock.ts). */
+		private readonly onPhase?: (phase: TurnPhase) => void,
+	) {
 		this.seq = minter.nextSeq()
 	}
 
 	/** Set the phase (and optional anchor message ts), advancing seq. No-op metadata if unchanged. */
 	set(phase: TurnPhase, anchorTs?: number): void {
+		this.onPhase?.(phase)
 		this.phase = phase
 		this.anchorTs = anchorTs
 		this.seq = this.minter.nextSeq()

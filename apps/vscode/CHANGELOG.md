@@ -84,7 +84,8 @@ Upstream Cline's own changelog is a separate document and is not reproduced here
 - **Board: a pipeline's own settings in the inspector.** With no step
   picked, the inspector edits the pipeline itself: name, description, when
   a run wakes the conversation, the pipeline to run on failure, and how many
-  steps run at once. A new name renames the file when you save (after a
+  steps run at once (the failure pipeline is picked from the workspace's
+  other pipelines). A new name renames the file when you save (after a
   confirm that names any pipeline still pointing at the old name); its
   versions move along. Before, these were only in the JSON, and a new name
   was refused.
@@ -97,6 +98,13 @@ Upstream Cline's own changelog is a separate document and is not reproduced here
   Boards | Pipelines strip: boards scroll on their own, and pipelines and
   their runs are together under the other tab, each list keeping its
   scroll. It follows what you open.
+- **Time line in the task header.** Beside the close button:
+  last turn / working / waiting / total (`45m / 1h43m / 2h02m / 3h45m`;
+  seconds under a minute, days past one). Working is the turns' time
+  without the waits on you; waiting is approvals, questions and the time
+  until your next message while the conversation is open. Hover explains
+  each. Kept with the conversation and carried on after a resume; it moves
+  while it runs, redrawn every 10 seconds.
 - **Board: dropdowns follow the theme.** The board picker the Board shows
   when it is narrow, and its other dropdowns, were drawn white on a dark
   theme.

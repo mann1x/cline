@@ -20,6 +20,7 @@ import { highlightText } from "./Highlights"
 import { TaskGraphPanel } from "./TaskGraphPanel"
 import { TaskTokenSummary } from "./TaskTokenSummary"
 import TaskWorkingDirectoryBadge from "./TaskWorkingDirectoryBadge"
+import { TurnClockLine } from "./TurnClockLine"
 
 const IS_DEV = process.env.IS_DEV === "true"
 interface TaskHeaderProps {
@@ -206,6 +207,7 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
 								<span className="text-xs sm:text-sm">${totalCost?.toFixed(4)}</span>
 							</div>
 						)}
+						<TurnClockLine />
 						<NewTaskButton className={BUTTON_CLASS} onClick={onClose} />
 					</div>
 				</div>

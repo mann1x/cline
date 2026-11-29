@@ -570,6 +570,17 @@ describe("the board viewer", () => {
 			name: "Inspector",
 		});
 		expect(within(inspector).getByText("Pipeline")).toBeTruthy();
+		// The only pipeline: nothing else to run on failure, and it says so.
+		expect(
+			(
+				within(inspector).getByRole("combobox", {
+					name: "On failure, run",
+				}) as HTMLSelectElement
+			).disabled,
+		).toBe(true);
+		expect(
+			within(inspector).getByText(/No other pipeline to run on failure/),
+		).toBeTruthy();
 		fireEvent.change(
 			within(inspector).getByRole("textbox", { name: "Pipeline description" }),
 			{ target: { value: "Builds and ships" } },

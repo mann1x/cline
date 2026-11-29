@@ -3,6 +3,7 @@ import { telemetryService } from "@/services/telemetry"
 import { isClineManagedProvider } from "@/shared/utils/cline"
 import { Controller as SdkController } from "./SdkController"
 import { createTaskProxy, type TaskProxy } from "./task-proxy"
+import { TurnClock } from "./turn-clock"
 import { resolveWorkspaceManagerPaths, resolveWorkspaceRootPath } from "./workspace-root"
 
 describe("isClineManagedProvider", () => {
@@ -54,6 +55,7 @@ describe("SDK remote-config coordination", () => {
 			taskHistory: { listHistory: async () => [] },
 			sessions: { getActiveSession: () => undefined },
 			turnStateTracker: { get: () => undefined },
+			turnClock: new TurnClock(() => {}),
 			messageTranslatorState: { getMinter: () => ({ epoch: 1, nextSeq: () => 1 }) },
 		}
 
@@ -89,6 +91,7 @@ describe("SDK remote-config coordination", () => {
 			},
 			sessions: { getActiveSession: () => undefined },
 			turnStateTracker: { get: () => undefined },
+			turnClock: new TurnClock(() => {}),
 			messageTranslatorState: { getMinter: () => minter },
 			getStateToPostToWebview: SdkController.prototype.getStateToPostToWebview,
 		}

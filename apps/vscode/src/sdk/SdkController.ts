@@ -135,6 +135,7 @@ import { StatePostDebouncer } from "./state-post-debouncer"
 import { TaskBoardMemory, type TaskBoardSeed } from "./task-board-memory"
 import { createTaskProxy, type TaskProxy } from "./task-proxy"
 import { syncTelemetrySettingFromSharedGlobalSettings } from "./telemetry-settings-sync"
+import { TurnClock } from "./turn-clock"
 import { TurnStateTracker } from "./turn-state-tracker"
 import { createWorkspaceFileReadExecutor } from "./vscode-file-read-executor"
 import { VscodeSessionHost } from "./vscode-session-host"
@@ -222,6 +223,18 @@ export class Controller {
 	// SDK session state and the coordinators that drive it.
 	private messageTranslatorState: MessageTranslatorState
 	private turnStateTracker!: TurnStateTracker
+	/** The task header's time line for the conversation on screen. */
+	private readonly turnClock = new TurnClock((taskId, times) => {
+		this.taskHistory?.recordTaskTime(taskId, times).catch((error) => {
+			Logger.warn(`[SdkController] Could not save the time line of ${taskId}: ${error}`)
+		})
+	})
+	/** Saves the running time line now and then, so a closed window loses at most a minute of it. */
+	private readonly turnClockSaver = (() => {
+		const timer = setInterval(() => this.turnClock.checkpoint(), 60_000)
+		timer.unref?.()
+		return timer
+	})()
 	private messages: SdkMessageCoordinator
 	private sessions: SdkSessionLifecycle
 	/** The newest session's board handle; edits go to it only while it is the active session. */
@@ -432,7 +445,9 @@ export class Controller {
 		// relativization (getWorkspaceRoot never rejects — it falls back internally).
 		void this.getWorkspaceRoot()
 		// Authoritative UI-mode tracker, sharing the one id/seq/epoch authority.
-		this.turnStateTracker = new TurnStateTracker(this.messageTranslatorState.getMinter())
+		this.turnStateTracker = new TurnStateTracker(this.messageTranslatorState.getMinter(), (phase) =>
+			this.turnClock.phase(phase, this.task?.taskId),
+		)
 		this.messages = new SdkMessageCoordinator({
 			getTask: () => this.task,
 			// Stamp seq/epoch on every message flowing to the webview from the shared authority.
@@ -1322,6 +1337,8 @@ export class Controller {
 	}
 
 	async dispose(): Promise<void> {
+		clearInterval(this.turnClockSaver)
+		this.turnClock.leave()
 		this.conversationLocks.dispose()
 		this.providerConfigStoreSubscription.dispose()
 		// Clear the remote config timer to prevent stale fetches
@@ -3057,13 +3074,27 @@ export class Controller {
 				}
 				throw new Error("Task changed while building webview state")
 			}
+			const currentTaskItem = snapshotTask?.taskId
+				? processedTaskHistory.find((item) => item.id === snapshotTask.taskId)
+				: undefined
+			// The time line follows the conversation on screen, from what was saved for it.
+			this.turnClock.sync(
+				snapshotTask?.taskId,
+				currentTaskItem
+					? {
+							workMs: currentTaskItem.timeWorkMs,
+							waitMs: currentTaskItem.timeWaitMs,
+							lastTurnMs: currentTaskItem.timeLastTurnMs,
+						}
+					: undefined,
+				this.turnStateTracker.currentPhase,
+			)
 			return {
 				...state,
-				currentTaskItem: snapshotTask?.taskId
-					? processedTaskHistory.find((item) => item.id === snapshotTask.taskId)
-					: undefined,
+				currentTaskItem,
 				taskHistory: processedTaskHistory,
 				turnState: this.turnStateTracker.get(),
+				turnClock: this.turnClock.snapshot(),
 				queuedPrompts,
 				stateVersion: minter.nextSeq(),
 				epoch: minter.epoch,

@@ -4,6 +4,7 @@ import type { GeneratedMedia, RequestTimings } from "@cline/shared"
 import { WorkspaceRoot } from "@shared/multi-root/types"
 import type { NewsItem } from "@shared/News"
 import { RemoteConfigFields } from "@shared/storage/state-keys"
+import type { TurnClockSnapshot } from "@shared/turn-clock"
 import type { UpdateChannel } from "@shared/UpdateSettings"
 import type { Environment } from "../config"
 import type { AtomicProtocolSessionSettings, AtomicProtocolSettings } from "./AtomicProtocolSettings"
@@ -66,6 +67,8 @@ export interface ExtensionState {
 	 * Optional for classic/legacy (absent => webview falls back to legacy tail heuristics).
 	 */
 	turnState?: TurnState
+	/** The task header's time line for the conversation on screen (shared/turn-clock.ts). */
+	turnClock?: TurnClockSnapshot
 	/**
 	 * Follow-up prompts submitted while the active agent turn is still running.
 	 * These are owned by the SDK pending-prompt queue and are sent after the

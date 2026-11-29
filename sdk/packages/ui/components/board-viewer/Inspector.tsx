@@ -313,6 +313,7 @@ function PipelineInspector({
 				<select
 					aria-label="On failure, run"
 					className="bv-input"
+					disabled={choices.length === 0}
 					onChange={(event) => setOnFailure(event.target.value)}
 					value={onFailure}
 				>
@@ -324,6 +325,12 @@ function PipelineInspector({
 					))}
 				</select>
 			</label>
+			{choices.length === 0 && (
+				<div className="bv-note">
+					No other pipeline to run on failure: make one with + New under
+					Pipelines. A pipeline cannot run itself.
+				</div>
+			)}
 			<label
 				className="bv-field-label"
 				title="At most this many steps run at once (maxParallel)"

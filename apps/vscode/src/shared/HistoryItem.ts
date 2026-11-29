@@ -31,6 +31,14 @@ export type HistoryItem = {
 	 * recorded before the count existed.
 	 */
 	errorCount?: number
+	/**
+	 * Where the conversation's time went (the task header's time line, see
+	 * shared/turn-clock.ts): working, waiting on the person, the last turn.
+	 * Absent for conversations recorded before it was kept.
+	 */
+	timeWorkMs?: number
+	timeWaitMs?: number
+	timeLastTurnMs?: number
 
 	/**
 	 * What the session ran with, as label/value rows ready to display.
