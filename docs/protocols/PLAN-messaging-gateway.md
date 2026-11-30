@@ -525,6 +525,18 @@ What is new:
 This becomes the phase after the Messaging tab (phase 1) and before the
 session bridge (phase 2), since the bridge is one more client of it.
 
+**Decided (owner, 2026-11-30):**
+
+- **One bot, one gateway.** One host polls the bot and routes over the
+  mesh: `/hosts` lists them, `/host <name>` binds the chat to a host, and
+  replies carry the host's name. Failover of the gateway comes later.
+- **Direct links with pairing.** Hub to hub over an authenticated
+  WebSocket; each host has a key pair and pairs once with a code; peers are
+  found on the LAN by mDNS or by address (an overlay such as Tailscale works
+  as a plain address).
+- **Order:** the Messaging tab (CLI downloaded on enable, decided the same
+  day), then the standalone installer, then the mesh and inter-host jobs.
+
 ## Phase 0 findings (2026-11-29)
 
 Run in the spool tree at `c266e9742b` (Cerebriline CLI 3.0.70, core
