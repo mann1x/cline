@@ -529,7 +529,18 @@ session bridge (phase 2), since the bridge is one more client of it.
 
 - **One bot, one gateway.** One host polls the bot and routes over the
   mesh: `/hosts` lists them, `/host <name>` binds the chat to a host, and
-  replies carry the host's name. Failover of the gateway comes later.
+  replies carry the host's name.
+- **The gateway fails over** (owner, same day: "if that node falls, another
+  hub takes over"). Every hub that may be the gateway holds the bot token
+  in its own vault (encrypted per host, shared at pairing). The gateway
+  holds a lease it renews over the mesh; when the lease lapses (no renewal
+  for a bound, say 30 s), the next hub in a configured priority order
+  (then by host id) takes it and starts polling, and announces itself to
+  the peers and in the chat. Telegram's own 409 is the safety net: a hub
+  that sees two pollers steps aside to standby (the 409 watch today stops
+  the connector; in the mesh it returns to standby instead). A chat bound
+  to a host keeps its binding across a failover, since bindings live with
+  the mesh, not with the gateway.
 - **Direct links with pairing.** Hub to hub over an authenticated
   WebSocket; each host has a key pair and pairs once with a code; peers are
   found on the LAN by mDNS or by address (an overlay such as Tailscale works
