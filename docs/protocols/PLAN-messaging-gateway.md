@@ -546,7 +546,44 @@ session bridge (phase 2), since the bridge is one more client of it.
   found on the LAN by mDNS or by address (an overlay such as Tailscale works
   as a plain address).
 - **Order:** the Messaging tab (CLI downloaded on enable, decided the same
-  day), then the standalone installer, then the mesh and inter-host jobs.
+  day), then the standalone installer with the tray app (below), then the
+  mesh and inter-host jobs.
+
+## The hub manager: a tray app (owner, 2026-11-30)
+
+With VS Code open, the plugin manages the hub (the Messaging tab). With VS
+Code closed or not installed, a host still needs a way to run and look after
+its hub. The owner asked for a supporting app, with a GUI and a CLI, as a
+system tray application on Windows, Linux and macOS, to:
+
+- start, stop and restart the hub and the background service; install and
+  remove the service;
+- show the status and work of the sessions (running turns, queue,
+  schedules, connectors) and follow one live;
+- troubleshoot: logs (hub, service, connectors), health, last errors,
+  open the data folder;
+- monitor: tray icon state (running / degraded / stopped), notifications
+  on a failure or a question waiting for an answer;
+- set options: connectors and their tokens, approvals, profile, autostart;
+- pair hosts into the mesh (show and enter a pairing code; list peers and
+  the gateway).
+
+How it is built:
+
+- **The CLI half is `cline hub …`** (exists: start, stop, status, service;
+  grows: `hub sessions`, `hub logs`, `hub pair`, `hub peers`). The tray
+  calls the same hub commands, never a second implementation.
+- **The GUI half grows out of the desktop app (ol-59)**: a Tauri 2 shell
+  with a Bun sidecar on `@cline/core`, already built for Windows. Tauri 2
+  has a system tray on all three platforms. The tray app is that shell
+  started with a tray and a small management window (status, sessions,
+  logs, connectors, pairing); the full chat UI of the desktop app comes
+  later on the same shell.
+- It ships in the standalone installer and is started at logon (the hub
+  itself runs as the service, so closing the tray does not stop it).
+- Windows: the tray must run in the user's interactive session (a tray
+  cannot start in session 0, as Ollama's own tray shows); the service host
+  stays separate.
 
 ## Phase 0 findings (2026-11-29)
 
