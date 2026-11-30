@@ -113,6 +113,25 @@ describe("connector hub handlers", () => {
 		expect(readPersistedConnection("telegram", "cline_bot")).toBeUndefined();
 	});
 
+	it("lists a configuration's settings and which secrets are set, never their value", () => {
+		useTempDataDir();
+
+		const response = __test__.configureConnector({
+			channel: "telegram",
+			values: { "-k": "123456:fake-token" },
+			security: { enabled: true, values: { userId: "1,2" } },
+		});
+
+		const [entry] = response.configured;
+		expect(entry?.secretsSet).toEqual(["-k"]);
+		expect(entry?.values).toEqual({});
+		expect(entry?.security).toEqual({
+			enabled: true,
+			values: { userId: "1,2" },
+		});
+		expect(JSON.stringify(response)).not.toContain("fake-token");
+	});
+
 	it("does not surface CLI-only connections as dashboard configurations", () => {
 		useTempDataDir();
 		withConnectorStore((store) =>

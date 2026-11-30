@@ -208,3 +208,56 @@ jobs:
                   curl -fsS --retry 3 -o /dev/null -w "Discord answered HTTP %{http_code}\n" \
                     -H "Content-Type: application/json" -d @discord.json "$DISCORD_WEBHOOK"
                   echo "Announced $TAG on Discord" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    # The CLI for every platform, attached to the release the job above made.
+    # The extension's Messaging settings download the one for their platform
+    # when messaging is turned on (owner, 2026-11-30): the bots run as `cline
+    # connect` processes, and the extension carries no CLI. Names follow
+    # Node's process.platform and process.arch, so the extension builds the
+    # URL from its own release tag; every archive is a .tar.gz, which the
+    # system tar opens on Windows 10+, Linux and macOS alike. SHA-256 sums in
+    # cerebriline-cli-SHA256SUMS.txt, checked before anything is unpacked.
+    cli:
+        name: Build and attach the CLI
+        needs: release
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: refs/tags/${{ needs.release.outputs.tag }}
+                  fetch-depth: 0
+                  lfs: true
+            - uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version: "1.4.2"
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "24.x"
+            - name: Install dependencies
+              run: bun install
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            - name: Build SDK packages
+              run: bun run build:sdk
+            - name: Build platform binaries
+              run: bun script/build.ts --install-native-variants --skip-sdk-build
+              working-directory: apps/cli
+            - name: Package
+              run: |
+                  set -euo pipefail
+                  mkdir -p out
+                  for dir in apps/cli/dist/cli-*/; do
+                    base=$(basename "$dir")          # cli-windows-x64
+                    plat=${base#cli-}                # windows-x64
+                    plat=${plat/windows/win32}       # Node's platform name
+                    tar -C "$dir" -czf "out/cerebriline-cli-$plat.tar.gz" .
+                  done
+                  (cd out && sha256sum cerebriline-cli-*.tar.gz > cerebriline-cli-SHA256SUMS.txt)
+                  cat out/cerebriline-cli-SHA256SUMS.txt
+                  test -s out/cerebriline-cli-win32-x64.tar.gz
+            - name: Attach to the release
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  gh release upload "${{ needs.release.outputs.tag }}" out/* --clobber --repo "$GITHUB_REPOSITORY"
+

@@ -45,6 +45,9 @@ service StateService {
   // The task panel's change to the board (task graph): a JSON action in,
   // {ok, lines} out. Applied as the person's, and the model is told.
   rpc taskGraphAction(StringRequest) returns (String);
+  // The Messaging settings: the CLI, the hub, the channels and the service.
+  // A JSON action in, {ok, error?, cli, hub, channels, service} out.
+  rpc messagingAction(StringRequest) returns (String);
 }
 
 message AutoApprovalActions {

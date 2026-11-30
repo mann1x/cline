@@ -122,6 +122,11 @@ export type ConfiguredConnectorRecord = {
 	type: string;
 	configuredAt: string;
 	updatedAt: string;
+	/** The stored field values; secret fields are never among them. */
+	values?: Record<string, string>;
+	security?: { enabled: boolean; values: Record<string, string> };
+	/** Secret fields with a value in the vault (the value itself never leaves it). */
+	secretsSet?: string[];
 };
 
 export type ConnectorChannelsResponse = {
@@ -297,9 +302,10 @@ export function connectorChannelsFromPlatforms(
 }
 
 function validateTelegramUserId(value: string): string | undefined {
-	return /^\d+$/.test(value)
+	// One id, or several separated by commas (the connector takes `123,456`).
+	return /^\d+(\s*,\s*\d+)*$/.test(value.trim())
 		? undefined
-		: "Telegram user ID must contain digits only";
+		: "Telegram user ID must contain digits only (several: separate them with commas)";
 }
 
 function validateSlackTeamId(value: string): string | undefined {
@@ -344,7 +350,7 @@ export const CONNECTOR_PLATFORMS: ConnectorPlatformDef[] = [
 				{
 					key: "userId",
 					label: "Your Telegram user ID",
-					placeholder: "123456789",
+					placeholder: "123456789 (or 123456789,987654321)",
 					help: [
 						"Message @userinfobot on Telegram",
 						"It will reply with your numeric user ID",

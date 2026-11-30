@@ -10,6 +10,7 @@ import {
 	Info,
 	LibraryBig,
 	type LucideIcon,
+	MessagesSquare,
 	SlidersHorizontal,
 	SquareTerminal,
 	Wrench,
@@ -33,6 +34,7 @@ import FeatureSettingsSection from "./sections/FeatureSettingsSection"
 import GeneralSettingsSection from "./sections/GeneralSettingsSection"
 import LibrarySettingsSection from "./sections/LibrarySettingsSection"
 import MemorySettingsSection from "./sections/MemorySettingsSection"
+import MessagingSettingsSection from "./sections/MessagingSettingsSection"
 import { RemoteConfigSection } from "./sections/RemoteConfigSection"
 import TerminalSettingsSection from "./sections/TerminalSettingsSection"
 import { getNextSettingsNavigationRequestId, resolveSettingsTarget, type SettingsNavigationRequest } from "./settingsTargets"
@@ -47,6 +49,7 @@ type SettingsTabID =
 	| "library"
 	| "memory"
 	| "terminal"
+	| "messaging"
 	| "general"
 	| "about"
 	| "debug"
@@ -95,6 +98,13 @@ const SETTINGS_TABS: SettingsTab[] = [
 		tooltipText: "Terminal Settings",
 		headerText: "Terminal Settings",
 		icon: SquareTerminal,
+	},
+	{
+		id: "messaging",
+		name: "Messaging",
+		tooltipText: "Messaging: Telegram and other chat apps",
+		headerText: "Messaging",
+		icon: MessagesSquare,
 	},
 	{
 		id: "general",
@@ -163,6 +173,7 @@ const SettingsView = ({ navigationRequest, onDone }: SettingsViewProps) => {
 			library: LibrarySettingsSection,
 			memory: MemorySettingsSection,
 			terminal: TerminalSettingsSection,
+			messaging: MessagingSettingsSection,
 			"remote-config": RemoteConfigSection,
 			about: AboutSection,
 			debug: DebugSection,

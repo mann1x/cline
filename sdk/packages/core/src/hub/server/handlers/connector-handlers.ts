@@ -66,14 +66,40 @@ function secretFromArgs(
 	return found?.trim() ? found.trim() : undefined;
 }
 
+/**
+ * What a settings page shows of each configuration: the stored values (no
+ * secret is among them) and which secret fields have a value in the vault,
+ * never the value.
+ */
 function listConfiguredConnectors(): ConfiguredConnectorRecord[] {
 	return withConnectorStore((store) => store.listConfigs())
-		.map((entry) => ({
-			id: entry.channel,
-			type: entry.type,
-			configuredAt: entry.configuredAt,
-			updatedAt: entry.updatedAt,
-		}))
+		.map((entry) => {
+			const platform = CONNECTOR_PLATFORMS.find((p) => p.id === entry.channel);
+			const secretsSet = (platform?.fields ?? [])
+				.filter(
+					(field) =>
+						field.secret &&
+						readConnectorSecret(
+							entry.channel,
+							connectorSecretKey.field(field.flag),
+						) !== undefined,
+				)
+				.map((field) => field.flag);
+			return {
+				id: entry.channel,
+				type: entry.type,
+				configuredAt: entry.configuredAt,
+				updatedAt: entry.updatedAt,
+				values: { ...entry.values },
+				security: entry.security
+					? {
+							enabled: entry.security.enabled,
+							values: { ...entry.security.values },
+						}
+					: { enabled: false, values: {} },
+				secretsSet,
+			};
+		})
 		.sort((left, right) => left.type.localeCompare(right.type));
 }
 

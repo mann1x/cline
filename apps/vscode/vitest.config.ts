@@ -9,6 +9,7 @@ export default defineConfig({
 		include: [
 			"src/sdk/**/*.test.ts",
 			"src/services/updates/**/*.test.ts",
+			"src/services/messaging/**/*.test.ts",
 			"src/services/news/**/*.test.ts",
 			"src/services/browser/**/*.test.ts",
 			"src/hosts/vscode/VscodeEditPreview.test.ts",
