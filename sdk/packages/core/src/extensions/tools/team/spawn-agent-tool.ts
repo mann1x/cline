@@ -689,8 +689,48 @@ const AGENTS_SHAPE_HELP =
 const TYPE_FIELD_HELP =
 	"`type` runs an entry as one of the configured agents above; leave it out to run a general agent on the call's `instructions` and the entry's `task`.";
 
+/**
+ * `prompt` read as `task` when `task` is missing. Models write `prompt`, the
+ * name most subagent tools use, and it means nothing else here. The card
+ * already showed a `prompt` as the agent's task while the tool refused the
+ * call for having none (`{name, prompt}`, 2026-11-30).
+ */
+export function acceptPromptAsTask<T>(value: T): T {
+	if (!value || typeof value !== "object" || Array.isArray(value)) {
+		return value;
+	}
+	const record = value as Record<string, unknown>;
+	const task = record.task;
+	const prompt = record.prompt;
+	if (
+		(task === undefined || (typeof task === "string" && task.trim() === "")) &&
+		typeof prompt === "string" &&
+		prompt.trim() !== ""
+	) {
+		const { prompt: _prompt, ...rest } = record;
+		return { ...rest, task: prompt } as T;
+	}
+	return value;
+}
+
+/** The fields a refused call did send, so the refusal shows the mismatch. */
+function fieldsGiven(value: unknown): string {
+	const keys =
+		value && typeof value === "object" && !Array.isArray(value)
+			? Object.keys(value)
+			: [];
+	return keys.length > 0
+		? ` It got: ${keys.map((key) => `\`${key}\``).join(", ")}.`
+		: " It got no fields.";
+}
+
+/** Why a call with neither `task` nor `agents` is refused, and what it sent. */
+export function missingTaskMessage(raw: unknown): string {
+	return `spawn_agent needs a \`task\` for one agent, or \`agents\` for several.${fieldsGiven(raw)}`;
+}
+
 function checkMembers(input: SpawnAgentInput): SpawnAgentInput {
-	const members = (input.agents ?? []) as unknown[];
+	const members = ((input.agents ?? []) as unknown[]).map(acceptPromptAsTask);
 	if (members.length === 0) {
 		return input;
 	}
@@ -698,10 +738,11 @@ function checkMembers(input: SpawnAgentInput): SpawnAgentInput {
 		const task = (member as { task?: unknown } | null)?.task;
 		if (typeof task !== "string" || task.trim() === "") {
 			throw new Error(
-				`\`agents[${index}]\` has no \`task\`. Every entry needs one: what that agent alone must do. ${AGENTS_SHAPE_HELP}`,
+				`\`agents[${index}]\` has no \`task\`. Every entry needs one: what that agent alone must do.${fieldsGiven(member)} ${AGENTS_SHAPE_HELP}`,
 			);
 		}
 	});
+	input = { ...input, agents: members as SpawnAgentMember[] };
 	const expanded = expandAgentCounts(input.agents as SpawnAgentMember[]);
 	// Named apart the way the host names their rows (`spawnBatchMembers`).
 	const { names, renamed } = uniqueAgentNames(expanded.map(memberName));
@@ -896,7 +937,7 @@ export function createSpawnAgentTool(
 			config.swarm ? SpawnAgentSwarmInputSchema : SpawnAgentBatchInputSchema,
 		),
 		execute: async (raw, context) => {
-			const input = readAgentsField(raw);
+			const input = readAgentsField(acceptPromptAsTask(raw));
 			if (input.merge && config.swarm) {
 				return (await config.swarm.execute(
 					toSwarmInput(input, config.configuredAgentConfigs?.()) as never,
@@ -908,9 +949,7 @@ export function createSpawnAgentTool(
 			}
 			const task = input.task?.trim();
 			if (!task) {
-				throw new Error(
-					"spawn_agent needs a `task` for one agent, or `agents` for several.",
-				);
+				throw new Error(missingTaskMessage(raw));
 			}
 			return await runSingleSpawn(config, { ...input, task }, context);
 		},

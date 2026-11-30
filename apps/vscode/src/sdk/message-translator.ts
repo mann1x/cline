@@ -223,17 +223,30 @@ function agentsList(value: unknown): unknown[] | undefined {
  * Members are keyed `<call id>#<index>`, the same key the tool registers each
  * member's stop under.
  */
+/**
+ * The task as the tool reads it: `task`, or `prompt` when `task` is missing
+ * (core's `acceptPromptAsTask`). The card must show what will run.
+ */
+export function spawnTaskText(value: unknown): string | undefined {
+	const call = (value ?? {}) as { task?: unknown; prompt?: unknown }
+	if (typeof call.task === "string" && call.task.trim()) {
+		return call.task
+	}
+	return typeof call.prompt === "string" && call.prompt.trim() ? call.prompt : undefined
+}
+
 export function spawnBatchMembers(input: unknown): Array<{ task: string; name?: string }> | undefined {
-	const call = (input ?? {}) as { agents?: unknown; merge?: unknown; count?: unknown; task?: unknown; name?: unknown }
+	const call = (input ?? {}) as { agents?: unknown; merge?: unknown; count?: unknown; name?: unknown }
+	const callTask = spawnTaskText(input)
 	const agents = agentsList(call.agents)
 	if (!agents) {
 		// A swarm of one task, a stated number of times: that many agents,
 		// and as many rows. The tool keys them the same way. `count: "max"` is
 		// the engine's number and stays one row, the call's.
-		if (call.merge === true && typeof call.count === "number" && call.count > 1 && typeof call.task === "string") {
+		if (call.merge === true && typeof call.count === "number" && call.count > 1 && callTask !== undefined) {
 			const base = typeof call.name === "string" && call.name.trim() ? call.name.trim() : "worker"
 			return Array.from({ length: Math.min(call.count, 64) }, (_entry, index) => ({
-				task: call.task as string,
+				task: callTask,
 				name: `${base}-${index + 1}`,
 			}))
 		}
@@ -250,7 +263,7 @@ export function spawnBatchMembers(input: unknown): Array<{ task: string; name?: 
 				: typeof member.type === "string" && member.type.trim()
 					? member.type.trim()
 					: `agent-${index + 1}`
-		const task = typeof member.task === "string" ? member.task : ""
+		const task = spawnTaskText(member) ?? ""
 		const count = typeof member.count === "number" ? Math.min(100, Math.max(1, Math.floor(member.count))) : 1
 		return count === 1
 			? [{ task, name }]
@@ -2991,7 +3004,7 @@ export function buildToolApprovalAskMessage(toolName: string, input: unknown, ts
 				partial: false,
 			}
 		}
-		const taskPrompt = getStringField(parsedInput, "task") ?? getStringField(parsedInput, "prompt") ?? ""
+		const taskPrompt = spawnTaskText(parsedInput) ?? ""
 		const agentName = getStringField(parsedInput, "name") ?? subagentNameFromToolName(toolName)
 		return {
 			ts,
@@ -3591,7 +3604,7 @@ function translateAgentEvent(event: AgentEvent, state: MessageTranslatorState): 
 						const parsedInput = parseToolInput(input)
 						// `spawn_agent` calls it `task`; a configured agent's tool
 						// takes `prompt`. Same field to a reader either way.
-						const taskPrompt = getStringField(parsedInput, "task") ?? getStringField(parsedInput, "prompt") ?? ""
+						const taskPrompt = spawnTaskText(parsedInput) ?? ""
 						const callId = event.toolCallId ?? `spawn-${state.nextTs()}`
 						// A configured agent is named by the tool that runs it, and
 						// that name is the whole point of the row: "js-syntactic"

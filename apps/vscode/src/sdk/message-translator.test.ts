@@ -29,6 +29,7 @@ import {
 	MessageTranslatorState,
 	sdkMessagesToClineMessages,
 	spawnBatchMembers,
+	spawnTaskText,
 	summarizeSubagentUsageByProvider,
 	toolAnswer,
 	translateSessionEvent,
@@ -7557,6 +7558,24 @@ describe("translateSessionEvent — a task_progress on a tool call", () => {
 })
 
 describe("spawnBatchMembers", () => {
+	it("reads `prompt` as the task where `task` is missing, as the tool does", () => {
+		// 2026-11-30: the card showed `{name, prompt}` as a task the tool refused.
+		expect(spawnTaskText({ name: "probe", prompt: "list tools" })).toBe("list tools")
+		expect(spawnTaskText({ task: "the task", prompt: "other" })).toBe("the task")
+		expect(spawnTaskText({ name: "probe" })).toBeUndefined()
+		expect(
+			spawnBatchMembers({
+				agents: [
+					{ name: "a", prompt: "one" },
+					{ name: "b", task: "two" },
+				],
+			}),
+		).toEqual([
+			{ name: "a", task: "one" },
+			{ name: "b", task: "two" },
+		])
+	})
+
 	it("reads agents sent as text, with the call's other fields run on after the list", () => {
 		// pandorum 2026-09-23 (5rybo): `agents` arrived as this string, twice.
 		const members = spawnBatchMembers({

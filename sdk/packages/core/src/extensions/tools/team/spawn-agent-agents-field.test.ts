@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { readAgentsField, toSwarmInput } from "./spawn-agent-tool";
+import {
+	acceptPromptAsTask,
+	missingTaskMessage,
+	readAgentsField,
+	toSwarmInput,
+} from "./spawn-agent-tool";
 
 describe("readAgentsField", () => {
 	it("takes an array as it is", () => {
@@ -189,5 +194,36 @@ describe("readAgentsField: names and the call's count", () => {
 		} as never);
 		expect(read.agents?.map((agent) => agent.name)).toEqual(["a-1", "a-2"]);
 		expect(read.setupNotes).toBeUndefined();
+	});
+});
+
+describe("prompt read as task", () => {
+	// 2026-11-30: `{name, prompt}` showed on the card as the agent's task and
+	// was refused for having none.
+	it("takes `prompt` when `task` is missing", () => {
+		expect(acceptPromptAsTask({ name: "probe", prompt: "list tools" })).toEqual(
+			{ name: "probe", task: "list tools" },
+		);
+	});
+
+	it("keeps `task` when both are given", () => {
+		const input = { task: "the task", prompt: "other" };
+		expect(acceptPromptAsTask(input)).toBe(input);
+	});
+
+	it("reads `prompt` on each entry of `agents`", () => {
+		const read = readAgentsField({
+			agents: [{ name: "a", prompt: "one" }, { task: "two" }],
+		} as never);
+		expect(read.agents?.map((agent) => agent.task)).toEqual(["one", "two"]);
+	});
+
+	it("says which fields a refused call sent", () => {
+		expect(missingTaskMessage({ name: "probe", query: "x" })).toBe(
+			"spawn_agent needs a `task` for one agent, or `agents` for several. It got: `name`, `query`.",
+		);
+		expect(() =>
+			readAgentsField({ agents: [{ name: "b", text: "x" }] } as never),
+		).toThrow("It got: `name`, `text`.");
 	});
 });
