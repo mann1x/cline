@@ -167,6 +167,12 @@ async function postConnectorRuntimeReply<TState extends ConnectorThreadState>(
 	if (resolveFallbackText && !text.trim()) {
 		throw new Error("Runtime completed without assistant reply text.");
 	}
+	if (!text.trim()) {
+		// An aborted turn ends with nothing to say; Telegram refuses an empty
+		// message, which surfaced as "bridge error: Message text cannot be
+		// empty" after every /abort (pandorum, 2026-11-30).
+		return;
+	}
 	if (postFinalReply) {
 		await postFinalReply(text);
 		return;
@@ -1445,6 +1451,22 @@ async function runConnectorRuntimeTurn<
 		);
 		await postConnectorGeneratedMedia(input.thread, generatedMedia);
 	} finally {
+		// A prompt still pending when the turn ends (/abort, a failure) can no
+		// longer be answered: its card says so, and its buttons go.
+		for (const pending of [
+			input.pendingApprovals.get(input.thread.id),
+			input.pendingQuestions?.get(input.thread.id),
+		]) {
+			if (pending) {
+				await settleConnectorPrompt(
+					input.thread,
+					input.transport,
+					pending,
+					"⏹ The task ended before an answer.",
+					{ postWithoutCard: false },
+				).catch(() => undefined);
+			}
+		}
 		input.pendingApprovals.delete(input.thread.id);
 		input.pendingQuestions?.delete(input.thread.id);
 		if (input.activeTurns?.get(turnKey) === activeTurn) {
@@ -1503,6 +1525,7 @@ async function settleConnectorPrompt<TState extends ConnectorThreadState>(
 	transport: string,
 	pending: object,
 	outcome: string,
+	options: { postWithoutCard?: boolean } = {},
 ): Promise<void> {
 	const card = connectorCards.get(pending);
 	connectorCards.delete(pending);
@@ -1514,6 +1537,9 @@ async function settleConnectorPrompt<TState extends ConnectorThreadState>(
 		} catch {
 			// Posted below instead.
 		}
+	}
+	if (options.postWithoutCard === false) {
+		return;
 	}
 	await postConnectorText(thread, transport, outcome);
 }

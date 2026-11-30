@@ -1901,7 +1901,9 @@ describe("handleConnectorUserTurn", () => {
 		});
 
 		expect(runtime.readMessages).not.toHaveBeenCalled();
-		expect(posts.at(-1)).toEqual({ raw: " " });
+		// Nothing to say is not a message: Telegram refuses empty text, which
+		// surfaced as a bridge error after every /abort.
+		expect(posts).not.toContainEqual({ raw: " " });
 	});
 
 	it("steers active Telegram turns without the hub command timeout", async () => {
