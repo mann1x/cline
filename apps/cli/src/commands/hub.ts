@@ -10,9 +10,16 @@ import {
 	stopLocalHubServerGracefully,
 } from "@cline/core";
 import { formatUptime, resolveClineBuildEnv } from "@cline/shared";
+import { resolveClineDataDir } from "@cline/shared/storage";
 import { Command, InvalidArgumentError } from "commander";
 import { version as cliVersion } from "../../package.json";
+import { resolveCliLaunchSpec } from "../utils/internal-launch";
 import { createDashboardCommand } from "./dashboard-command";
+import {
+	controlHubService,
+	installHubService,
+	uninstallHubService,
+} from "./hub-service";
 
 interface HubCommandIo {
 	writeln: (text?: string) => void;
@@ -282,6 +289,57 @@ export function createHubCommand(
 	for (const command of hub.commands) {
 		addHubOptions(command);
 	}
+
+	const service = new Command("service")
+		.description(
+			"Run the hub as an OS service: up at boot, as you, with no window open",
+		)
+		.exitOverride();
+	service
+		.command("install")
+		.description("Register the service (asks once for administrator rights)")
+		.option("--auto", "Start at boot, before anyone logs on")
+		.option("--host <path>", "The service host executable to stage")
+		.option("--cwd <path>", "The hub's working folder (default: your home)")
+		.action(
+			action(async (opts: { auto?: boolean; host?: string; cwd?: string }) => {
+				const spec = resolveCliLaunchSpec();
+				if (spec?.mode !== "compiled") {
+					throw new Error(
+						"Install the service from the compiled cline executable, not a source checkout.",
+					);
+				}
+				await installHubService({
+					dataDir: resolveClineDataDir(),
+					version: cliVersion,
+					cliPath: spec.launcher,
+					hostSource: opts.host,
+					cwd: opts.cwd,
+					autoStart: opts.auto === true,
+					stopDetachedHub: () => stopHubServer(process.cwd()),
+					log: (line) => io.writeln(line),
+				});
+			}),
+		);
+	service
+		.command("uninstall")
+		.description("Remove the service (asks once for administrator rights)")
+		.action(
+			action(async () => {
+				io.writeln(await uninstallHubService(resolveClineDataDir()));
+			}),
+		);
+	for (const verb of ["start", "stop", "status"] as const) {
+		service
+			.command(verb)
+			.description(`${verb[0]?.toUpperCase()}${verb.slice(1)} the service`)
+			.action(
+				action(async () => {
+					io.writeln(await controlHubService(resolveClineDataDir(), verb));
+				}),
+			);
+	}
+	hub.addCommand(service);
 
 	hub.addCommand(
 		createDashboardCommand(io, (code) => {
