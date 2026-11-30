@@ -470,6 +470,61 @@ rough and assume one developer.
   good, with the window serving editor capabilities through capability
   requests. That is upstream's direction, and the larger change.
 
+## The host network (owner, 2026-11-30)
+
+The hub is the backbone of the app, not only of the VS Code plugin. The
+owner's requirements, as given:
+
+- **A standalone installer**, separate from VS Code and the plugin, for
+  Windows, macOS and Linux, that installs everything a host needs (the
+  runtime included) and can be run **remotely** (over SSH), so a host runs
+  Cerebriline autonomously.
+- **A mesh of hosts** on the local network. Every host can talk with the
+  owner through Telegram or the other connections; the owner can talk with
+  every host.
+- **Later, hosts talk to each other**: from the chat (Telegram) or from the
+  plugin, ask a host to run a job, or ask the model to have another host
+  run one.
+- **Agents on the hosts**, on demand or scheduled.
+
+What already carries this:
+
+- The compiled CLI is self-contained (Bun is inside the binary), so "the
+  runtime" ships as `cline` itself; no separate Node install is needed. The
+  release attaches it per platform (`cerebriline-cli-<platform>-<arch>.tar.gz`
+  with SHA-256 sums, `fork-release.yml`), the same archive the Messaging
+  settings download.
+- The service host (`CerebrilineHub`, Windows) and `cline hub service
+  install` run the hub as the user at boot; the systemd unit and the macOS
+  LaunchDaemon follow the same shape.
+- The hub's scheduler (`schedule.*`, cron with act/plan/yolo modes) and run
+  queue (`run.enqueue`) run agents on a host without a client attached.
+
+What is new:
+
+1. **The installer**: per platform, a script (`install.ps1`, `install.sh`)
+   that downloads the release archive, checks it, stages it, and runs
+   `cline hub service install --auto`; `cline host install <ssh-target>`
+   runs the same on another machine over SSH. Providers and profiles are
+   copied or pointed at a shared endpoint.
+2. **Mesh membership**: each hub gets a host identity (a key pair) and
+   pairs with the others (a pairing code, once); peers find each other on
+   the LAN (mDNS) or by address, and talk hub to hub over an authenticated
+   WebSocket. A `host.*` command family: list peers, their sessions,
+   schedules, health.
+3. **One chat, many hosts**: a Telegram bot can be polled by one process
+   only (409, seen live 2026-11-29). How chat reaches the other hosts is an
+   owner decision (below).
+4. **Inter-host work**: a `host_run` tool and chat command that enqueue a
+   job on a peer (`run.enqueue` over the mesh) and report back; permissions
+   per peer (who may ask whom for what), because a job on a peer is code
+   execution there.
+5. **Scheduled and on-demand agents per host**, managed from the chat, the
+   plugin, or the app, through the same `host.*` commands.
+
+This becomes the phase after the Messaging tab (phase 1) and before the
+session bridge (phase 2), since the bridge is one more client of it.
+
 ## Phase 0 findings (2026-11-29)
 
 Run in the spool tree at `c266e9742b` (Cerebriline CLI 3.0.70, core
