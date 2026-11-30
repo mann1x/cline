@@ -45,10 +45,14 @@ interface Configured {
 	values?: Record<string, string>
 	security?: { enabled: boolean; values: Record<string, string> }
 	secretsSet?: string[]
+	/** Set on a connection made with `cline connect` (no saved settings). */
+	instanceId?: string
 }
 
 interface Active {
 	id: string
+	/** The platform (`telegram`); `id` is `<platform>:<instance>`. */
+	type: string
 	instanceId: string
 	botUsername?: string
 	startedAt?: string
@@ -60,7 +64,7 @@ interface Status {
 	message?: string
 	cli?: { executable: string }
 	hub?: { url: string }
-	channels?: { available: Channel[]; configured: Configured[]; active: Active[] }
+	channels?: { available: Channel[]; configured: Configured[]; active: Active[]; connections?: Configured[] }
 	service?: string
 }
 
@@ -91,7 +95,7 @@ const ChannelCard = ({
 		setSecurityValues(configured?.security?.values ?? {})
 	}, [configured])
 
-	const running = active.filter((entry) => entry.id === channel.id)
+	const running = active.filter((entry) => entry.type === channel.id)
 	const value = (field: FieldDef) => values[field.flag] ?? (field.secret ? "" : (field.initialValue ?? ""))
 
 	return (
@@ -191,7 +195,7 @@ const ChannelCard = ({
 					<VSCodeButton
 						appearance="secondary"
 						disabled={busy || !configured}
-						onClick={() => run({ op: "start", channel: channel.id })}>
+						onClick={() => run({ op: "start", channel: channel.id, instanceId: configured?.instanceId })}>
 						Start
 					</VSCodeButton>
 				) : (
@@ -286,7 +290,10 @@ const MessagingSettingsSection = ({ renderSectionHeader }: MessagingSettingsSect
 							active={channels?.active ?? []}
 							busy={busy}
 							channel={channel}
-							configured={channels?.configured.find((entry) => entry.id === channel.id)}
+							configured={
+								channels?.configured.find((entry) => entry.id === channel.id) ??
+								channels?.connections?.find((entry) => entry.id === channel.id)
+							}
 							key={channel.id}
 							run={run}
 						/>

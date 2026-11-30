@@ -158,6 +158,12 @@ export async function messagingAction(_controller: Controller, request: StringRe
 		}
 		if (op === "start") {
 			const channels = (await messagingHubCommand(hub, "connector.channels")) as ConnectorChannelsResponse
+			const connection = channels.connections?.find((entry) => entry.id === channel)
+			if (!channels.configured.some((entry) => entry.id === channel) && connection) {
+				// A bot made with `cline connect`: the hub restarts it from its saved arguments.
+				await messagingHubCommand(hub, "connector.start", { channel, instanceId: connection.instanceId })
+				return answer({ ok: true, ...(await status(cli.executable, hub)) })
+			}
 			const message = await startChannel(cli.executable, channels, channel)
 			return answer({ ok: true, message, ...(await status(cli.executable, hub)) })
 		}

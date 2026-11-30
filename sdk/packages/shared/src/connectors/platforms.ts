@@ -87,6 +87,12 @@ export interface ConnectorSecurityDef {
 	fields: ConnectorSecurityFieldDef[];
 	argumentFlags: string[];
 	buildArgs: (values: Record<string, string>) => string[];
+	/**
+	 * The security values a connect argument list carries, for a connection
+	 * made from the CLI (no saved configuration). Undefined: none, or the
+	 * platform cannot read them back (a built hook command).
+	 */
+	fromArgs?: (args: readonly string[]) => Record<string, string> | undefined;
 }
 
 export type ConnectorChannel = {
@@ -129,11 +135,73 @@ export type ConfiguredConnectorRecord = {
 	secretsSet?: string[];
 };
 
+/**
+ * A saved connection (what `cline connect` keeps for a reconnect), with the
+ * settings its arguments carry. Secret values never appear.
+ */
+export type ConnectorConnectionSummary = {
+	id: string;
+	instanceId: string;
+	enabled: boolean;
+	updatedAt: string;
+	lastConnectedAt: string;
+	values: Record<string, string>;
+	security: { enabled: boolean; values: Record<string, string> };
+	secretsSet: string[];
+};
+
 export type ConnectorChannelsResponse = {
 	available: ConnectorChannel[];
 	active: ActiveConnectorRecord[];
 	configured: ConfiguredConnectorRecord[];
+	/** Saved connections, CLI-made ones included (absent from older hubs). */
+	connections?: ConnectorConnectionSummary[];
 };
+
+/** The value of the last of `flags` in `args` (`--flag v` or `--flag=v`). */
+export function connectorArgValue(
+	args: readonly string[],
+	flags: readonly string[],
+): string | undefined {
+	let found: string | undefined;
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index] ?? "";
+		const inline = flags.find((flag) => arg.startsWith(`${flag}=`));
+		if (inline) {
+			found = arg.slice(inline.length + 1);
+		} else if (flags.includes(arg)) {
+			found = args[index + 1];
+			index += 1;
+		}
+	}
+	return found?.trim() ? found.trim() : undefined;
+}
+
+/** The non-secret field values and the security values in `args`. */
+export function connectorSettingsFromArgs(
+	platform: ConnectorPlatformDef,
+	args: readonly string[],
+): {
+	values: Record<string, string>;
+	security: { enabled: boolean; values: Record<string, string> };
+} {
+	const values: Record<string, string> = {};
+	for (const field of platform.fields) {
+		if (field.secret) continue;
+		const value = connectorArgValue(args, [
+			field.flag,
+			...(field.aliases ?? []),
+		]);
+		if (value) values[field.flag] = value;
+	}
+	const securityValues = platform.security?.fromArgs?.(args);
+	return {
+		values,
+		security: securityValues
+			? { enabled: true, values: securityValues }
+			: { enabled: false, values: {} },
+	};
+}
 
 export function shouldIncludeConnectorField(
 	field: ConnectorFieldDef,
@@ -361,6 +429,10 @@ export const CONNECTOR_PLATFORMS: ConnectorPlatformDef[] = [
 			],
 			argumentFlags: ["--allowed-user-id", "--hook-command"],
 			buildArgs: ({ userId }) => ["--allowed-user-id", userId ?? ""],
+			fromArgs: (args) => {
+				const userId = connectorArgValue(args, ["--allowed-user-id"]);
+				return userId ? { userId } : undefined;
+			},
 		},
 	},
 	{

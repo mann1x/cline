@@ -7,7 +7,11 @@ import {
 	type ConnectorConnectionRecord,
 	withConnectorStore,
 } from "@cline/shared/db";
-import { connectorSecretKey, readConnectorSecret } from "@cline/shared/storage";
+import {
+	connectorSecretKey,
+	readConnectorSecret,
+	writeConnectorSecret,
+} from "@cline/shared/storage";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	type ConnectorSupervisor,
@@ -144,6 +148,60 @@ describe("connector hub handlers", () => {
 		expect(__test__.connectorChannelsPayload().configured).toEqual([]);
 		expect(readPersistedConnector("telegram")).toBeUndefined();
 		expect(readPersistedConnection("telegram", "cline_bot")).toBeDefined();
+	});
+
+	it("lists a CLI connection with the settings its arguments carry, never a token", () => {
+		useTempDataDir();
+		withConnectorStore((store) =>
+			store.recordConnected("telegram", "cline_bot", [
+				"-k",
+				"123456:fake-token",
+				"--allowed-user-id",
+				"1,2",
+				"--cwd",
+				"/work",
+			]),
+		);
+
+		const payload = __test__.connectorChannelsPayload();
+		expect(payload.configured).toEqual([]);
+		expect(payload.connections).toEqual([
+			expect.objectContaining({
+				id: "telegram",
+				instanceId: "cline_bot",
+				enabled: true,
+				values: {},
+				security: { enabled: true, values: { userId: "1,2" } },
+				secretsSet: [],
+			}),
+		]);
+		expect(JSON.stringify(payload)).not.toContain("fake-token");
+	});
+
+	it("saving a CLI bot's settings adopts the token kept under its instance", () => {
+		useTempDataDir();
+		withConnectorStore((store) =>
+			store.recordConnected("telegram", "cline_bot", [
+				"--allowed-user-id",
+				"1",
+			]),
+		);
+		writeConnectorSecret(
+			"telegram",
+			connectorSecretKey.instance("cline_bot"),
+			"123456:kept-token",
+		);
+
+		const response = __test__.configureConnector({
+			channel: "telegram",
+			values: {},
+			security: { enabled: true, values: { userId: "1,2" } },
+		});
+
+		expect(response.configured[0]?.secretsSet).toEqual(["-k"]);
+		expect(
+			readConnectorSecret("telegram", connectorSecretKey.field("-k")),
+		).toBe("123456:kept-token");
 	});
 
 	it("refreshes reconnect args when a configured credential changes", () => {

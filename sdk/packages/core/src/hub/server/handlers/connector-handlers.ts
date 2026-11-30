@@ -1,6 +1,7 @@
 import type {
 	ConfiguredConnectorRecord,
 	ConnectorChannelsResponse,
+	ConnectorConnectionSummary,
 	ConnectorFieldDef,
 	ConnectorPlatformDef,
 	HubCommandEnvelope,
@@ -10,6 +11,7 @@ import {
 	buildConnectorConnectArgs,
 	CONNECTOR_PLATFORMS,
 	connectorChannelsFromPlatforms,
+	connectorSettingsFromArgs,
 	listConnectorCatalog,
 	mergeConnectorConnectArgs,
 	shouldIncludeConnectorField,
@@ -103,11 +105,53 @@ function listConfiguredConnectors(): ConfiguredConnectorRecord[] {
 		.sort((left, right) => left.type.localeCompare(right.type));
 }
 
+/**
+ * Saved connections, CLI-made ones included, with the settings their
+ * arguments carry; a secret counts as set when the vault holds it for the
+ * field or for the instance (where a CLI connection's token moves).
+ */
+function listConnectorConnections(): ConnectorConnectionSummary[] {
+	return withConnectorStore((store) => store.listConnections())
+		.map((connection) => {
+			const platform = CONNECTOR_PLATFORMS.find(
+				(entry) => entry.id === connection.channel,
+			);
+			const settings = platform
+				? connectorSettingsFromArgs(platform, connection.connectArgs)
+				: { values: {}, security: { enabled: false, values: {} } };
+			const secretsSet = (platform?.fields ?? [])
+				.filter(
+					(field) =>
+						field.secret &&
+						(readConnectorSecret(
+							connection.channel,
+							connectorSecretKey.field(field.flag),
+						) !== undefined ||
+							readConnectorSecret(
+								connection.channel,
+								connectorSecretKey.instance(connection.instanceId),
+							) !== undefined),
+				)
+				.map((field) => field.flag);
+			return {
+				id: connection.channel,
+				instanceId: connection.instanceId,
+				enabled: connection.enabled,
+				updatedAt: connection.updatedAt,
+				lastConnectedAt: connection.lastConnectedAt,
+				...settings,
+				secretsSet,
+			};
+		})
+		.sort((left, right) => left.id.localeCompare(right.id));
+}
+
 function connectorChannelsPayload(): ConnectorChannelsResponse {
 	return {
 		available: connectorChannelsFromPlatforms(),
 		active: listActiveConnectors(),
 		configured: listConfiguredConnectors(),
+		connections: listConnectorConnections(),
 	};
 }
 
@@ -170,10 +214,25 @@ function configureConnector(payload: unknown): ConnectorChannelsResponse {
 				given,
 			);
 		}
-		values[field.flag] = given
-			? given
-			: (readConnectorSecret(channel, connectorSecretKey.field(field.flag)) ??
-				"");
+		// A bot made with `cline connect` keeps its token under its instance;
+		// saving its settings from a page adopts it rather than asking again.
+		const fromInstance = () =>
+			withConnectorStore((store) => store.listConnections(channel))
+				.map((connection) =>
+					readConnectorSecret(
+						channel,
+						connectorSecretKey.instance(connection.instanceId),
+					),
+				)
+				.find((value) => value !== undefined);
+		const kept =
+			given ||
+			readConnectorSecret(channel, connectorSecretKey.field(field.flag)) ||
+			fromInstance();
+		if (kept && !given) {
+			writeConnectorSecret(channel, connectorSecretKey.field(field.flag), kept);
+		}
+		values[field.flag] = kept ?? "";
 	}
 	const fieldValues = buildActiveConnectorFieldValues(platform, values);
 	const storedValues = Object.fromEntries(

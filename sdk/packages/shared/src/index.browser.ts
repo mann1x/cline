@@ -23,6 +23,7 @@ export type {
 	ConnectorCatalogEntry,
 	ConnectorChannel,
 	ConnectorChannelsResponse,
+	ConnectorConnectionSummary,
 	ConnectorFieldCondition,
 	ConnectorFieldDef,
 	ConnectorPlatformDef,
@@ -32,7 +33,9 @@ export type {
 export {
 	CONNECTOR_CATALOG,
 	CONNECTOR_PLATFORMS,
+	connectorArgValue,
 	connectorChannelsFromPlatforms,
+	connectorSettingsFromArgs,
 	listConnectorCatalog,
 	shouldIncludeConnectorField,
 } from "./connectors/platforms";
