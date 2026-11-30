@@ -551,8 +551,9 @@ session bridge (phase 2), since the bridge is one more client of it.
 
 ### Installer progress (2026-11-30)
 
-`scripts/install/install.sh` (Linux, macOS) and `install.ps1` (Windows),
-attached to every release by `fork-release.yml`:
+`scripts/install.sh` (Linux, macOS) and `scripts/install.ps1` (Windows),
+installed from the repo URL as xOllama and Ollama are
+(`curl -fsSL https://raw.githubusercontent.com/mann1x/cline/main/scripts/install.sh | sh`), and attached to every release:
 
 - download the release archive and check it against the release's SHA-256
   list, or take `--archive`/`-Archive` (offline, with `--sha256`);
@@ -563,7 +564,7 @@ attached to every release by `fork-release.yml`:
 - `--service [--auto]` runs `cline hub service install` (Windows today;
   systemd and launchd next).
 
-Remote: `ssh host 'curl -fsSL …/releases/latest/download/install.sh | sh -s -- --service'`,
+Remote: `ssh host 'curl -fsSL https://raw.githubusercontent.com/mann1x/cline/main/scripts/install.sh | sh -s -- --service'`,
 or for Windows `ssh host "powershell -Command \"& ([scriptblock]::Create((irm …/install.ps1))) -Service\""`.
 Tested from local archives: Linux (solidPC) and Windows (pandorum,
 junction, reinstall over itself, wrong hash refused). Not tested: the

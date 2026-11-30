@@ -1,8 +1,8 @@
 # Cerebriline standalone installer (Windows): the CLI, its hub and the hub
 # service host; no VS Code needed. Run locally, or over ssh:
 #
-#   irm https://github.com/mann1x/cline/releases/latest/download/install.ps1 | iex
-#   ssh host "powershell -NoProfile -Command \"& ([scriptblock]::Create((irm https://github.com/mann1x/cline/releases/latest/download/install.ps1))) -Service\""
+#   irm https://raw.githubusercontent.com/mann1x/cline/main/scripts/install.ps1 | iex
+#   ssh host "powershell -NoProfile -Command \"& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mann1x/cline/main/scripts/install.ps1))) -Service\""
 #
 # -Version V      a release (default: the latest)
 # -Archive PATH   install this cerebriline-cli-win32-<arch>.tar.gz instead of downloading

@@ -2,8 +2,8 @@
 # Cerebriline standalone installer (Linux, macOS): the CLI and its hub, no
 # VS Code needed. Run locally or over ssh:
 #
-#   curl -fsSL https://github.com/mann1x/cline/releases/latest/download/install.sh | sh
-#   ssh host 'curl -fsSL https://github.com/mann1x/cline/releases/latest/download/install.sh | sh -s -- --service'
+#   curl -fsSL https://raw.githubusercontent.com/mann1x/cline/main/scripts/install.sh | sh
+#   ssh host 'curl -fsSL https://raw.githubusercontent.com/mann1x/cline/main/scripts/install.sh | sh -s -- --service'
 #
 # Options:
 #   --version V      a release (default: the latest)
