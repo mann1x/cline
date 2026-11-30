@@ -23,6 +23,7 @@ import {
 } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
+import { stageUnixRuntime, unixServiceBackend } from "./hub-service-unix";
 
 export const HUB_SERVICE_NAME = "CerebrilineHub";
 export const HUB_SERVICE_HOST_EXE = "cerebriline-hub-service.exe";
@@ -73,13 +74,20 @@ export interface HubServicePaths {
 export function resolveHubServicePaths(
 	dataDir: string,
 	version: string,
+	platform: NodeJS.Platform = process.platform,
 ): HubServicePaths {
 	const serviceDir = join(dataDir, "hub", "service");
 	return {
 		serviceDir,
 		hostPath: join(serviceDir, HUB_SERVICE_HOST_EXE),
 		configPath: join(serviceDir, "service.json"),
-		runtimePath: join(dataDir, "hub", "runtime", version, "cline.exe"),
+		runtimePath: join(
+			dataDir,
+			"hub",
+			"runtime",
+			version,
+			platform === "win32" ? "cline.exe" : "cline",
+		),
 	};
 }
 
@@ -224,14 +232,40 @@ async function hostCommand(hostPath: string, verb: string): Promise<string> {
 function requireWindows(): void {
 	if (process.platform !== "win32") {
 		throw new Error(
-			"The hub service is Windows-only so far; the systemd unit and the macOS LaunchDaemon come next.",
+			`The hub service runs on Windows, Linux (systemd) and macOS (launchd), not on ${process.platform}.`,
 		);
 	}
+}
+
+/** Linux and macOS: stage the CLI, write service.json, then the unit. */
+async function installUnixHubService(
+	input: HubServiceInstallInput,
+	backend: NonNullable<ReturnType<typeof unixServiceBackend>>,
+): Promise<void> {
+	const paths = resolveHubServicePaths(input.dataDir, input.version);
+	await backend.control("stop", paths.configPath).catch(() => undefined);
+	if (await input.stopDetachedHub()) {
+		input.log("Stopped the hub that was running outside the service.");
+	}
+	stageUnixRuntime(input.cliPath, paths.runtimePath);
+	const config = buildHubServiceConfig({
+		user: userInfo().username,
+		runtimePath: paths.runtimePath,
+		cwd: input.cwd ?? homedir(),
+		env: process.env,
+	});
+	mkdirSync(paths.serviceDir, { recursive: true });
+	writeFileSync(paths.configPath, `${JSON.stringify(config, null, "\t")}\n`);
+	await backend.install(input, config, paths);
 }
 
 export async function installHubService(
 	input: HubServiceInstallInput,
 ): Promise<void> {
+	const unix = unixServiceBackend();
+	if (unix) {
+		return await installUnixHubService(input, unix);
+	}
 	requireWindows();
 	const paths = resolveHubServicePaths(input.dataDir, input.version);
 	const hostSource =
@@ -306,6 +340,10 @@ async function stopServiceByName(): Promise<void> {
 }
 
 export async function uninstallHubService(dataDir: string): Promise<string> {
+	const unix = unixServiceBackend();
+	if (unix) {
+		return await unix.uninstall(resolveHubServicePaths(dataDir, "").configPath);
+	}
 	requireWindows();
 	const hostPath = resolveHubServicePaths(dataDir, "").hostPath;
 	if (!existsSync(hostPath)) {
@@ -326,6 +364,13 @@ export async function controlHubService(
 	dataDir: string,
 	verb: "start" | "stop" | "status",
 ): Promise<string> {
+	const unix = unixServiceBackend();
+	if (unix) {
+		return await unix.control(
+			verb,
+			resolveHubServicePaths(dataDir, "").configPath,
+		);
+	}
 	requireWindows();
 	const hostPath = resolveHubServicePaths(dataDir, "").hostPath;
 	if (!existsSync(hostPath)) {
@@ -412,6 +457,10 @@ function scPath(): string {
 export async function describeHubService(
 	dataDir: string,
 ): Promise<HubServiceDescription> {
+	const unix = unixServiceBackend();
+	if (unix) {
+		return await unix.describe(resolveHubServicePaths(dataDir, "").serviceDir);
+	}
 	requireWindows();
 	const query = await run(scPath(), ["query", HUB_SERVICE_NAME]);
 	// 1060: the service does not exist.
@@ -440,6 +489,10 @@ export async function describeHubService(
 
 /** Start at boot (delayed) or only when asked; asks for administrator rights. */
 export async function setHubServiceAutostart(on: boolean): Promise<string> {
+	const unix = unixServiceBackend();
+	if (unix) {
+		return await unix.setAutostart(on);
+	}
 	requireWindows();
 	const result = await powershell(
 		elevatedHostScript(scPath(), [

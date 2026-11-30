@@ -334,9 +334,14 @@ export function createHubCommand(
 		.exitOverride();
 	service
 		.command("install")
-		.description("Register the service (asks once for administrator rights)")
-		.option("--auto", "Start at boot, before anyone logs on")
-		.option("--host <path>", "The service host executable to stage")
+		.description(
+			"Register the service: Windows asks once for administrator rights; Linux writes a systemd user unit, macOS a LaunchAgent",
+		)
+		.option(
+			"--auto",
+			"Start at boot, before anyone logs on (Windows; Linux through lingering)",
+		)
+		.option("--host <path>", "The service host executable to stage (Windows)")
 		.option("--cwd <path>", "The hub's working folder (default: your home)")
 		.action(
 			action(async (opts: { auto?: boolean; host?: string; cwd?: string }) => {
@@ -360,7 +365,7 @@ export function createHubCommand(
 		);
 	service
 		.command("uninstall")
-		.description("Remove the service (asks once for administrator rights)")
+		.description("Remove the service (Windows asks for administrator rights)")
 		.action(
 			action(async () => {
 				io.writeln(await uninstallHubService(resolveClineDataDir()));
@@ -406,7 +411,7 @@ export function createHubCommand(
 	service
 		.command("autostart <on|off>")
 		.description(
-			"Start the service at boot, or only when asked (asks for administrator rights)",
+			"Start the service at boot, or only when asked (Windows asks for administrator rights; Linux uses lingering)",
 		)
 		.action(
 			action(async (value: string) => {

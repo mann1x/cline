@@ -10,10 +10,18 @@ import {
 } from "./hub-service";
 
 describe("hub service", () => {
+	it("stages a plain cline off Windows", () => {
+		expect(
+			resolveHubServicePaths("/home/m/.cerebriline/data", "3.0.71", "linux")
+				.runtimePath,
+		).toBe("/home/m/.cerebriline/data/hub/runtime/3.0.71/cline");
+	});
+
 	it("stages under the data directory, the runtime per version", () => {
 		const paths = resolveHubServicePaths(
 			"C:\\Users\\m\\.cerebriline\\data",
 			"3.0.71",
+			"win32",
 		);
 		expect(paths.hostPath).toMatch(
 			/hub[\\/]service[\\/]cerebriline-hub-service\.exe$/,
