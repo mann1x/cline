@@ -8,6 +8,7 @@ import {
 	CONNECTOR_APPROVE_ACTION,
 	CONNECTOR_DENY_ACTION,
 	connectorApprovalTag,
+	escapeCardText,
 	handleConnectorAnswerAction,
 	handleConnectorApprovalAction,
 	handleConnectorUserTurn,
@@ -2272,6 +2273,12 @@ describe("questions (ask_question)", () => {
 		expect(edit).toHaveBeenCalledWith({
 			raw: "❓ Which file?\n\n1. hello.txt\n2. world.txt\n\n✅ Answered: hello.txt",
 		});
+	});
+
+	it("escapes a card's text, which goes through markdown", () => {
+		expect(escapeCardText("1. # Large Header\nfile_path *x*")).toBe(
+			"1. \\# Large Header\nfile\\_path \\*x\\*",
+		);
 	});
 
 	it("edits the approval card into its outcome", async () => {

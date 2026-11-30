@@ -1473,6 +1473,16 @@ export function connectorApprovalTag(approvalId: string): string {
 }
 
 /**
+ * A card's text goes through the platform's markdown conversion, unlike a
+ * raw text post: an option `# Large Header` rendered as a heading without its
+ * `#`, and a tool's JSON input can carry `_` and `*`. Escaped, it shows as
+ * written.
+ */
+export function escapeCardText(text: string): string {
+	return text.replace(/[\\`*_[\]#>~|]/g, "\\$&");
+}
+
+/**
  * The card a pending approval or question was posted as, keyed by the pending
  * entry itself. Answering edits the card into its outcome: the buttons go
  * (Telegram drops the keyboard on a text edit) and the chat keeps one message
@@ -1526,7 +1536,7 @@ export async function postConnectorApprovalPrompt<
 			const message = await thread.post(
 				Card({
 					children: [
-						CardText(prompt),
+						CardText(escapeCardText(prompt)),
 						Actions([
 							Button({
 								id: CONNECTOR_APPROVE_ACTION,
@@ -1685,7 +1695,7 @@ export async function postConnectorQuestion<
 			const message = await thread.post(
 				Card({
 					children: [
-						CardText(prompt),
+						CardText(escapeCardText(prompt)),
 						// Each Actions block is a keyboard row.
 						...connectorOptionRows(question.options).map((row) =>
 							Actions(

@@ -181,13 +181,23 @@ describe("connector approvals", () => {
 	});
 
 	it("asks for every tool, approves every tool, or keeps only the readers", () => {
-		expect(connectorToolPolicies("ask")).toEqual({
-			"*": { autoApprove: false },
-			ask_question: { autoApprove: true },
-			task_plan: { autoApprove: true },
-			task_update: { autoApprove: true },
-			task_progress: { autoApprove: true },
-		});
+		const ask = connectorToolPolicies("ask");
+		expect(ask["*"]).toEqual({ autoApprove: false });
+		for (const tool of [
+			"read_files",
+			"list_files",
+			"check_file",
+			"ask_question",
+			"task_plan",
+		]) {
+			expect(ask[tool]).toEqual({ autoApprove: true });
+		}
+		// Writers ask; nothing is disabled.
+		expect(ask.editor).toBeUndefined();
+		expect(ask.run_commands).toBeUndefined();
+		expect(Object.values(ask).some((policy) => policy.enabled === false)).toBe(
+			false,
+		);
 		expect(connectorToolPolicies("auto")).toEqual({
 			"*": { autoApprove: true },
 		});
