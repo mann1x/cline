@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { connectorToolPolicies } from "./session-profile";
 
 const {
 	mockGetLastUsedProviderSettings,
@@ -360,10 +361,12 @@ describe("buildThreadStartRequest", () => {
 		const ask = { ...base, toolPolicies: { "*": { autoApprove: false } } };
 		// A question is never held for approval (pandorum, 2026-11-29: the
 		// thread's policies dropped the ask_question exception).
-		expect(buildThreadStartRequest(ask, {}).toolPolicies).toEqual({
-			"*": { autoApprove: false },
-			ask_question: { autoApprove: true },
-		});
+		expect(buildThreadStartRequest(ask, {}).toolPolicies).toEqual(
+			connectorToolPolicies("ask"),
+		);
+		expect(buildThreadStartRequest(ask, {}).toolPolicies?.ask_question).toEqual(
+			{ autoApprove: true },
+		);
 		expect(
 			buildThreadStartRequest(ask, { autoApproveTools: true }).toolPolicies,
 		).toEqual({ "*": { autoApprove: true } });

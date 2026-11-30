@@ -59,10 +59,19 @@ export const READ_ONLY_CONNECTOR_TOOLS: readonly string[] = [
 	"submit_and_exit",
 ];
 
+/** Tools that run without asking in `ask` mode: they touch no workspace file. */
+export const ASK_MODE_UNASKED_TOOLS: readonly string[] = [
+	"ask_question",
+	"task_plan",
+	"task_update",
+	"task_progress",
+];
+
 /**
  * The tool policies a connector session starts with.
  *
- * - `ask`: every tool asks (but ask_question); the chat answers Y or N.
+ * - `ask`: every tool asks (but the question and the task board); the chat
+ *   answers Y or N.
  * - `auto`: every tool runs, as a VS Code window with auto-approve on.
  * - `read-only`: the readers run without asking, every other tool is off.
  */
@@ -73,9 +82,16 @@ export function connectorToolPolicies(
 		return { "*": { autoApprove: true } };
 	}
 	if (approvals === "ask") {
-		// A question to the user changes nothing; approving it first would
-		// only ask twice.
-		return { "*": { autoApprove: false }, ask_question: { autoApprove: true } };
+		// A question to the user and the session's own task board change
+		// nothing in the workspace; approving them first only asks twice.
+		const policies: Record<
+			string,
+			{ enabled?: boolean; autoApprove?: boolean }
+		> = { "*": { autoApprove: false } };
+		for (const tool of ASK_MODE_UNASKED_TOOLS) {
+			policies[tool] = { autoApprove: true };
+		}
+		return policies;
 	}
 	const policies: Record<string, { enabled?: boolean; autoApprove?: boolean }> =
 		{ "*": { enabled: false, autoApprove: false } };

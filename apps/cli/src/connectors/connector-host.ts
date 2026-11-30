@@ -1473,10 +1473,48 @@ export function connectorApprovalTag(approvalId: string): string {
 }
 
 /**
+ * The card a pending approval or question was posted as, keyed by the pending
+ * entry itself. Answering edits the card into its outcome: the buttons go
+ * (Telegram drops the keyboard on a text edit) and the chat keeps one message
+ * per decision instead of two.
+ */
+const connectorCards = new WeakMap<
+	object,
+	{ message: SentMessage; prompt: string }
+>();
+
+/**
+ * Shows how a prompt was answered: its card edited to the prompt (less the
+ * "reply …" line) and the outcome, or the outcome as a message of its own
+ * when there is no card or the edit fails.
+ */
+async function settleConnectorPrompt<TState extends ConnectorThreadState>(
+	thread: Thread<TState>,
+	transport: string,
+	pending: object,
+	outcome: string,
+): Promise<void> {
+	const card = connectorCards.get(pending);
+	connectorCards.delete(pending);
+	if (card) {
+		const kept = card.prompt.split("\n").slice(0, -1).join("\n").trimEnd();
+		try {
+			await editConnectorText(card.message, transport, `${kept}\n\n${outcome}`);
+			return;
+		} catch {
+			// Posted below instead.
+		}
+	}
+	await postConnectorText(thread, transport, outcome);
+}
+
+/**
  * The approval prompt: Approve and Deny buttons where the platform has them,
  * the text prompt (reply Y or N) everywhere and as the fallback.
  */
-async function postConnectorApprovalPrompt<TState extends ConnectorThreadState>(
+export async function postConnectorApprovalPrompt<
+	TState extends ConnectorThreadState,
+>(
 	thread: Thread<TState>,
 	transport: string,
 	approval: PendingConnectorApproval,
@@ -1485,7 +1523,7 @@ async function postConnectorApprovalPrompt<TState extends ConnectorThreadState>(
 	if (BUTTON_TRANSPORTS.has(transport)) {
 		const tag = connectorApprovalTag(approval.approvalId);
 		try {
-			await thread.post(
+			const message = await thread.post(
 				Card({
 					children: [
 						CardText(prompt),
@@ -1506,6 +1544,9 @@ async function postConnectorApprovalPrompt<TState extends ConnectorThreadState>(
 					],
 				}),
 			);
+			if (message) {
+				connectorCards.set(approval, { message, prompt });
+			}
 			return;
 		} catch {
 			// The text prompt below still works.
@@ -1559,12 +1600,13 @@ export async function handleConnectorApprovalAction<
 		reason: approved ? undefined : "Denied from the chat",
 		responderClientId: input.clientId,
 	});
-	await postConnectorText(
+	await settleConnectorPrompt(
 		input.thread,
 		input.transport,
+		pending,
 		approved
-			? `Approved "${pending.toolName}".`
-			: `Denied "${pending.toolName}".`,
+			? `✅ Approved "${pending.toolName}"`
+			: `⛔ Denied "${pending.toolName}"`,
 	);
 }
 
@@ -1615,12 +1657,13 @@ export async function maybeHandleConnectorApprovalReply<
 		reason: decision.reason,
 		responderClientId: input.clientId,
 	});
-	await postConnectorText(
+	await settleConnectorPrompt(
 		input.thread,
 		input.transport ?? "",
+		pending,
 		decision.approved
-			? `Approved "${pending.toolName}".`
-			: `Denied "${pending.toolName}".`,
+			? `✅ Approved "${pending.toolName}"`
+			: `⛔ Denied "${pending.toolName}"`,
 	);
 	return true;
 }
@@ -1629,7 +1672,9 @@ export async function maybeHandleConnectorApprovalReply<
  * The question: its options as buttons where the platform has them, numbered
  * in text everywhere and as the fallback. A question without options is text.
  */
-async function postConnectorQuestion<TState extends ConnectorThreadState>(
+export async function postConnectorQuestion<
+	TState extends ConnectorThreadState,
+>(
 	thread: Thread<TState>,
 	transport: string,
 	question: PendingConnectorQuestion,
@@ -1637,7 +1682,7 @@ async function postConnectorQuestion<TState extends ConnectorThreadState>(
 	const prompt = formatConnectorQuestion(question);
 	if (BUTTON_TRANSPORTS.has(transport) && question.options.length > 0) {
 		try {
-			await thread.post(
+			const message = await thread.post(
 				Card({
 					children: [
 						CardText(prompt),
@@ -1657,6 +1702,9 @@ async function postConnectorQuestion<TState extends ConnectorThreadState>(
 					],
 				}),
 			);
+			if (message) {
+				connectorCards.set(question, { message, prompt });
+			}
 			return;
 		} catch {
 			// The text form below still works.
@@ -1682,10 +1730,11 @@ async function answerConnectorQuestion<
 		ok: true,
 		payload: { result: input.answer },
 	});
-	await postConnectorText(
+	await settleConnectorPrompt(
 		input.thread,
 		input.transport,
-		`Answered: ${input.answer}`,
+		input.question,
+		`✅ Answered: ${input.answer}`,
 	);
 }
 

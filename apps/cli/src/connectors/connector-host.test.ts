@@ -13,6 +13,8 @@ import {
 	handleConnectorUserTurn,
 	maybeHandleConnectorApprovalReply,
 	maybeHandleConnectorQuestionReply,
+	postConnectorApprovalPrompt,
+	postConnectorQuestion,
 } from "./connector-host";
 
 vi.mock("./hooks", () => ({
@@ -2163,7 +2165,7 @@ describe("approval buttons", () => {
 			}),
 		);
 		expect(pendingApprovals.size).toBe(0);
-		expect(posts).toEqual([{ raw: 'Approved "editor".' }]);
+		expect(posts).toEqual([{ raw: '✅ Approved "editor"' }]);
 		// Pressed again: nothing is pending any more.
 		await press(CONNECTOR_DENY_ACTION, tag);
 		expect(respondToolApproval).toHaveBeenCalledTimes(1);
@@ -2242,7 +2244,72 @@ describe("questions (ask_question)", () => {
 			payload: { result: "world.txt" },
 		});
 		expect(pendingQuestions.size).toBe(0);
-		expect(posts).toEqual([{ raw: "Answered: world.txt" }]);
+		expect(posts).toEqual([{ raw: "✅ Answered: world.txt" }]);
+	});
+
+	it("edits the question card into its answer, dropping the buttons", async () => {
+		const { posts, client, pendingQuestions } = setup();
+		const edit = vi.fn(async () => ({}) as never);
+		const thread = {
+			id: "thread-1",
+			post: async (message: unknown) => {
+				posts.push(message);
+				return { edit } as never;
+			},
+		};
+		const pending = { ...question };
+		pendingQuestions.set("thread-1", pending);
+		await postConnectorQuestion(thread as never, "telegram", pending);
+		await handleConnectorAnswerAction({
+			thread: thread as never,
+			value: connectorAnswerValue(question.requestId, 0),
+			authorized: true,
+			client,
+			pendingQuestions,
+			transport: "telegram",
+		});
+		expect(posts).toHaveLength(1);
+		expect(edit).toHaveBeenCalledWith({
+			raw: "❓ Which file?\n\n1. hello.txt\n2. world.txt\n\n✅ Answered: hello.txt",
+		});
+	});
+
+	it("edits the approval card into its outcome", async () => {
+		const posts: unknown[] = [];
+		const edit = vi.fn(async () => ({}) as never);
+		const thread = {
+			id: "thread-1",
+			post: async (message: unknown) => {
+				posts.push(message);
+				return { edit } as never;
+			},
+		};
+		const approval = {
+			approvalId: "approval-0123456789abcdef",
+			sessionId: "session-1",
+			toolCallId: "call-1",
+			toolName: "editor",
+		};
+		const pendingApprovals = new Map([["thread-1", approval]]);
+		await postConnectorApprovalPrompt(
+			thread as never,
+			"telegram",
+			approval as never,
+		);
+		await handleConnectorApprovalAction({
+			thread: thread as never,
+			actionId: CONNECTOR_DENY_ACTION,
+			value: connectorApprovalTag(approval.approvalId),
+			authorized: true,
+			client: { respondToolApproval: vi.fn(async () => undefined) } as never,
+			clientId: "client-1",
+			pendingApprovals: pendingApprovals as never,
+			transport: "telegram",
+		});
+		expect(posts).toHaveLength(1);
+		expect(edit).toHaveBeenCalledWith({
+			raw: 'Approval required for "editor"\nRequest: editor\n\n⛔ Denied "editor"',
+		});
 	});
 
 	it("refuses a stale button and an unauthorized press", async () => {

@@ -184,6 +184,9 @@ describe("connector approvals", () => {
 		expect(connectorToolPolicies("ask")).toEqual({
 			"*": { autoApprove: false },
 			ask_question: { autoApprove: true },
+			task_plan: { autoApprove: true },
+			task_update: { autoApprove: true },
+			task_progress: { autoApprove: true },
 		});
 		expect(connectorToolPolicies("auto")).toEqual({
 			"*": { autoApprove: true },
