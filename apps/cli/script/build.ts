@@ -354,6 +354,27 @@ for (const item of targets) {
 
 	// The skills that ship with the product, next to the binary: core looks
 	// for `bundled-skills` beside the executable (resolveBundledSkillsDirectory).
+	// The Windows service host, beside cline.exe, where `cline hub service
+	// install` looks for it (PLAN-messaging-gateway). Built and committed by
+	// .github/workflows/hub-service-binary.yml; absent, the install asks for
+	// --host.
+	if (item.os === "win32") {
+		const hostSrc = join(
+			rootDir,
+			"apps/vscode/assets/hub-service/cerebriline-hub-service.exe",
+		);
+		if (existsSync(hostSrc)) {
+			cpSync(
+				hostSrc,
+				join(cliDir, `dist/${dirName}/bin/cerebriline-hub-service.exe`),
+			);
+		} else {
+			console.warn(
+				`  no hub service host at ${hostSrc}; the package goes without it`,
+			);
+		}
+	}
+
 	const bundledSkillsSrc = join(rootDir, "sdk/packages/core/assets/skills");
 	if (existsSync(bundledSkillsSrc)) {
 		cpSync(bundledSkillsSrc, join(cliDir, `dist/${dirName}/bundled-skills`), {

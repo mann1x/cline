@@ -2,9 +2,12 @@ name: hub-service-binary
 
 # Builds and tests the Windows service host for the hub
 # (service/cerebriline-hub-service, PLAN-messaging-gateway "Windows: the
-# CerebrilineHub service") on a native runner and keeps the exe as an
-# artifact. It is not committed into the extension's assets until the
-# extension installs the service.
+# CerebrilineHub service") on a native runner and commits the exe into
+# apps/vscode/assets/hub-service/, as sandbox-binaries.yml does for the
+# sandbox launchers. The Windows CLI package carries it beside cline.exe
+# (apps/cli/script/build.ts), where `cline hub service install` finds it.
+# The commit touches apps/vscode/assets/** only, outside this workflow's
+# trigger, so it never re-triggers itself.
 
 on:
     push:
@@ -14,6 +17,10 @@ on:
             - "service/cerebriline-hub-service/**"
             - ".github/workflows/hub-service-binary.yml"
     workflow_dispatch:
+
+concurrency:
+    group: hub-service-binary
+    cancel-in-progress: false
 
 permissions:
     contents: read
@@ -37,3 +44,35 @@ jobs:
                   path: service/cerebriline-hub-service/target/release/cerebriline-hub-service.exe
                   if-no-files-found: error
                   retention-days: 30
+
+    commit:
+        needs: [windows]
+        runs-on: ubuntu-latest
+        name: Commit the refreshed host
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/download-artifact@v4
+              with:
+                  name: cerebriline-hub-service
+                  path: incoming
+            - name: Stage into assets/hub-service
+              run: |
+                  set -euo pipefail
+                  mkdir -p apps/vscode/assets/hub-service
+                  cp incoming/cerebriline-hub-service.exe apps/vscode/assets/hub-service/
+                  rm -rf incoming
+            - name: Commit if the bytes changed
+              run: |
+                  set -euo pipefail
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                  git add apps/vscode/assets/hub-service
+                  if git diff --cached --quiet; then
+                      echo "hub service host unchanged; nothing to commit"
+                      exit 0
+                  fi
+                  git commit -m "assets: refresh the hub service host from CI [skip ci]" \
+                             -m "Built by .github/workflows/hub-service-binary.yml from ${GITHUB_SHA}."
+                  git push
