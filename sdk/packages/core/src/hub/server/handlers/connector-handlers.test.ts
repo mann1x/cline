@@ -476,6 +476,20 @@ describe("connector hub handlers", () => {
 });
 
 describe("supervised connector hub commands", () => {
+	const savedDataDir = process.env.CLINE_DATA_DIR;
+	const roots: string[] = [];
+	function useTempDataDir(): string {
+		const root = mkdtempSync(join(tmpdir(), "hub-supervised-"));
+		roots.push(root);
+		process.env.CLINE_DATA_DIR = root;
+		return root;
+	}
+	afterEach(() => {
+		process.env.CLINE_DATA_DIR = savedDataDir;
+		for (const root of roots.splice(0)) {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
 	afterEach(() => {
 		setActiveConnectorSupervisor(undefined);
 		vi.clearAllMocks();
@@ -576,12 +590,53 @@ describe("supervised connector hub commands", () => {
 			connectorCommand("connector.start", {
 				channel: "slack",
 				instanceId: "cline-slack",
-				args: [],
+				args: ["--bot-token", "xoxb"],
 				restart: true,
 			}),
 		);
 
 		expect((started[0] as { restart: boolean }).restart).toBe(true);
+	});
+
+	it("restarts with the saved connection's arguments when none are given", async () => {
+		useTempDataDir();
+		const { started } = useSupervisor();
+		withConnectorStore((store) =>
+			store.recordConnected("telegram", "cline_bot", [
+				"--allowed-user-id",
+				"1,2",
+			]),
+		);
+
+		const reply = await handleConnectorCommand(
+			createHubContext(),
+			connectorCommand("connector.start", {
+				channel: "telegram",
+				instanceId: "cline_bot",
+				restart: true,
+			}),
+		);
+
+		expect(reply.ok).toBe(true);
+		expect((started[0] as { args: string[] }).args).toEqual([
+			"--allowed-user-id",
+			"1,2",
+		]);
+	});
+
+	it("refuses an argument-less start with no saved connection", async () => {
+		useTempDataDir();
+		useSupervisor();
+
+		const reply = await handleConnectorCommand(
+			createHubContext(),
+			connectorCommand("connector.start", {
+				channel: "telegram",
+				instanceId: "nobody",
+			}),
+		);
+
+		expect(reply.ok).toBe(false);
 	});
 
 	it("stops a connector and disables autostart by default", async () => {

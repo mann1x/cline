@@ -17,7 +17,9 @@ import { resolveCliLaunchSpec } from "../utils/internal-launch";
 import { createDashboardCommand } from "./dashboard-command";
 import {
 	controlHubService,
+	describeHubService,
 	installHubService,
+	setHubServiceAutostart,
 	uninstallHubService,
 } from "./hub-service";
 
@@ -329,7 +331,7 @@ export function createHubCommand(
 				io.writeln(await uninstallHubService(resolveClineDataDir()));
 			}),
 		);
-	for (const verb of ["start", "stop", "status"] as const) {
+	for (const verb of ["start", "stop"] as const) {
 		service
 			.command(verb)
 			.description(`${verb[0]?.toUpperCase()}${verb.slice(1)} the service`)
@@ -339,6 +341,46 @@ export function createHubCommand(
 				}),
 			);
 	}
+	service
+		.command("restart")
+		.description("Stop the service (draining the hub), then start it")
+		.action(
+			action(async () => {
+				const dataDir = resolveClineDataDir();
+				io.writeln(await controlHubService(dataDir, "stop"));
+				io.writeln(await controlHubService(dataDir, "start"));
+			}),
+		);
+	service
+		.command("status")
+		.description("Show the service's state")
+		.option(
+			"--json",
+			"Installed, state, start type, last exit and log tail as JSON",
+		)
+		.action(
+			action(async (opts: { json?: boolean }) => {
+				const dataDir = resolveClineDataDir();
+				if (opts.json) {
+					io.writeln(JSON.stringify(await describeHubService(dataDir)));
+					return;
+				}
+				io.writeln(await controlHubService(dataDir, "status"));
+			}),
+		);
+	service
+		.command("autostart <on|off>")
+		.description(
+			"Start the service at boot, or only when asked (asks for administrator rights)",
+		)
+		.action(
+			action(async (value: string) => {
+				if (value !== "on" && value !== "off") {
+					throw new Error("autostart takes on or off");
+				}
+				io.writeln(await setHubServiceAutostart(value === "on"));
+			}),
+		);
 	hub.addCommand(service);
 
 	hub.addCommand(

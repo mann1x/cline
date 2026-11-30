@@ -278,7 +278,9 @@ export class ConnectorSupervisor {
 			argsKnown: true,
 			origin: "spawned",
 			state: "running",
-			restarts: existing?.restarts ?? 0,
+			// A start someone asked for is a fresh try: after the supervisor
+			// gave up, carrying the count over left one failure to give up again.
+			restarts: 0,
 		};
 		this.entries.set(key, entry);
 		this.spawnEntry(entry);

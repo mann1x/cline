@@ -6,12 +6,14 @@ import Section from "../Section"
 
 /**
  * Messaging: talk with Cerebriline from Telegram (and the other platforms the
- * hub serves). The settings live in the hub, so every window, the CLI and the
- * chat see the same ones; the bots run in the hub, and with the background
- * service they keep running with no window open, from boot if asked.
+ * hub serves). Two things are managed here, each with its own status light:
  *
- * Turning messaging on downloads the CLI built for this release (the bots are
- * `cline connect` processes), checked against the release's SHA-256 list.
+ * - the hub, which runs the bots (as a Windows service when installed, so it
+ *   keeps running with no window open, from boot if asked);
+ * - each bot, started, restarted and stopped by the hub.
+ *
+ * The settings live in the hub, so every window, the CLI and the chat see the
+ * same ones. Turning messaging on downloads the CLI built for this release.
  */
 
 interface FieldDef {
@@ -58,14 +60,44 @@ interface Active {
 	startedAt?: string
 }
 
+interface Supervised {
+	channel: string
+	instanceId: string
+	state: "running" | "backoff" | "failed" | "stopped"
+	restarts: number
+	lastExitCode?: number
+	lastError?: string
+}
+
+interface ServiceInfo {
+	installed: boolean
+	state: "running" | "stopped" | "starting" | "stopping" | "paused" | "unknown"
+	startType?: "auto" | "manual" | "disabled"
+	exitCode?: number
+	serviceExitCode?: number
+	log?: string
+	logTail?: string[]
+}
+
 interface Status {
 	ok: boolean
 	error?: string
 	message?: string
 	cli?: { executable: string }
-	hub?: { url: string }
+	hub?: { url: string; status?: { draining?: boolean; activeRpcTurns?: number; pendingRuns?: number; idle?: boolean } }
 	channels?: { available: Channel[]; configured: Configured[]; active: Active[]; connections?: Configured[] }
-	service?: string
+	supervised?: Supervised[]
+	service?: ServiceInfo
+}
+
+type Tone = "green" | "blue" | "orange" | "red" | "gray"
+
+const TONE_COLOR: Record<Tone, string> = {
+	green: "var(--vscode-testing-iconPassed, #3fb950)",
+	blue: "var(--vscode-charts-blue, #3794ff)",
+	orange: "var(--vscode-charts-orange, #d18616)",
+	red: "var(--vscode-testing-iconFailed, #f14c4c)",
+	gray: "var(--vscode-disabledForeground, #8b8b8b)",
 }
 
 async function call(action: Record<string, unknown>): Promise<Status> {
@@ -73,16 +105,88 @@ async function call(action: Record<string, unknown>): Promise<Status> {
 	return JSON.parse(response.value) as Status
 }
 
+/** A coloured light and a one-line state, for the hub and for each bot. */
+const StatusLine = ({ tone, label, detail }: { tone: Tone; label: string; detail?: string }) => (
+	<div className="flex items-center gap-2 text-sm" role="status">
+		<span
+			aria-hidden="true"
+			className={`inline-block w-2.5 h-2.5 rounded-full shrink-0 ${tone === "blue" || tone === "orange" ? "animate-pulse" : ""}`}
+			style={{ background: TONE_COLOR[tone] }}
+		/>
+		<span className="font-medium">{label}</span>
+		{detail && <span className="text-xs text-[var(--vscode-descriptionForeground)] truncate">{detail}</span>}
+	</div>
+)
+
+function hubState(status: Status | undefined): { tone: Tone; label: string; detail?: string } {
+	const service = status?.service
+	const hub = status?.hub
+	const busy = hub?.status && hub.status.idle === false
+	const work = hub?.status
+		? `${hub.status.activeRpcTurns ?? 0} turn(s) running, ${hub.status.pendingRuns ?? 0} queued`
+		: undefined
+	if (service?.state === "starting" || service?.state === "stopping") {
+		return { tone: "orange", label: service.state === "starting" ? "Starting" : "Stopping" }
+	}
+	if (hub?.status?.draining) {
+		return { tone: "orange", label: "Finishing its work before stopping" }
+	}
+	if (hub) {
+		const how =
+			service?.installed && service.state === "running" ? "as a Windows service" : "in the background, not as a service"
+		return busy
+			? { tone: "blue", label: "Working", detail: `${work} · ${how}` }
+			: { tone: "green", label: "Running", detail: how }
+	}
+	if (service?.installed && service.state === "running") {
+		return { tone: "red", label: "The service runs but the hub does not answer", detail: service.log }
+	}
+	if (service?.installed && ((service.exitCode ?? 0) !== 0 || (service.serviceExitCode ?? 0) !== 0)) {
+		return {
+			tone: "red",
+			label: "Stopped after an error",
+			detail: `exit ${service.serviceExitCode || service.exitCode} · ${service.logTail?.at(-1) ?? ""}`,
+		}
+	}
+	return { tone: "gray", label: "Not running" }
+}
+
+function botState(
+	channel: Channel,
+	saved: Configured | undefined,
+	running: Active[],
+	supervised: Supervised | undefined,
+): { tone: Tone; label: string; detail?: string } {
+	if (supervised?.state === "backoff") {
+		return { tone: "orange", label: "Restarting", detail: `attempt ${supervised.restarts}` }
+	}
+	if (supervised?.state === "failed") {
+		return {
+			tone: "red",
+			label: "Stopped after failing to start",
+			detail:
+				supervised.lastError ?? (supervised.lastExitCode !== undefined ? `exit ${supervised.lastExitCode}` : undefined),
+		}
+	}
+	if (running.length > 0) {
+		const names = running.map((entry) => (entry.botUsername ? `@${entry.botUsername}` : entry.instanceId)).join(", ")
+		return { tone: "green", label: "Running", detail: names }
+	}
+	return saved ? { tone: "gray", label: "Stopped" } : { tone: "gray", label: `${channel.name} is not set up` }
+}
+
 const ChannelCard = ({
 	channel,
 	configured,
 	active,
+	supervised,
 	busy,
 	run,
 }: {
 	channel: Channel
 	configured?: Configured
 	active: Active[]
+	supervised: Supervised[]
 	busy: boolean
 	run: (action: Record<string, unknown>) => void
 }) => {
@@ -96,20 +200,18 @@ const ChannelCard = ({
 	}, [configured])
 
 	const running = active.filter((entry) => entry.type === channel.id)
+	const watched = supervised.find((entry) => entry.channel === channel.id)
+	const state = botState(channel, configured, running, watched)
+	const instanceId = running[0]?.instanceId ?? watched?.instanceId ?? configured?.instanceId
+	const isUp = running.length > 0 || watched?.state === "backoff"
 	const value = (field: FieldDef) => values[field.flag] ?? (field.secret ? "" : (field.initialValue ?? ""))
 
 	return (
 		<div className="border border-[var(--vscode-panel-border)] rounded-sm p-3 mb-3 flex flex-col gap-2">
 			<div className="flex items-baseline justify-between gap-2">
 				<span className="font-semibold">{channel.name}</span>
-				<span className="text-xs text-[var(--vscode-descriptionForeground)]">
-					{running.length > 0
-						? running.map((entry) => `running${entry.botUsername ? ` as @${entry.botUsername}` : ""}`).join(", ")
-						: configured
-							? "saved, not running"
-							: "not set up"}
-				</span>
 			</div>
+			<StatusLine {...state} />
 			<p className="text-xs text-[var(--vscode-descriptionForeground)] m-0">{channel.hint}</p>
 			{channel.fields.map((field) =>
 				field.options ? (
@@ -191,32 +293,111 @@ const ChannelCard = ({
 					}>
 					Save
 				</VSCodeButton>
-				{running.length === 0 ? (
+				{isUp && instanceId ? (
+					<>
+						<VSCodeButton
+							appearance="secondary"
+							disabled={busy}
+							onClick={() => run({ op: "restart", channel: channel.id, instanceId })}>
+							Restart bot
+						</VSCodeButton>
+						<VSCodeButton
+							appearance="secondary"
+							disabled={busy}
+							onClick={() => run({ op: "stop", channel: channel.id, instanceId })}>
+							Stop bot
+						</VSCodeButton>
+					</>
+				) : (
 					<VSCodeButton
 						appearance="secondary"
 						disabled={busy || !configured}
-						onClick={() => run({ op: "start", channel: channel.id, instanceId: configured?.instanceId })}>
-						Start
+						onClick={() =>
+							watched?.state === "failed" && instanceId
+								? run({ op: "restart", channel: channel.id, instanceId })
+								: run({ op: "start", channel: channel.id, instanceId: configured?.instanceId })
+						}>
+						Start bot
 					</VSCodeButton>
-				) : (
-					running.map((entry) => (
-						<span className="flex gap-2" key={entry.instanceId}>
-							<VSCodeButton
-								appearance="secondary"
-								disabled={busy}
-								onClick={() => run({ op: "restart", channel: channel.id, instanceId: entry.instanceId })}>
-								Restart
-							</VSCodeButton>
-							<VSCodeButton
-								appearance="secondary"
-								disabled={busy}
-								onClick={() => run({ op: "stop", channel: channel.id, instanceId: entry.instanceId })}>
-								Stop
-							</VSCodeButton>
-						</span>
-					))
 				)}
 			</div>
+		</div>
+	)
+}
+
+/** The hub: its light, Start/Stop/Restart, and the two service switches. */
+const HubPanel = ({ status, busy, run }: { status: Status; busy: boolean; run: (action: Record<string, unknown>) => void }) => {
+	const state = hubState(status)
+	const service = status.service
+	const asService = Boolean(service?.installed)
+	const up = Boolean(status.hub) || service?.state === "running"
+	const verb = (name: string) => (asService ? name : `hub-${name}`)
+	return (
+		<div className="border border-[var(--vscode-panel-border)] rounded-sm p-3 mb-4 flex flex-col gap-2">
+			<span className="font-semibold">Hub</span>
+			<StatusLine {...state} />
+			<p className="text-xs text-[var(--vscode-descriptionForeground)] m-0">
+				The hub runs the bots and the conversations they start. Stopping it lets running turns finish first.
+			</p>
+			<div className="flex gap-2 flex-wrap">
+				{up ? (
+					<>
+						{asService && (
+							<VSCodeButton
+								appearance="secondary"
+								disabled={busy}
+								onClick={() => run({ op: "service", verb: "restart" })}>
+								Restart hub
+							</VSCodeButton>
+						)}
+						<VSCodeButton
+							appearance="secondary"
+							disabled={busy}
+							onClick={() => run({ op: "service", verb: verb("stop") })}>
+							Stop hub
+						</VSCodeButton>
+					</>
+				) : (
+					<VSCodeButton disabled={busy} onClick={() => run({ op: "service", verb: verb("start") })}>
+						Start hub
+					</VSCodeButton>
+				)}
+			</div>
+			{service !== undefined && (
+				<div className="flex flex-col gap-1 mt-1">
+					<VSCodeCheckbox
+						checked={asService}
+						disabled={busy}
+						onChange={(event) => {
+							const want = (event.target as HTMLInputElement).checked
+							if (want !== asService) run({ op: "service", verb: want ? "install" : "uninstall" })
+						}}>
+						Run as a Windows service
+					</VSCodeCheckbox>
+					<span className="text-xs text-[var(--vscode-descriptionForeground)] ml-6">
+						{asService
+							? "On: the hub keeps running with no window open, as you. Turning it off asks for administrator rights."
+							: "Off: the hub stops when nothing uses it. Turning it on asks once for administrator rights."}
+					</span>
+					<VSCodeCheckbox
+						checked={service?.startType === "auto"}
+						disabled={busy || !asService}
+						onChange={(event) => {
+							const want = (event.target as HTMLInputElement).checked
+							if (want !== (service?.startType === "auto"))
+								run({ op: "service", verb: want ? "autostart-on" : "autostart-off" })
+						}}>
+						Start at boot
+					</VSCodeCheckbox>
+					<span className="text-xs text-[var(--vscode-descriptionForeground)] ml-6">
+						{!asService
+							? "Needs the Windows service."
+							: service?.startType === "auto"
+								? "On: the hub starts when Windows starts, before anyone logs on. Changing it asks for administrator rights."
+								: "Off: the hub starts when you or a window asks for it. Changing it asks for administrator rights."}
+					</span>
+				</div>
+			)}
 		</div>
 	)
 }
@@ -229,6 +410,7 @@ const MessagingSettingsSection = ({ renderSectionHeader }: MessagingSettingsSect
 	const [status, setStatus] = useState<Status | undefined>()
 	const [busy, setBusy] = useState(false)
 	const [note, setNote] = useState<{ text: string; error: boolean } | undefined>()
+	const [adding, setAdding] = useState<string>("")
 
 	const run = useCallback(async (action: Record<string, unknown>) => {
 		setBusy(true)
@@ -252,10 +434,27 @@ const MessagingSettingsSection = ({ renderSectionHeader }: MessagingSettingsSect
 		void run({ op: "status" })
 	}, [run])
 
+	// Keep the lights current while the tab is open (no download, no start).
+	useEffect(() => {
+		if (!status?.cli) return
+		const timer = setInterval(() => {
+			call({ op: "status" })
+				.then((next) => setStatus((previous) => ({ ...previous, ...next })))
+				.catch(() => undefined)
+		}, 10_000)
+		return () => clearInterval(timer)
+	}, [status?.cli])
+
 	const channels = status?.channels
-	const enabled = Boolean(status?.hub)
-	// Telegram first: the platform set up end to end so far.
-	const available = [...(channels?.available ?? [])].sort((a, b) => Number(b.id === "telegram") - Number(a.id === "telegram"))
+	const savedFor = (id: string) =>
+		channels?.configured.find((entry) => entry.id === id) ?? channels?.connections?.find((entry) => entry.id === id)
+	const available = channels?.available ?? []
+	const isSetUp = (channel: Channel) =>
+		Boolean(savedFor(channel.id)) ||
+		(channels?.active ?? []).some((entry) => entry.type === channel.id) ||
+		(status?.supervised ?? []).some((entry) => entry.channel === channel.id)
+	const shown = available.filter((channel) => isSetUp(channel) || channel.id === adding)
+	const notShown = available.filter((channel) => !shown.includes(channel))
 
 	return (
 		<div>
@@ -265,18 +464,6 @@ const MessagingSettingsSection = ({ renderSectionHeader }: MessagingSettingsSect
 					Chat with Cerebriline from Telegram and other apps: start conversations, answer its questions, approve tools.
 					The settings are shared by every window and the CLI.
 				</p>
-				{!enabled && (
-					<div className="flex flex-col gap-2 mb-3">
-						<span className="text-sm">
-							{status?.cli
-								? "Messaging is off: its hub is not running."
-								: "Turning messaging on downloads the Cerebriline CLI for this version (about 130 MB, once)."}
-						</span>
-						<VSCodeButton disabled={busy} onClick={() => run({ op: "enable" })}>
-							{busy ? "Working…" : "Turn on messaging"}
-						</VSCodeButton>
-					</div>
-				)}
 				{note && (
 					<div
 						className={`text-sm mb-3 ${note.error ? "text-[var(--vscode-errorForeground)]" : "text-[var(--vscode-descriptionForeground)]"}`}
@@ -284,48 +471,44 @@ const MessagingSettingsSection = ({ renderSectionHeader }: MessagingSettingsSect
 						{note.text}
 					</div>
 				)}
-				{enabled &&
-					available.map((channel) => (
+				{!status?.cli && (
+					<div className="flex flex-col gap-2 mb-3">
+						<span className="text-sm">
+							Turning messaging on downloads the Cerebriline CLI for this version (about 130 MB, once).
+						</span>
+						<VSCodeButton disabled={busy} onClick={() => run({ op: "enable" })}>
+							{busy ? "Working…" : "Turn on messaging"}
+						</VSCodeButton>
+					</div>
+				)}
+				{status?.cli && <HubPanel busy={busy} run={run} status={status} />}
+				{status?.hub &&
+					shown.map((channel) => (
 						<ChannelCard
 							active={channels?.active ?? []}
 							busy={busy}
 							channel={channel}
-							configured={
-								channels?.configured.find((entry) => entry.id === channel.id) ??
-								channels?.connections?.find((entry) => entry.id === channel.id)
-							}
+							configured={savedFor(channel.id)}
 							key={channel.id}
 							run={run}
+							supervised={status?.supervised ?? []}
 						/>
 					))}
-				{enabled && status?.service !== undefined && (
-					<div className="flex flex-col gap-2 mt-2">
-						<span className="font-semibold">In the background</span>
-						<span className="text-xs text-[var(--vscode-descriptionForeground)]">
-							As a Windows service the bots keep running with no window open, as you, and can start before anyone
-							logs on. Installing asks once for administrator rights. Now: {status.service}
-						</span>
-						<div className="flex gap-2 flex-wrap">
-							<VSCodeButton
-								appearance="secondary"
-								disabled={busy}
-								onClick={() => run({ op: "service", verb: "install" })}>
-								Keep running in the background
-							</VSCodeButton>
-							<VSCodeButton
-								appearance="secondary"
-								disabled={busy}
-								onClick={() => run({ op: "service", verb: "install-auto" })}>
-								Start at boot
-							</VSCodeButton>
-							<VSCodeButton
-								appearance="secondary"
-								disabled={busy || status.service === "not installed"}
-								onClick={() => run({ op: "service", verb: "uninstall" })}>
-								Remove the service
-							</VSCodeButton>
-						</div>
-					</div>
+				{status?.hub && notShown.length > 0 && (
+					<label className="flex flex-col gap-1">
+						<span className="text-sm">Set up another app</span>
+						<VSCodeDropdown
+							disabled={busy}
+							onChange={(event) => setAdding((event.target as HTMLSelectElement).value)}
+							value={adding}>
+							<VSCodeOption value="">Choose…</VSCodeOption>
+							{notShown.map((channel) => (
+								<VSCodeOption key={channel.id} value={channel.id}>
+									{channel.name}
+								</VSCodeOption>
+							))}
+						</VSCodeDropdown>
+					</label>
 				)}
 			</Section>
 		</div>

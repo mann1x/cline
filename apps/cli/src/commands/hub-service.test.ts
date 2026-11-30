@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
 	buildHubServiceConfig,
 	elevatedHostScript,
+	parseScQc,
+	parseScQuery,
 	parseWhoamiSid,
 	psQuote,
 	resolveHubServicePaths,
@@ -76,5 +78,41 @@ describe("hub service", () => {
 		expect(script).toContain("-ArgumentList @('install', '--sid', 'S-1-5')");
 		expect(script).toContain("-Verb RunAs -Wait -PassThru");
 		expect(script).toContain("exit $p.ExitCode");
+	});
+});
+
+describe("sc.exe parsing", () => {
+	it("reads the state and exit codes of sc query", () => {
+		const text = `
+SERVICE_NAME: CerebrilineHub
+        TYPE               : 10  WIN32_OWN_PROCESS
+        STATE              : 4  RUNNING
+                                (STOPPABLE, NOT_PAUSABLE, ACCEPTS_SHUTDOWN)
+        WIN32_EXIT_CODE    : 0  (0x0)
+        SERVICE_EXIT_CODE  : 0  (0x0)
+        CHECKPOINT         : 0x0
+        WAIT_HINT          : 0x0`;
+		expect(parseScQuery(text)).toEqual({
+			state: "running",
+			exitCode: 0,
+			serviceExitCode: 0,
+		});
+		expect(
+			parseScQuery(text.replace("4  RUNNING", "2  START_PENDING")).state,
+		).toBe("starting");
+		expect(parseScQuery("garbage").state).toBe("unknown");
+	});
+
+	it("reads the start type of sc qc, delayed included", () => {
+		expect(parseScQc("        START_TYPE         : 3   DEMAND_START")).toEqual({
+			startType: "manual",
+			delayed: false,
+		});
+		expect(
+			parseScQc("        START_TYPE         : 2   AUTO_START  (DELAYED)"),
+		).toEqual({ startType: "auto", delayed: true });
+		expect(
+			parseScQc("        START_TYPE         : 4   DISABLED").startType,
+		).toBe("disabled");
 	});
 });

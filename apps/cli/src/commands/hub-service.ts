@@ -17,6 +17,7 @@ import {
 	copyFileSync,
 	existsSync,
 	mkdirSync,
+	readFileSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
@@ -333,4 +334,128 @@ export async function controlHubService(
 		);
 	}
 	return await hostCommand(hostPath, verb);
+}
+
+export type HubServiceState =
+	| "running"
+	| "stopped"
+	| "starting"
+	| "stopping"
+	| "paused"
+	| "unknown";
+
+/** What `hub service status --json` reports; read without elevation. */
+export interface HubServiceDescription {
+	installed: boolean;
+	state: HubServiceState;
+	/** `auto` starts at boot (delayed), `manual` when asked, `disabled` never. */
+	startType?: "auto" | "manual" | "disabled";
+	delayed?: boolean;
+	/** The last stop's Win32 and service exit codes (0 = clean). */
+	exitCode?: number;
+	serviceExitCode?: number;
+	log?: string;
+	logTail?: string[];
+}
+
+/** `sc.exe query` text: its STATE and exit codes. */
+export function parseScQuery(text: string): {
+	state: HubServiceState;
+	exitCode?: number;
+	serviceExitCode?: number;
+} {
+	const stateCode = text.match(/STATE\s*:\s*(\d+)/)?.[1];
+	const states: Record<string, HubServiceState> = {
+		"1": "stopped",
+		"2": "starting",
+		"3": "stopping",
+		"4": "running",
+		"5": "starting",
+		"6": "paused",
+		"7": "paused",
+	};
+	const num = (re: RegExp) => {
+		const value = text.match(re)?.[1];
+		return value === undefined ? undefined : Number(value);
+	};
+	return {
+		state: (stateCode && states[stateCode]) || "unknown",
+		exitCode: num(/WIN32_EXIT_CODE\s*:\s*(\d+)/),
+		serviceExitCode: num(/SERVICE_EXIT_CODE\s*:\s*(\d+)/),
+	};
+}
+
+/** `sc.exe qc` text: its START_TYPE. */
+export function parseScQc(text: string): {
+	startType?: "auto" | "manual" | "disabled";
+	delayed?: boolean;
+} {
+	const match = text.match(
+		/START_TYPE\s*:\s*(\d+)\s+([A-Z_]+)(\s*\(DELAYED\))?/,
+	);
+	if (!match) return {};
+	const startType =
+		match[1] === "2"
+			? "auto"
+			: match[1] === "3"
+				? "manual"
+				: match[1] === "4"
+					? "disabled"
+					: undefined;
+	return { startType, delayed: Boolean(match[3]) };
+}
+
+function scPath(): string {
+	return `${process.env.SystemRoot?.trim() || "C:\\Windows"}\\System32\\sc.exe`;
+}
+
+export async function describeHubService(
+	dataDir: string,
+): Promise<HubServiceDescription> {
+	requireWindows();
+	const query = await run(scPath(), ["query", HUB_SERVICE_NAME]);
+	// 1060: the service does not exist.
+	if (query.code !== 0 || /1060/.test(query.stdout)) {
+		return { installed: false, state: "stopped" };
+	}
+	const qc = await run(scPath(), ["qc", HUB_SERVICE_NAME]);
+	const log = join(
+		resolveHubServicePaths(dataDir, "").serviceDir,
+		"service.log",
+	);
+	let logTail: string[] | undefined;
+	try {
+		logTail = readFileSync(log, "utf8").trimEnd().split(/\r?\n/).slice(-5);
+	} catch {
+		logTail = undefined;
+	}
+	return {
+		installed: true,
+		...parseScQuery(query.stdout),
+		...parseScQc(qc.stdout),
+		log,
+		logTail,
+	};
+}
+
+/** Start at boot (delayed) or only when asked; asks for administrator rights. */
+export async function setHubServiceAutostart(on: boolean): Promise<string> {
+	requireWindows();
+	const result = await powershell(
+		elevatedHostScript(scPath(), [
+			"config",
+			HUB_SERVICE_NAME,
+			"start=",
+			on ? "delayed-auto" : "demand",
+		]),
+	);
+	if (result.code !== 0) {
+		throw new Error(
+			`${result.stdout}${result.stderr}`.trim() ||
+				"Changing the start type failed (administrator rights refused?).",
+		);
+	}
+	return on
+		? `${HUB_SERVICE_NAME} starts at boot.`
+		: `${HUB_SERVICE_NAME} starts only when asked.`;
 }

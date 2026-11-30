@@ -37,9 +37,13 @@ const SECRET_ENV: Record<string, Record<string, string>> = {
 
 interface MessagingStatus {
 	cli?: { executable: string; source: string }
-	hub?: { url: string }
+	/** The hub answering at its discovery address, with `hub.status`. */
+	hub?: { url: string; status?: Record<string, unknown> }
 	channels?: ConnectorChannelsResponse
-	service?: string
+	/** The supervisor's view of each bot (running, backoff, failed, stopped). */
+	supervised?: unknown[]
+	/** `hub service status --json` (Windows). */
+	service?: Record<string, unknown>
 }
 
 async function getCli(download: boolean): Promise<{ executable?: string; error?: string }> {
@@ -63,12 +67,26 @@ async function status(cli: string | undefined, hub: HubEndpoint | undefined): Pr
 		out.cli = { executable: cli, source: "staged" }
 	}
 	if (hub) {
-		out.hub = { url: hub.url }
+		const hubStatus = await messagingHubCommand(hub, "hub.status").catch(() => undefined)
+		out.hub = { url: hub.url, status: hubStatus as Record<string, unknown> | undefined }
 		out.channels = (await messagingHubCommand(hub, "connector.channels")) as ConnectorChannelsResponse
+		const supervised = (await messagingHubCommand(hub, "connector.supervised").catch(() => undefined)) as
+			| { supervised?: unknown[] }
+			| undefined
+		out.supervised = supervised?.supervised ?? []
 	}
 	if (cli && process.platform === "win32") {
-		const service = await runMessagingCli(cli, ["hub", "service", "status"])
-		out.service = service.code === 0 ? service.output : "not installed"
+		const service = await runMessagingCli(cli, ["hub", "service", "status", "--json"])
+		try {
+			out.service = JSON.parse(
+				service.output
+					.split(/\r?\n/)
+					.filter((line) => line.startsWith("{"))
+					.pop() ?? "",
+			)
+		} catch {
+			out.service = { installed: false, state: "unknown", error: service.output }
+		}
 	}
 	return out
 }
@@ -127,12 +145,19 @@ export async function messagingAction(_controller: Controller, request: StringRe
 		}
 		if (op === "service") {
 			const verb = typeof action.verb === "string" ? action.verb : ""
-			const args =
-				verb === "install-auto"
-					? ["hub", "service", "install", "--auto"]
-					: ["install", "uninstall", "start", "stop", "status"].includes(verb)
-						? ["hub", "service", verb]
-						: undefined
+			const verbs: Record<string, string[]> = {
+				install: ["hub", "service", "install"],
+				uninstall: ["hub", "service", "uninstall"],
+				start: ["hub", "service", "start"],
+				stop: ["hub", "service", "stop"],
+				restart: ["hub", "service", "restart"],
+				"autostart-on": ["hub", "service", "autostart", "on"],
+				"autostart-off": ["hub", "service", "autostart", "off"],
+				// The hub without the service: started and stopped the ordinary way.
+				"hub-start": ["hub", "start"],
+				"hub-stop": ["hub", "stop"],
+			}
+			const args = verbs[verb]
 			if (!args) {
 				return answer({ ok: false, error: `Unknown service command "${verb}".` })
 			}
@@ -143,6 +168,17 @@ export async function messagingAction(_controller: Controller, request: StringRe
 				...(result.code === 0 ? { message: result.output } : { error: result.output || `exit ${result.code}` }),
 				...(await status(cli.executable, hub)),
 			})
+		}
+		// With the service installed, its hub is the one: start the service
+		// rather than a second, ordinary hub beside it.
+		if (process.platform === "win32" && !(await findMessagingHub())) {
+			const described = await runMessagingCli(cli.executable, ["hub", "service", "status", "--json"])
+			if (/"installed":true/.test(described.output) && !/"state":"running"/.test(described.output)) {
+				await runMessagingCli(cli.executable, ["hub", "service", "start"])
+				for (let waited = 0; waited < 30 && !(await findMessagingHub()); waited += 1) {
+					await new Promise((resolve) => setTimeout(resolve, 1000))
+				}
+			}
 		}
 		const hub = await ensureMessagingHub(cli.executable)
 		if (op === "enable") {

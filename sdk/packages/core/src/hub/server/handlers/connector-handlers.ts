@@ -366,10 +366,28 @@ function parseInstanceTarget(payload: unknown): {
 async function startSupervisedConnector(payload: unknown) {
 	const { channel, instanceId } = parseInstanceTarget(payload);
 	const record = isRecord(payload) ? payload : {};
-	return await requireSupervisor().start({
+	const supervisor = requireSupervisor();
+	let args = asStringArray(record.args);
+	if (args.length === 0) {
+		// A start or restart without arguments (a settings page's button)
+		// means the saved connection's: started with none, a connector fails
+		// its own checks (Telegram: no --allowed-user-id) on every retry.
+		const saved = withConnectorStore((store) =>
+			store
+				.listConnections(channel)
+				.find((connection) => connection.instanceId === instanceId),
+		);
+		if (!saved) {
+			throw new Error(
+				`no saved connection for ${channel} ${instanceId}; connect it once first`,
+			);
+		}
+		args = [...saved.connectArgs];
+	}
+	return await supervisor.start({
 		channel,
 		instanceId,
-		args: asStringArray(record.args),
+		args,
 		restart: record.restart === true,
 	});
 }
