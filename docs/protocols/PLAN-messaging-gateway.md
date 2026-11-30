@@ -651,13 +651,66 @@ Done (2026-11-29, live on pandorum's spike connector):
   aimed at a client that disconnected (a session outlives its connector).
   Typed approval answers are now authorized like the buttons.
 
+- **Tested from a dev account** (2026-11-30): a second Telegram account
+  driven by Telethon on solidPC (`tgdev send`, `click`, `read`) is on the
+  allowlist, so each change is checked end to end before it is reported.
+- **An answered card becomes its outcome** (5e710b4274): the approval or
+  question card is edited to the prompt and "✅ Approved …" / "✅ Answered:
+  …", which drops its buttons, instead of a second message under a card that
+  kept them. Card text is escaped for the platform's markdown (3a6ddba073).
+- **Ask mode asks only for what changes something** (3a6ddba073, owner
+  2026-11-30): the readers, the question and the task board run unasked.
+- **The vault is encrypted on Windows** (4b3eab588e): AES-256-GCM with a
+  random key under machine-scope DPAPI (`vault.key`), so it opens at boot
+  with nobody logged on. A plain vault is encrypted on first read; an
+  unreadable one is set aside. Round trip checked on pandorum.
+- **The service host** (`service/cerebriline-hub-service`, Rust): runs
+  under the SCM as LocalSystem, logs the user on by S4U, runs the hub in
+  the foreground (`cline.exe --cline-hub-daemon`) in a job object, restarts
+  it with backoff (1 s doubling to 60 s, reset after 5 min up), and on stop
+  runs `hub drain` and `hub stop` as the user before ending the job.
+  `install --sid <sid> [--auto]` (elevated, once) sets LocalSystem, the
+  user's start/stop/query ACE, delayed auto-start and SCM restart actions;
+  `start`, `stop`, `status` work without elevation. Live on pandorum:
+  started from a basic-user token, the hub ran as `PANDORUM\manni` in
+  session 0 with a filtered token, brought the saved Telegram connector
+  back as its own child, and a conversation from the dev account wrote a
+  file owned by the user. A stop drained and ended everything in 5 s.
+
+  What the live run taught (each now in the code):
+
+  - A batch S4U logon has **no linked token**, so the host makes a
+    restricted copy (Administrators deny-only, privileges removed, medium
+    integrity). That copy kept the elevated token's **default DACL**
+    (Administrators and SYSTEM), so a process could not open itself and
+    died in loader init (`0xC0000142`). The host sets a default DACL of the
+    user and SYSTEM. The hub also gets a window station and desktop of its
+    own (`CerebrilineHub\Default`), as Task Scheduler gives its tasks.
+  - The compiled CLI enters daemon mode on `CLINE_RUN_AS_HUB_DAEMON=1`, not
+    on the flag, and spawns connectors only with `CLINE_CONNECTOR_CLI_LAUNCH`
+    set. Both go in `hubEnv`, which reaches the hub but not the stop
+    commands: in the shared `env`, each stop command booted as a second hub
+    and refused.
+  - Windows PowerShell 5.1 writes `service.json` with a byte order mark.
+
+Gaps found on the way:
+
+- `cline connect telegram` without `-k` should take the saved bot's token
+  from the vault; today it needs `TELEGRAM_BOT_TOKEN` or `-k`.
+- `connect --stop` turns the saved connection's autostart off, so a stop
+  script that uses it leaves the next hub with nothing to reconnect.
+- `hub drain` does not wait for running turns, so the stop drains and stops
+  at once; waiting for idle needs a hub query (active runs) to poll.
+
 Next, in order:
 
-1. An encrypted vault backend (DPAPI on Windows when it works for the
-   service's logon; the reboot test answers that).
-2. The `CerebrilineHub` service from the spike: installer with one UAC
-   prompt, filtered token, HOME, drain on stop, staged runtime, upgrade
-   hand-over; then the Linux unit and the macOS LaunchDaemon.
+1. The installer in the product: the CLI (`cline hub service install`) and
+   the extension write `service.json` for the staged runtime and run the
+   host's `install` with one UAC prompt; upgrades stop, swap and start
+   through the user's ACE.
+2. The reboot test with the service Automatic and nobody logged on (needs
+   the owner's go to reboot pandorum), then the Linux unit and the macOS
+   LaunchDaemon.
 3. The Messaging tab in VS Code Settings.
 
 ## Tests

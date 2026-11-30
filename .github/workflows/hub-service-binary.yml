@@ -1,0 +1,39 @@
+name: hub-service-binary
+
+# Builds and tests the Windows service host for the hub
+# (service/cerebriline-hub-service, PLAN-messaging-gateway "Windows: the
+# CerebrilineHub service") on a native runner and keeps the exe as an
+# artifact. It is not committed into the extension's assets until the
+# extension installs the service.
+
+on:
+    push:
+        branches:
+            - main
+        paths:
+            - "service/cerebriline-hub-service/**"
+            - ".github/workflows/hub-service-binary.yml"
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    windows:
+        runs-on: windows-latest
+        name: Build and test cerebriline-hub-service.exe
+        steps:
+            - uses: actions/checkout@v4
+            - uses: dtolnay/rust-toolchain@stable
+            - name: Test
+              working-directory: service/cerebriline-hub-service
+              run: cargo test
+            - name: Build
+              working-directory: service/cerebriline-hub-service
+              run: cargo build --release
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: cerebriline-hub-service
+                  path: service/cerebriline-hub-service/target/release/cerebriline-hub-service.exe
+                  if-no-files-found: error
+                  retention-days: 30
