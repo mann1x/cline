@@ -39,6 +39,27 @@ describe("an agent file naming a saved profile", () => {
 		expect((resolve("fast-reviewer")?.providerConfig as { contextWindow?: number }).contextWindow).toBe(32_768)
 	})
 
+	// A profile saved from a model's overrides holds its window there, where
+	// core's `configWindow` does not look: the agent ran at the model's
+	// declared window instead (2026-11-30).
+	it("lifts a window kept among the model's overrides to contextWindow", () => {
+		const resolveFrom = createAgentProfileConnectionResolver({
+			storedProfiles: JSON.stringify([
+				{
+					name: "lappy",
+					updatedAt: 1,
+					snapshot: {
+						global: {},
+						mode: { apiProvider: "ollama", ollamaModelId: "mannix/omnimerge-v6:IQ2_XS" },
+						providerConfig: { modelOverrides: { contextWindow: 262_144 } },
+					},
+				},
+			]),
+			primary: PRIMARY,
+		})
+		expect((resolveFrom("lappy")?.providerConfig as { contextWindow?: number }).contextWindow).toBe(262_144)
+	})
+
 	// Same rule as the Vision tab (#43): two fields name a model and the
 	// picker's is the one the user last chose. A profile saved before that fix
 	// can hold a stale model in its mode keys.

@@ -5,6 +5,7 @@ import {
 import { beforeEach, describe, expect, it } from "vitest";
 import {
 	primeAgentModelWindow,
+	sameOllamaModel,
 	withAgentModelWindow,
 } from "./agent-model-window";
 import {
@@ -103,5 +104,27 @@ describe("an agent on a model the session does not run", () => {
 		expect(config.knownModels?.[AGENT_MODEL]?.contextWindow).toBe(
 			OLLAMA_DEFAULT_CONTEXT_WINDOW,
 		);
+	});
+});
+
+describe("sameOllamaModel", () => {
+	it("reads a provider prefix and the implicit :latest as the same model", () => {
+		expect(
+			sameOllamaModel(
+				"ollama/mannix/omnimerge-v6:IQ2_XS",
+				"mannix/omnimerge-v6:IQ2_XS",
+			),
+		).toBe(true);
+		expect(sameOllamaModel("qwen3.5", "qwen3.5:latest")).toBe(true);
+		expect(
+			sameOllamaModel(
+				"mannix/omnimerge-v6:IQ2_XS",
+				"mannix/omnimerge-v6:Q4_K_M",
+			),
+		).toBe(false);
+		expect(
+			sameOllamaModel("omnimerge-v6:IQ2_XS", "mannix/omnimerge-v6:IQ2_XS"),
+		).toBe(false);
+		expect(sameOllamaModel(undefined, undefined)).toBe(false);
 	});
 });

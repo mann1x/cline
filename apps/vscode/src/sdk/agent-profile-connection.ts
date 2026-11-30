@@ -5,7 +5,7 @@ import {
 	findApiConfigurationProfile,
 	parseApiConfigurationProfiles,
 } from "@shared/api-config-profiles"
-import { applyApiConfigurationSnapshot } from "@shared/api-config-snapshot"
+import { applyApiConfigurationSnapshot, scopedContextWindow } from "@shared/api-config-snapshot"
 import { getProviderModelIdKey } from "@shared/storage/provider-keys"
 import { SecretKeys } from "@shared/storage/state-keys"
 
@@ -113,8 +113,19 @@ function buildProfileConnection(
 		...(typeof settings.ollamaBaseUrl === "string" && settings.ollamaBaseUrl ? { baseUrl: settings.ollamaBaseUrl } : {}),
 		// The settings the profile exists to carry: the context window above
 		// all, which is the field with no home in an agent file.
-		...(held && Object.keys(held).length > 0 ? { providerConfig: held } : {}),
+		...(held && Object.keys(held).length > 0 ? { providerConfig: withProfileWindow(held) } : {}),
 	}
+}
+
+/**
+ * The profile's window as `contextWindow`, wherever the profile filed it: a
+ * profile saved from a model's overrides holds it there, and core reads the
+ * config's own field (`configWindow`), so the agent would have run at the
+ * model's declared window instead.
+ */
+function withProfileWindow(held: Record<string, unknown>): Record<string, unknown> {
+	const window = scopedContextWindow(held)
+	return window !== undefined && held.contextWindow !== window ? { ...held, contextWindow: window } : held
 }
 
 /**

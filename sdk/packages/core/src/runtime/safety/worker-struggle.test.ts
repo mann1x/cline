@@ -290,3 +290,80 @@ describe("describeWorkerNudge", () => {
 		}
 	});
 });
+
+/** A finished automatic compaction in the turn, as the pipeline reports it. */
+function compaction(
+	supervisor: Supervisor,
+	iteration: number,
+	options: { cause?: string; maxInputTokens?: number } = {},
+): void {
+	supervisor.observe({ type: "iteration_start", iteration });
+	supervisor.observe({
+		type: "notice",
+		noticeType: "status",
+		message: "Context compacted",
+		reason: "auto_compaction",
+		metadata: {
+			kind: "auto_compaction",
+			phase: "completed",
+			cause: options.cause ?? "threshold",
+			maxInputTokens: options.maxInputTokens ?? 29_491,
+		},
+	} as never);
+	supervisor.observe({
+		type: "iteration_end",
+		iteration,
+		hadToolCalls: true,
+		toolCallCount: 1,
+	});
+}
+
+// mann1x/cline#118 follow-up (2026-11-30): 47 compactions in 102 tool calls
+// at a 32,768 window, the same files read again after each, no report.
+describe("compaction churn", () => {
+	it("nudges after three compactions each within a few turns of the last, then stops with the window named", () => {
+		const supervisor = createWorkerStruggleSupervisor();
+		let stopped = "";
+		supervisor.onStop((reason) => {
+			stopped = reason.message;
+		});
+		for (const at of [2, 4, 6]) compaction(supervisor, at);
+		expect(supervisor.phase).toBe("watching");
+		compaction(supervisor, 8);
+		expect(supervisor.phase).toBe("nudged");
+		// The grace turns do not count.
+		compaction(supervisor, 10);
+		expect(supervisor.phase).toBe("nudged");
+		compaction(supervisor, 12);
+		compaction(supervisor, 14);
+		expect(supervisor.phase).toBe("stopped");
+		expect(isWorkerStruggleStop(stopped)).toBe(true);
+		expect(stopped).toContain("compaction-churn");
+		expect(stopped).toContain("29,491 tokens");
+		expect(supervisor.stopSignal.aborted).toBe(true);
+	});
+
+	it("never calls compactions far apart churn", () => {
+		const reasons: string[] = [];
+		const supervisor = createWorkerStruggleSupervisor({
+			onTransition: (_phase, reason) => reasons.push(reason),
+		});
+		for (const at of [60, 90, 120, 150, 180]) compaction(supervisor, at);
+		// The long run earns the ordinary non-progress nudge, not a churn one.
+		expect(reasons).not.toContain("compaction-churn");
+		expect(supervisor.phase).not.toBe("stopped");
+	});
+
+	it("does not count compactions the server's memory pressure caused", () => {
+		const supervisor = createWorkerStruggleSupervisor();
+		for (const at of [2, 3, 4, 5, 6, 7])
+			compaction(supervisor, at, { cause: "pressure" });
+		expect(supervisor.phase).toBe("watching");
+	});
+
+	it("says what was measured in the nudge", () => {
+		expect(describeWorkerNudge("compaction-churn")).toContain(
+			"Your context keeps filling up",
+		);
+	});
+});

@@ -257,3 +257,81 @@ describe("the rest of the agent's configuration", () => {
 		).toBe(7);
 	});
 });
+
+// mann1x/cline#118 follow-up (2026-11-30): a docker-deploy agent on the
+// session's mannix/omnimerge-v6:IQ2_XS, session and profile at 262,144, ran
+// at the model's declared 32,768 and compacted 47 times in 102 tool calls.
+describe("a configured agent's window", () => {
+	const MODEL = "mannix/omnimerge-v6:IQ2_XS";
+	const windowOf = (runtime: DelegatedAgentRuntimeConfig) => ({
+		top: (
+			runtime.knownModels as
+				| Record<string, { contextWindow?: number }>
+				| undefined
+		)?.[runtime.modelId]?.contextWindow,
+		provider: (
+			runtime.providerConfig as {
+				knownModels?: Record<string, { contextWindow?: number }>;
+			}
+		).knownModels?.[runtime.modelId]?.contextWindow,
+	});
+	const session: DelegatedAgentRuntimeConfig = {
+		...BASE,
+		modelId: MODEL,
+		knownModels: { [MODEL]: { id: MODEL, contextWindow: 262_144 } } as never,
+		providerConfig: {
+			providerId: "ollama",
+			modelId: MODEL,
+			fetch: sessionFetch,
+		} as never,
+	};
+
+	it("runs at the window of the profile it names", () => {
+		const runtime = buildAgentRuntimeConfig(
+			session,
+			agent({ profile: "lappy" }),
+			undefined,
+			() => ({
+				providerId: "ollama",
+				modelId: MODEL,
+				baseUrl: "http://192.168.1.127:22434",
+				providerConfig: { providerId: "ollama", contextWindow: 262_144 },
+			}),
+		);
+		expect(windowOf(runtime)).toEqual({ top: 262_144, provider: 262_144 });
+	});
+
+	it("keeps the session's window for the session's model spelled with a provider prefix", () => {
+		const runtime = buildAgentRuntimeConfig(
+			session,
+			agent({ modelId: `ollama/${MODEL}` }),
+		);
+		expect(windowOf(runtime)).toEqual({ top: 262_144, provider: 262_144 });
+	});
+
+	it("never gives another model on the session's provider the session's window", () => {
+		const runtime = buildAgentRuntimeConfig(
+			session,
+			agent({ modelId: "qwen3.5:9b" }),
+		);
+		expect(windowOf(runtime)).toEqual({ top: undefined, provider: undefined });
+	});
+
+	it("takes a second provider's window only for the model that entry is for", () => {
+		const xollama = (modelId: string) =>
+			buildAgentRuntimeConfig(
+				session,
+				agent({ providerId: "xollama", modelId }),
+				() => ({
+					baseUrl: "http://pandorum:22434",
+					providerConfig: {
+						providerId: "xollama",
+						modelId: MODEL,
+						maxInputTokens: 131_072,
+					},
+				}),
+			);
+		expect(windowOf(xollama(MODEL)).top).toBe(131_072);
+		expect(windowOf(xollama("qwen3.5:9b")).top).toBeUndefined();
+	});
+});

@@ -1,8 +1,10 @@
-import { parseApiConfigurationProfiles } from "@shared/api-config-profiles"
+import { type ApiConfigurationProfile, parseApiConfigurationProfiles } from "@shared/api-config-profiles"
+import { scopedContextWindow } from "@shared/api-config-snapshot"
 import { AgentInfo, AgentsResponse, DeleteAgentRequest, EmptyRequest, SaveAgentRequest } from "@shared/proto/index.cline"
 import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { FilterableNameSelect } from "@/components/common/FilterableNameSelect"
+import { ContextMinimumWarning } from "@/components/settings/common/ContextMinimumWarning"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -120,6 +122,40 @@ interface AgentsTabProps {
 	dropdownContainer?: HTMLElement | null
 }
 
+/**
+ * The window an agent on this profile runs at, as core states it
+ * (`buildAgentRuntimeConfig`): the profile's own, else the model's declared
+ * one. Shown under "Runs on" because the agent's window has no field of its
+ * own, and a profile without one ran a 262,144 session's agent at 32,768
+ * (mann1x/cline#118 follow-up, 2026-11-30).
+ */
+export function agentWindowLine(profile: ApiConfigurationProfile | undefined): {
+	text: string
+	providerId?: string
+	window?: number
+} {
+	if (!profile) {
+		return { text: "Agents run at the session's context window." }
+	}
+	const providerId = (profile.snapshot.mode as { apiProvider?: unknown } | undefined)?.apiProvider
+	const window = scopedContextWindow(profile.snapshot.providerConfig as Record<string, unknown> | undefined)
+	const provider = typeof providerId === "string" && providerId ? providerId : undefined
+	if (window !== undefined) {
+		return {
+			text: `Agents run at ${window.toLocaleString("en-US")} tokens, this profile's context window.`,
+			providerId: provider,
+			window,
+		}
+	}
+	return {
+		text:
+			provider === "ollama" || provider === "xollama"
+				? "This profile sets no context window, so agents run at the model's own: what its Modelfile declares, or 32,768 when it declares none. Set one on the profile to choose."
+				: "This profile sets no context window, so agents run at the model's own.",
+		providerId: provider,
+	}
+}
+
 const AgentsTab: React.FC<AgentsTabProps> = ({ dropdownContainer }) => {
 	const { apiConfigurationProfiles } = useExtensionState()
 	const [state, setState] = useState<AgentsResponse | undefined>()
@@ -128,10 +164,8 @@ const AgentsTab: React.FC<AgentsTabProps> = ({ dropdownContainer }) => {
 	const [error, setError] = useState<string>("")
 	const [saving, setSaving] = useState(false)
 
-	const profileNames = useMemo(
-		() => parseApiConfigurationProfiles(apiConfigurationProfiles).map((profile) => profile.name),
-		[apiConfigurationProfiles],
-	)
+	const profiles = useMemo(() => parseApiConfigurationProfiles(apiConfigurationProfiles), [apiConfigurationProfiles])
+	const profileNames = useMemo(() => profiles.map((profile) => profile.name), [profiles])
 
 	const load = useCallback(() => {
 		FileServiceClient.refreshAgents(EmptyRequest.create({}))
@@ -259,6 +293,21 @@ const AgentsTab: React.FC<AgentsTabProps> = ({ dropdownContainer }) => {
 							one, or the session's own model, and save.
 						</p>
 					) : null}
+					{(() => {
+						const line = agentWindowLine(
+							draft.profile ? profiles.find((profile) => profile.name === draft.profile) : undefined,
+						)
+						return draft.profile && !profileNames.includes(draft.profile) ? null : (
+							<>
+								<p className="text-xs text-description" data-testid="agent-window-line">
+									{line.text}
+								</p>
+								{line.providerId && line.window !== undefined ? (
+									<ContextMinimumWarning contextWindow={line.window} providerId={line.providerId} />
+								) : null}
+							</>
+						)
+					})()}
 					<p className="text-xs text-description">
 						A saved configuration profile carries the provider, the model and the context window together, so this is
 						also how an agent runs on a different provider than the session.

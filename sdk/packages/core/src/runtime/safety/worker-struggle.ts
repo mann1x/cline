@@ -79,6 +79,24 @@ export const WORKER_BUDGET_TURNS_TO_STOP = 2;
 export const WORKER_STRUGGLE_GRACE_ITERATIONS = 2;
 
 /**
+ * A compaction this few turns after the previous one is churn: the window
+ * filled again before the work it made room for was done.
+ *
+ * mann1x/cline#118 follow-up (2026-11-30): an agent at a 32,768 window under a
+ * 262,144 session compacted 47 times in 102 tool calls, re-reading the same
+ * files after each, and never reported. In the harness corpus a first
+ * compaction lands between turn 59 and 132, so a gap of four is far outside
+ * anything a working agent does.
+ */
+export const WORKER_CHURN_GAP_ITERATIONS = 4;
+
+/** Churned compactions in a row that earn the nudge. */
+export const WORKER_CHURN_TO_NUDGE = 3;
+
+/** Churned compactions after the grace window that stop the worker. */
+export const WORKER_CHURN_TO_STOP = 2;
+
+/**
  * Worker-calibrated detector thresholds.
  *
  * Only the iteration floor moves; the failure/edit/transaction counts are the
@@ -112,6 +130,12 @@ export interface WorkerStruggleOptions {
 	budgetTurnsToStop?: number;
 	/** Turns the worker is given to heed the nudge before a stop can count. */
 	graceIterations?: number;
+	/** See {@link WORKER_CHURN_GAP_ITERATIONS}. */
+	churnGapIterations?: number;
+	/** See {@link WORKER_CHURN_TO_NUDGE}. */
+	churnToNudge?: number;
+	/** See {@link WORKER_CHURN_TO_STOP}. */
+	churnToStop?: number;
 	/** Overrides the nudge text; by default it is worded for what fired it. */
 	nudgeMessage?: string;
 	/** Called on every phase transition, for logging and telemetry. */
@@ -225,9 +249,11 @@ export function describeWorkerNudge(reason?: WorkerStruggleReason): string {
 	const measured =
 		reason === "thinking-budget"
 			? "Your thinking has run out its whole budget on turn after turn, and each time you have gone back for one more probe instead of answering."
-			: reason === "struggle"
-				? "Your recent calls keep coming back refused or failing."
-				: "You have spent many turns on this without converging.";
+			: reason === "compaction-churn"
+				? "Your context keeps filling up within a few turns of each compaction, so every compaction throws away what you just read and you read it again. Reading more will not fit."
+				: reason === "struggle"
+					? "Your recent calls keep coming back refused or failing."
+					: "You have spent many turns on this without converging.";
 	return [
 		`${measured} You are a background worker: you cannot hand this to an expert or split it further, and the turns left before this task is stopped for you are few.`,
 		"",
@@ -244,6 +270,9 @@ export function createWorkerStruggleSupervisor(
 	const toNudge = options.budgetTurnsToNudge ?? WORKER_BUDGET_TURNS_TO_NUDGE;
 	const toStop = options.budgetTurnsToStop ?? WORKER_BUDGET_TURNS_TO_STOP;
 	const grace = options.graceIterations ?? WORKER_STRUGGLE_GRACE_ITERATIONS;
+	const churnGap = options.churnGapIterations ?? WORKER_CHURN_GAP_ITERATIONS;
+	const churnToNudge = options.churnToNudge ?? WORKER_CHURN_TO_NUDGE;
+	const churnToStop = options.churnToStop ?? WORKER_CHURN_TO_STOP;
 	let controller = options.abortController ?? new AbortController();
 	const stopListeners = new Set<(reason: Error) => void>();
 
@@ -259,6 +288,14 @@ export function createWorkerStruggleSupervisor(
 	let spentThisIteration = false;
 	/** Iterations whose reasoning ran out its budget, oldest first. */
 	const spentIterations: number[] = [];
+	/** The iteration of the last compaction that counts, if any. */
+	let lastCompactionAt: number | undefined;
+	/** Churned compactions in a row (each within the gap of the one before). */
+	let churnStreak = 0;
+	/** Iterations of churned compactions, oldest first. */
+	const churnIterations: number[] = [];
+	/** The window the compactions report, for the stop's words. */
+	let contextWindow: number | undefined;
 
 	const nudge = (reason: WorkerStruggleReason): void => {
 		if (phase !== "watching") {
@@ -275,6 +312,13 @@ export function createWorkerStruggleSupervisor(
 		reason: WorkerStruggleReason,
 		spentAfterNudge: number,
 	): void => {
+		stopWith(
+			reason,
+			describeWorkerStop(reason, { spentAfterNudge, contextWindow }),
+		);
+	};
+
+	const stopWith = (reason: WorkerStruggleReason, words: string): void => {
 		if (phase !== "nudged") {
 			return;
 		}
@@ -282,7 +326,7 @@ export function createWorkerStruggleSupervisor(
 		options.onTransition?.("stopped", reason);
 		// Its own words as the reason: what the run's abort carries, and what
 		// the lead is shown when it decides whether the worker goes on.
-		const why = new Error(describeWorkerStop(reason, { spentAfterNudge }));
+		const why = new Error(words);
 		for (const listener of stopListeners) {
 			try {
 				listener(why);
@@ -329,8 +373,46 @@ export function createWorkerStruggleSupervisor(
 		}
 	};
 
+	/** A finished compaction the worker's own window caused: churn counts these. */
+	const observeCompaction = (event: AgentEvent): void => {
+		if (event.type !== "notice") return;
+		const metadata = event.metadata;
+		if (!metadata) return;
+		const kind = metadata.kind;
+		if (kind !== "auto_compaction" && kind !== "overflow_recovery_compaction")
+			return;
+		if (
+			typeof metadata.maxInputTokens === "number" &&
+			metadata.maxInputTokens > 0
+		) {
+			contextWindow = metadata.maxInputTokens;
+		}
+		// The server's memory pressure is not this worker's window being small.
+		if (metadata.phase !== "completed" || metadata.cause === "pressure") return;
+		const churned =
+			lastCompactionAt !== undefined &&
+			iteration - lastCompactionAt <= churnGap;
+		lastCompactionAt = iteration;
+		churnStreak = churned ? churnStreak + 1 : 0;
+		if (!churned) return;
+		churnIterations.push(iteration);
+		if (phase === "watching" && churnStreak >= churnToNudge) {
+			nudge("compaction-churn");
+			return;
+		}
+		if (phase === "nudged" && nudgedAtIteration !== undefined) {
+			const after = churnIterations.filter(
+				(at) => at > nudgedAtIteration! + grace,
+			).length;
+			if (after >= churnToStop) {
+				stop("compaction-churn", after);
+			}
+		}
+	};
+
 	return {
 		observe(event: AgentEvent): void {
+			observeCompaction(event);
 			if (event.type === "iteration_start") {
 				iteration = event.iteration;
 				spentThisIteration = false;
@@ -375,6 +457,9 @@ export function createWorkerStruggleSupervisor(
 			phase = "watching";
 			nudgedAtIteration = undefined;
 			spentIterations.length = 0;
+			churnIterations.length = 0;
+			churnStreak = 0;
+			lastCompactionAt = undefined;
 			spentThisIteration = false;
 			if (controller.signal.aborted) {
 				controller = new AbortController();

@@ -12,7 +12,8 @@
 export type WorkerStruggleReason =
 	| "struggle"
 	| "non-progress"
-	| "thinking-budget";
+	| "thinking-budget"
+	| "compaction-churn";
 
 /**
  * How a supervisor stop begins, so the run's abort reason says whose stop it
@@ -31,8 +32,14 @@ export function isWorkerStruggleStop(reason: string | undefined): boolean {
  */
 export function describeWorkerStop(
 	reason: WorkerStruggleReason,
-	counts: { spentAfterNudge?: number } = {},
+	counts: { spentAfterNudge?: number; contextWindow?: number } = {},
 ): string {
+	if (reason === "compaction-churn") {
+		const window = counts.contextWindow
+			? `its context window (${counts.contextWindow.toLocaleString("en-US")} tokens)`
+			: "its context window";
+		return `${WORKER_STRUGGLE_STOP_PREFIX} (${reason}): ${window} filled again within a few turns of every compaction, ${counts.spentAfterNudge ?? "several"} more time${counts.spentAfterNudge === 1 ? "" : "s"} after it was told to commit a SUMMARY, so each compaction threw away what it had just read. The window is too small for this task: run it with a larger one (the profile it runs on, or the session's) or give it a narrower task.`;
+	}
 	const what =
 		reason === "thinking-budget"
 			? `its thinking ran out its whole budget on ${counts.spentAfterNudge ?? "several"} more turn${counts.spentAfterNudge === 1 ? "" : "s"} after it was told to commit a SUMMARY of what it had, and it went back for another probe each time`

@@ -74,6 +74,114 @@ function needsWindow(connection: ModelWindowConnection): boolean {
 }
 
 /**
+ * One Ollama model under any of its spellings: a provider prefix written in
+ * front (`ollama/mannix/x:tag`, as an agent file or a chip shows it), and the
+ * implicit `:latest` Ollama adds to a bare name. A model name's own slash
+ * (`mannix/omnimerge-v6`) is part of the name and stays.
+ */
+export function sameOllamaModel(
+	a: string | undefined,
+	b: string | undefined,
+): boolean {
+	const plain = (name: string | undefined) => {
+		if (!name) return undefined;
+		let value = name.trim().toLowerCase();
+		value = value.replace(/^(ollama|xollama)\//, "");
+		return value.includes(":") ? value : `${value}:latest`;
+	};
+	const left = plain(a);
+	return left !== undefined && left === plain(b);
+}
+
+/** A config's own window: what its Model Context Window box holds. */
+export function configWindow(providerConfig: unknown): number | undefined {
+	const config = providerConfig as
+		| { contextWindow?: unknown; maxInputTokens?: unknown }
+		| undefined;
+	if (positive(config?.contextWindow)) return Math.floor(config.contextWindow);
+	if (positive(config?.maxInputTokens))
+		return Math.floor(config.maxInputTokens);
+	return undefined;
+}
+
+/**
+ * The window an agent's model runs at, stated where the request's `num_ctx`
+ * and the budget are read (`knownModels`, top level and provider config's).
+ *
+ * For a source that knows the window belongs to this model: a profile the
+ * agent runs on, the session's own model under another spelling, a second
+ * provider's entry for that very model. Without it those agents ran at the
+ * model's declared window -- 32,768 for mannix/omnimerge-v6 -- under a
+ * profile and a session of 262,144, and compacted 47 times in 102 tool calls
+ * (mann1x/cline#118 follow-up, 2026-11-30).
+ */
+export function withStatedModelWindow<
+	T extends {
+		providerId?: string;
+		modelId?: string;
+		knownModels?: Record<string, unknown>;
+		providerConfig?: unknown;
+	},
+>(config: T, window: number | undefined): T {
+	const id = config.modelId;
+	if (
+		!id ||
+		window === undefined ||
+		!isOllamaNativeProvider(config.providerId)
+	) {
+		return config;
+	}
+	const entry = (existing: unknown) => {
+		const prior = (existing as ModelEntry & Record<string, unknown>) ?? {};
+		return {
+			...prior,
+			id,
+			contextWindow: window,
+			...(positive(prior.maxInputTokens)
+				? { maxInputTokens: Math.min(prior.maxInputTokens, window) }
+				: {}),
+		};
+	};
+	const providerConfig = config.providerConfig as
+		| (Record<string, unknown> & { knownModels?: Record<string, unknown> })
+		| undefined;
+	return {
+		...config,
+		knownModels: {
+			...(config.knownModels ?? {}),
+			[id]: entry(config.knownModels?.[id]),
+		},
+		...(providerConfig && typeof providerConfig === "object"
+			? {
+					providerConfig: {
+						...providerConfig,
+						knownModels: {
+							...(providerConfig.knownModels ?? {}),
+							[id]: entry(providerConfig.knownModels?.[id]),
+						},
+					},
+				}
+			: {}),
+	};
+}
+
+/** The window a set of `knownModels` states for this model, under any spelling. */
+export function knownModelWindow(
+	knownModels: Record<string, unknown> | undefined,
+	modelId: string | undefined,
+): number | undefined {
+	if (!knownModels || !modelId) return undefined;
+	for (const [key, value] of Object.entries(knownModels)) {
+		if (!sameOllamaModel(key, modelId)) continue;
+		const entry = value as ModelEntry | undefined;
+		if (positive(entry?.contextWindow)) return Math.floor(entry.contextWindow);
+		if (positive(entry?.maxInputTokens))
+			return Math.floor(entry.maxInputTokens);
+	}
+	return undefined;
+}
+
+/**
  * Read the model's `/api/show` before the agent's first request, so
  * {@link withAgentModelWindow} finds the window it declares. Cached per server
  * and model by the provider, the same read its handler makes; a failure leaves

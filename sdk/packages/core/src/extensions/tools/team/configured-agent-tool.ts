@@ -29,7 +29,13 @@ import {
 	runDelegatedWithCap,
 	runWrapUpReport,
 } from "./agent-iteration-cap";
-import { primeAgentModelWindow } from "./agent-model-window";
+import {
+	configWindow,
+	knownModelWindow,
+	primeAgentModelWindow,
+	sameOllamaModel,
+	withStatedModelWindow,
+} from "./agent-model-window";
 import { summarizeForLead } from "./agent-reports";
 import {
 	agentFacts,
@@ -358,24 +364,46 @@ export function buildAgentRuntimeConfig(
 	// window above all -- and inheriting the session's would discard exactly what
 	// the user named it for.
 	if (profile && providerId === profile.providerId) {
-		return {
-			...shared,
-			apiKey: profile.apiKey,
-			baseUrl: profile.baseUrl,
-			headers: profile.headers,
-			knownModels: profile.knownModels,
-			providerConfig: withSessionFetch(
-				withProviderConfigModelId(profile.providerConfig, modelId),
-				base.providerConfig,
-			),
-		};
+		return withStatedModelWindow(
+			{
+				...shared,
+				apiKey: profile.apiKey,
+				baseUrl: profile.baseUrl,
+				headers: profile.headers,
+				knownModels: profile.knownModels,
+				providerConfig: withSessionFetch(
+					withProviderConfigModelId(profile.providerConfig, modelId),
+					base.providerConfig,
+				),
+			},
+			// The profile's own window: what it was named for, whichever model.
+			configWindow(profile.providerConfig) ??
+				knownModelWindow(profile.knownModels, profile.modelId),
+		);
 	}
 
 	if (providerId === base.providerId) {
-		return {
-			...shared,
-			providerConfig: withProviderConfigModelId(base.providerConfig, modelId),
-		};
+		// The session's model, written another way (`ollama/x` for `x`), is the
+		// session's model: its window comes with it. Another model gets its own
+		// declared window later (`withAgentModelWindow`), never the session's.
+		const sessionModel = sameOllamaModel(modelId, base.modelId);
+		return withStatedModelWindow(
+			{
+				...shared,
+				providerConfig: withProviderConfigModelId(base.providerConfig, modelId),
+			},
+			sessionModel && modelId !== base.modelId
+				? (knownModelWindow(base.knownModels, base.modelId) ??
+						knownModelWindow(
+							(
+								base.providerConfig as
+									| { knownModels?: Record<string, unknown> }
+									| undefined
+							)?.knownModels,
+							base.modelId,
+						))
+				: undefined,
+		);
 	}
 
 	const resolved = resolveProviderConnection?.(providerId);
@@ -385,17 +413,27 @@ export function buildAgentRuntimeConfig(
 				"Configure that provider, or remove the providerId from the agent so it runs on the session's.",
 		);
 	}
-	return {
-		...shared,
-		apiKey: resolved.apiKey,
-		baseUrl: resolved.baseUrl,
-		headers: resolved.headers,
-		knownModels: resolved.knownModels,
-		providerConfig: withSessionFetch(
-			withProviderConfigModelId(resolved.providerConfig, modelId),
-			base.providerConfig,
-		),
-	};
+	// That provider's stored entry is for one model; its window is that
+	// model's, and an agent on another model must not borrow it.
+	const entryModel = (
+		resolved.providerConfig as { modelId?: string } | undefined
+	)?.modelId;
+	return withStatedModelWindow(
+		{
+			...shared,
+			apiKey: resolved.apiKey,
+			baseUrl: resolved.baseUrl,
+			headers: resolved.headers,
+			knownModels: resolved.knownModels,
+			providerConfig: withSessionFetch(
+				withProviderConfigModelId(resolved.providerConfig, modelId),
+				base.providerConfig,
+			),
+		},
+		sameOllamaModel(modelId, entryModel)
+			? configWindow(resolved.providerConfig)
+			: undefined,
+	);
 }
 
 /**
