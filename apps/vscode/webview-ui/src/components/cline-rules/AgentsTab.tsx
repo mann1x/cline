@@ -2,6 +2,7 @@ import { parseApiConfigurationProfiles } from "@shared/api-config-profiles"
 import { AgentInfo, AgentsResponse, DeleteAgentRequest, EmptyRequest, SaveAgentRequest } from "@shared/proto/index.cline"
 import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { FilterableNameSelect } from "@/components/common/FilterableNameSelect"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -231,31 +232,27 @@ const AgentsTab: React.FC<AgentsTabProps> = ({ dropdownContainer }) => {
 
 				<div className="space-y-1">
 					<Label htmlFor="agent-profile">Runs on</Label>
-					<Select
-						onValueChange={(value) => setDraft({ ...draft, profile: value === SESSION_PROFILE ? "" : value })}
-						value={draft.profile || SESSION_PROFILE}>
-						<SelectTrigger className="w-full" id="agent-profile">
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent container={dropdownContainer ?? undefined}>
-							<SelectItem value={SESSION_PROFILE}>The session's own model</SelectItem>
-							{/*
-							 * A profile the agent names but that no longer exists is
-							 * offered as an item of its own. Without it the trigger
-							 * renders empty -- the agent looks like it runs on the
-							 * session's model, when in fact it fails on its first
-							 * call -- and there is nothing to replace.
-							 */}
-							{draft.profile && !profileNames.includes(draft.profile) && (
-								<SelectItem value={draft.profile}>{draft.profile} (missing)</SelectItem>
-							)}
-							{profileNames.map((name) => (
-								<SelectItem key={name} value={name}>
-									{name}
-								</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
+					{/*
+					 * Filtered as you type, like the API configuration profile bar:
+					 * the list of profiles is too long to scroll (pandorum,
+					 * 2026-11-30). A profile the agent names but that no longer
+					 * exists stays offered, marked missing; without it the field
+					 * would read as the session's model while the agent fails on
+					 * its first call.
+					 */}
+					<FilterableNameSelect
+						fixed={[
+							{ value: SESSION_PROFILE, label: "The session's own model" },
+							...(draft.profile && !profileNames.includes(draft.profile)
+								? [{ value: draft.profile, label: `${draft.profile} (missing)` }]
+								: []),
+						]}
+						id="agent-profile"
+						names={profileNames}
+						onChange={(value) => setDraft({ ...draft, profile: value === SESSION_PROFILE ? "" : value })}
+						placeholder="Select a profile, or type to filter…"
+						value={draft.profile || SESSION_PROFILE}
+					/>
 					{draft.profile && !profileNames.includes(draft.profile) ? (
 						<p className="text-xs text-error">
 							The profile “{draft.profile}” no longer exists, so this agent fails when it is called. Pick another
