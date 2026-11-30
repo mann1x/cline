@@ -9,6 +9,8 @@ export type ChatCommandState = {
 	workspaceRoot: string;
 	toolsLocked?: boolean;
 	threadMuted?: boolean;
+	/** The profile this conversation runs on; unset is the bot's own. */
+	profile?: string;
 };
 
 export type ForkSessionResult = {
@@ -48,6 +50,8 @@ export type ChatCommandContext = {
 		input: MuteCommandInput,
 	) => Promise<string | undefined> | string | undefined;
 	describe?: () => Promise<string> | string;
+	/** The saved API configuration profiles a conversation can run on. */
+	listProfiles?: () => Promise<string[]> | string[];
 	/** The conversations on this machine's hub, numbered as `/use` takes them. */
 	listSessions?: () => Promise<string> | string;
 	/** Bind this chat to a listed conversation, by number or id. */
@@ -309,6 +313,11 @@ export const CONNECTOR_MENU_COMMANDS: ReadonlyArray<{
 		description: "Model, profile, approvals and folder of this chat",
 	},
 	{ command: "abort", description: "Stop the current task" },
+	{
+		command: "profile",
+		usage: "[n|name|default]",
+		description: "The model and settings this chat runs on",
+	},
 	{ command: "cwd", usage: "<path>", description: "Change the working folder" },
 	{
 		command: "tools",
@@ -339,6 +348,51 @@ export const CONNECTOR_MENU_COMMANDS: ReadonlyArray<{
 	{ command: "help", description: "Show the commands" },
 	{ command: "exit", description: "Stop this connector" },
 ];
+
+/**
+ * The profile `/profile <wanted>` names: a number from the list, the exact
+ * name (any case), or the one name every typed word appears in -- the same
+ * rule as the profile pickers in VS Code. `default` is the bot's own.
+ */
+export function pickProfile(
+	profiles: readonly string[],
+	wanted: string,
+): string | "default" | { message: string } {
+	const trimmed = wanted.trim();
+	if (trimmed.toLowerCase() === "default") {
+		return "default";
+	}
+	if (/^\d+$/.test(trimmed)) {
+		const index = Number(trimmed) - 1;
+		return (
+			profiles[index] ?? {
+				message:
+					profiles.length > 0
+						? `There is no profile ${trimmed}: /profile lists 1 to ${profiles.length}.`
+						: "No profiles are saved on this machine.",
+			}
+		);
+	}
+	const exact = profiles.find(
+		(name) => name.toLowerCase() === trimmed.toLowerCase(),
+	);
+	if (exact) {
+		return exact;
+	}
+	const words = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
+	const matches = profiles.filter((name) =>
+		words.every((word) => name.toLowerCase().includes(word)),
+	);
+	if (matches.length === 1) {
+		return matches[0] as string;
+	}
+	return {
+		message:
+			matches.length === 0
+				? `No profile matches "${trimmed}". /profile lists them.`
+				: `"${trimmed}" matches ${matches.length} profiles: ${matches.slice(0, 5).join(", ")}${matches.length > 5 ? ", …" : ""}. Be more specific, or use the number from /profile.`,
+	};
+}
 
 function formatHelp(state: ChatCommandState): string {
 	return [
@@ -474,6 +528,51 @@ function createDefaultChatCommandHost(): ChatCommandHost {
 				if (description) {
 					await context.reply(description);
 				}
+			},
+		})
+		.register("command", {
+			names: ["/profile"],
+			isAvailable: (context) => typeof context.listProfiles === "function",
+			run: async ({ args, state }, context) => {
+				const profiles = (await context.listProfiles?.()) ?? [];
+				const wanted = args.join(" ").trim();
+				const current = state.profile
+					? `"${state.profile}"`
+					: "the bot's own profile";
+				if (!wanted) {
+					await context.reply(
+						profiles.length === 0
+							? `This chat runs on ${current}. No profiles are saved on this machine.`
+							: [
+									`This chat runs on ${current}. Profiles:`,
+									...profiles.map(
+										(name, index) =>
+											`${index + 1}. ${name}${name === state.profile ? "  (this chat)" : ""}`,
+									),
+									"",
+									"/profile <n|name> picks one, /profile default goes back to the bot's own. Either starts a fresh session.",
+								].join("\n"),
+					);
+					return;
+				}
+				const chosen = pickProfile(profiles, wanted);
+				if (chosen === "default") {
+					await context.setState({ ...state, profile: undefined });
+					await context.reset?.();
+					await context.reply(
+						"This chat runs on the bot's own profile again. Your next message starts a fresh session.",
+					);
+					return;
+				}
+				if (typeof chosen !== "string") {
+					await context.reply(chosen.message);
+					return;
+				}
+				await context.setState({ ...state, profile: chosen });
+				await context.reset?.();
+				await context.reply(
+					`This chat now runs on profile "${chosen}". Your next message starts a fresh session.`,
+				);
 			},
 		})
 		.register("command", {

@@ -33,6 +33,7 @@ import {
 	type ConnectorApprovals,
 	connectorToolPolicies,
 	readExtensionGlobalState,
+	readStoredProfiles,
 	resolveConnectorModelChoice,
 } from "./session-profile";
 import {
@@ -209,6 +210,39 @@ export async function buildConnectorStartRequest(input: {
 		...(choice?.providerSettingsOverlay
 			? { providerSettingsOverlay: choice.providerSettingsOverlay }
 			: {}),
+	};
+}
+
+/**
+ * What `/profile` needs from a connector: the saved profiles, read fresh each
+ * time (a profile saved in VS Code shows at once), and the start request for
+ * a conversation on one of them, built once per profile. A failed build is
+ * not kept, so a profile fixed in VS Code works on the next message.
+ */
+export function connectorProfileStartRequests(
+	build: (profile: string) => Promise<ChatStartSessionRequest>,
+	readGlobalState: () => Record<string, unknown> | undefined = () =>
+		readExtensionGlobalState(resolveClineDataDir()),
+): {
+	listProfiles: () => string[];
+	startRequestForProfile: (profile: string) => Promise<ChatStartSessionRequest>;
+} {
+	const built = new Map<string, Promise<ChatStartSessionRequest>>();
+	return {
+		listProfiles: () =>
+			readStoredProfiles(readGlobalState()).map((profile) => profile.name),
+		startRequestForProfile: (profile) => {
+			const key = profile.trim().toLowerCase();
+			let pending = built.get(key);
+			if (!pending) {
+				pending = build(profile).catch((error) => {
+					built.delete(key);
+					throw error;
+				});
+				built.set(key, pending);
+			}
+			return pending;
+		},
 	};
 }
 

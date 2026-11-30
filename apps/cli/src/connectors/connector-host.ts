@@ -359,6 +359,16 @@ type ConnectorUserTurnInput<TState extends ConnectorThreadState> = {
 	 */
 	pendingQuestions?: Map<string, PendingConnectorQuestion>;
 	baseStartRequest: ChatStartSessionRequest;
+	/**
+	 * The start request for a conversation on another profile (`/profile`),
+	 * built the way the bot's own is with that profile named. Unset, `/profile`
+	 * is not offered.
+	 */
+	startRequestForProfile?: (
+		profile: string,
+	) => Promise<ChatStartSessionRequest>;
+	/** The saved profiles `/profile` lists. */
+	listProfiles?: () => string[];
 	explicitSystemPrompt: string | undefined;
 	clientId: string;
 	logger: CliLoggerAdapter;
@@ -430,6 +440,23 @@ type ConnectorUserTurnInput<TState extends ConnectorThreadState> = {
 		error: Error;
 	}) => Promise<void>;
 } & ConnectorTurnCoordination;
+
+/**
+ * The start request a conversation builds on: its own profile's when it
+ * picked one with `/profile`, else the bot's.
+ */
+async function startBaseFor<TState extends ConnectorThreadState>(
+	input: Pick<
+		ConnectorUserTurnInput<TState>,
+		"baseStartRequest" | "startRequestForProfile"
+	>,
+	state: ConnectorThreadState,
+): Promise<ChatStartSessionRequest> {
+	const profile = state.profile?.trim();
+	return profile && input.startRequestForProfile
+		? input.startRequestForProfile(profile)
+		: input.baseStartRequest;
+}
 
 export async function handleConnectorUserTurn<
 	TState extends ConnectorThreadState,
@@ -689,6 +716,9 @@ export async function handleConnectorUserTurn<
 						input.baseStartRequest.workspaceRoot,
 					toolsLocked: input.forceDisableTools,
 					threadMuted: isThreadMutedInBindings(turnBindings, input.thread),
+					...(effectiveCurrent.profile
+						? { profile: effectiveCurrent.profile }
+						: {}),
 				};
 			},
 			setState: async (next: ChatCommandState) => {
@@ -711,6 +741,7 @@ export async function handleConnectorUserTurn<
 						: next.autoApproveTools,
 					cwd: next.cwd,
 					workspaceRoot: next.workspaceRoot,
+					profile: next.profile,
 					// Kept only for a folder of the thread's own, tied to the model
 					// it was written for; otherwise the start request's applies.
 					...(next.cwd !== input.baseStartRequest.cwd
@@ -734,7 +765,8 @@ export async function handleConnectorUserTurn<
 					(effectiveCurrent.workspaceRoot ||
 						input.baseStartRequest.workspaceRoot) !== next.workspaceRoot ||
 					(effectiveCurrent.systemPrompt ||
-						input.baseStartRequest.systemPrompt) !== systemPrompt;
+						input.baseStartRequest.systemPrompt) !== systemPrompt ||
+					(effectiveCurrent.profile ?? "") !== (next.profile ?? "");
 				if (runtimeConfigChanged && currentState.sessionId?.trim()) {
 					await clearSession({
 						thread: input.thread,
@@ -902,6 +934,9 @@ export async function handleConnectorUserTurn<
 				}
 				input.requestStop(`${input.transport}_stop_command`);
 			},
+			...(input.listProfiles && input.startRequestForProfile
+				? { listProfiles: input.listProfiles }
+				: {}),
 			describe: async () => {
 				const current = await loadThreadState(
 					input.thread,
@@ -1006,7 +1041,11 @@ export async function handleConnectorUserTurn<
 				const row = sessionId
 					? await input.client.getSession(sessionId).catch(() => undefined)
 					: undefined;
-				const base = input.baseStartRequest;
+				// The conversation's own profile when it picked one; a profile
+				// that no longer exists still says so here rather than failing.
+				const base = await startBaseFor(input, effectiveCurrent).catch(
+					() => input.baseStartRequest,
+				);
 				const readOnly = base.toolPolicies?.["*"]?.enabled === false;
 				const autoApprove =
 					effectiveCurrent.autoApproveTools ?? base.autoApproveTools === true;
@@ -1024,6 +1063,7 @@ export async function handleConnectorUserTurn<
 						: undefined;
 				return [
 					`model: ${provider} / ${model}`,
+					`profile: ${effectiveCurrent.profile ? `"${effectiveCurrent.profile}" (this chat)` : "the bot's own"}`,
 					`approvals: ${readOnly ? "read-only" : autoApprove ? "auto (yolo on)" : "ask"}`,
 					`tools: ${effectiveCurrent.enableTools === false ? "off" : "on"}`,
 					`folder: ${effectiveCurrent.cwd || base.cwd || base.workspaceRoot}`,
@@ -1044,7 +1084,7 @@ export async function handleConnectorUserTurn<
 						input.forceDisableTools,
 					);
 					const config = buildThreadStartRequest(
-						input.baseStartRequest,
+						await startBaseFor(input, effectiveCurrent),
 						effectiveCurrent,
 					);
 					const metadata = {
@@ -1152,7 +1192,7 @@ export async function handleConnectorUserTurn<
 		input.forceDisableTools,
 	);
 	const startRequest = buildThreadStartRequest(
-		input.baseStartRequest,
+		await startBaseFor(input, effectiveCurrentState),
 		effectiveCurrentState,
 	);
 	const keyedActiveTurn = input.activeTurns?.get(turnKey);
@@ -1254,7 +1294,7 @@ async function runConnectorRuntimeTurnWithRecovery<
 		input.forceDisableTools,
 	);
 	const startRequest = buildThreadStartRequest(
-		input.baseStartRequest,
+		await startBaseFor(input, effectiveCurrentState),
 		effectiveCurrentState,
 	);
 	const { prompt, userImages, userFiles } = await buildUserInputMessage(

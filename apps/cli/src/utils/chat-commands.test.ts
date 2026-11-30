@@ -4,6 +4,7 @@ import {
 	isCommandAddressedToBot,
 	maybeHandleChatCommand,
 	normalizeCommandName,
+	pickProfile,
 } from "./chat-commands";
 
 describe("chat commands", () => {
@@ -425,5 +426,76 @@ describe("chat commands", () => {
 		expect(handled).toBe(true);
 		expect(abort).toHaveBeenCalledTimes(1);
 		expect(reply).not.toHaveBeenCalled();
+	});
+});
+
+describe("/profile", () => {
+	const PROFILES = [
+		"lappy xollama / mannix/omnimerge-v6:IQ2_XS",
+		"pandorum - glm-5.3-flash:cloud",
+		"pandorumx - Omnimege v6 iq2_xxs",
+	];
+	const make = (profile?: string) => {
+		let state = {
+			enableTools: true,
+			autoApproveTools: false,
+			cwd: "/w",
+			workspaceRoot: "/w",
+			...(profile ? { profile } : {}),
+		};
+		const replies: string[] = [];
+		const reset = vi.fn(async () => undefined);
+		const context = {
+			enabled: true,
+			getState: async () => state,
+			setState: async (next: typeof state) => {
+				state = next;
+			},
+			reply: async (text: string) => {
+				replies.push(text);
+			},
+			reset,
+			listProfiles: () => PROFILES,
+		};
+		return { context, replies, reset, state: () => state };
+	};
+
+	it("picks by number, exact name, or the words of one name", () => {
+		expect(pickProfile(PROFILES, "2")).toBe(PROFILES[1]);
+		expect(pickProfile(PROFILES, "PANDORUM - GLM-5.3-FLASH:CLOUD")).toBe(
+			PROFILES[1],
+		);
+		expect(pickProfile(PROFILES, "lappy omnimerge")).toBe(PROFILES[0]);
+		expect(pickProfile(PROFILES, "default")).toBe("default");
+		expect(pickProfile(PROFILES, "9")).toEqual({
+			message: "There is no profile 9: /profile lists 1 to 3.",
+		});
+		expect(pickProfile(PROFILES, "pandorum")).toMatchObject({
+			message: expect.stringContaining("matches 2 profiles"),
+		});
+	});
+
+	it("lists the profiles with this chat's marked", async () => {
+		const chat = make(PROFILES[1]);
+		await maybeHandleChatCommand("/profile", chat.context);
+		expect(chat.replies[0]).toContain(
+			`This chat runs on "${PROFILES[1]}". Profiles:`,
+		);
+		expect(chat.replies[0]).toContain(`2. ${PROFILES[1]}  (this chat)`);
+	});
+
+	it("switches the chat's profile and starts a fresh session", async () => {
+		const chat = make();
+		await maybeHandleChatCommand("/profile lappy", chat.context);
+		expect(chat.state().profile).toBe(PROFILES[0]);
+		expect(chat.reset).toHaveBeenCalledTimes(1);
+		await maybeHandleChatCommand("/profile default", chat.context);
+		expect(chat.state().profile).toBeUndefined();
+	});
+
+	it("is not offered by a connector that cannot run another profile", async () => {
+		const chat = make();
+		const { listProfiles: _omit, ...without } = chat.context;
+		expect(await maybeHandleChatCommand("/profile", without)).toBe(false);
 	});
 });

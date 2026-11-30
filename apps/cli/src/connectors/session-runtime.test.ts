@@ -77,6 +77,7 @@ vi.mock("./session-profile", async () => {
 import {
 	buildConnectorStartRequest,
 	buildThreadStartRequest,
+	connectorProfileStartRequests,
 	connectorPromptKey,
 	isReusableConnectorSession,
 } from "./session-runtime";
@@ -409,5 +410,53 @@ describe("buildThreadStartRequest", () => {
 			if (previous === undefined) delete process.env.CLINE_TEAMMATES;
 			else process.env.CLINE_TEAMMATES = previous;
 		}
+	});
+});
+
+describe("connectorProfileStartRequests", () => {
+	const state = {
+		apiConfigurationProfiles: JSON.stringify([
+			{
+				name: "lappy",
+				snapshot: { global: {}, mode: { apiProvider: "ollama" } },
+			},
+			{
+				name: "cloud",
+				snapshot: { global: {}, mode: { apiProvider: "anthropic" } },
+			},
+		]),
+	};
+
+	it("lists the saved profiles, read each time", () => {
+		let current: Record<string, unknown> = state;
+		const requests = connectorProfileStartRequests(
+			async () => ({}) as never,
+			() => current,
+		);
+		expect(requests.listProfiles()).toEqual(["lappy", "cloud"]);
+		current = {};
+		expect(requests.listProfiles()).toEqual([]);
+	});
+
+	it("builds a profile's start request once, and tries again after a failure", async () => {
+		let calls = 0;
+		const requests = connectorProfileStartRequests(
+			async (profile) => {
+				calls++;
+				if (calls === 1) throw new Error(`No profile named "${profile}"`);
+				return { model: profile } as never;
+			},
+			() => state,
+		);
+		await expect(requests.startRequestForProfile("lappy")).rejects.toThrow(
+			"No profile named",
+		);
+		expect(await requests.startRequestForProfile("lappy")).toEqual({
+			model: "lappy",
+		});
+		expect(await requests.startRequestForProfile("LAPPY")).toEqual({
+			model: "lappy",
+		});
+		expect(calls).toBe(2);
 	});
 });

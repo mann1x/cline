@@ -45,6 +45,7 @@ import {
 import { parseConnectorApprovals } from "../session-profile";
 import {
 	buildConnectorStartRequest,
+	connectorProfileStartRequests,
 	readSessionReplyText,
 	stopConnectorSessions,
 } from "../session-runtime";
@@ -945,7 +946,7 @@ class TelegramConnector extends ConnectorBase<
 		const activeTurns = new Map<string, ActiveConnectorTurn>();
 		const pendingApprovals = new Map<string, PendingConnectorApproval>();
 		const pendingQuestions = new Map<string, PendingConnectorQuestion>();
-		const builtStartRequest = await buildTelegramStartRequest(options, io, {
+		const startLoggerConfig = {
 			enabled: loggerAdapter.runtimeConfig.enabled,
 			level: loggerAdapter.runtimeConfig.level,
 			destination: loggerAdapter.runtimeConfig.destination,
@@ -953,13 +954,30 @@ class TelegramConnector extends ConnectorBase<
 				transport: "telegram",
 				botUserName: options.botUsername,
 			},
-		});
+		};
+		const builtStartRequest = await buildTelegramStartRequest(
+			options,
+			io,
+			startLoggerConfig,
+		);
 		// Questions come back as buttons (or a typed reply, caught below before
 		// the turn queue), so this connector serves ask_question.
 		const startRequest: typeof builtStartRequest = {
 			...builtStartRequest,
 			clientContributions: [CONNECTOR_QUESTION_CONTRIBUTION],
 		};
+		// `/profile`: a conversation on another saved profile, built exactly as
+		// the bot's own start request is, with that profile named instead.
+		const profileStartRequests = connectorProfileStartRequests(
+			async (profile) => ({
+				...(await buildTelegramStartRequest(
+					{ ...options, profile, provider: undefined, model: undefined },
+					io,
+					startLoggerConfig,
+				)),
+				clientContributions: [CONNECTOR_QUESTION_CONTRIBUTION],
+			}),
+		);
 		const userInstructionService = createUserInstructionConfigService({
 			skills: { workspacePath: startRequest.cwd },
 			rules: { workspacePath: startRequest.cwd },
@@ -1069,6 +1087,8 @@ class TelegramConnector extends ConnectorBase<
 						pendingApprovals,
 						pendingQuestions,
 						baseStartRequest: startRequest,
+						startRequestForProfile: profileStartRequests.startRequestForProfile,
+						listProfiles: profileStartRequests.listProfiles,
 						explicitSystemPrompt:
 							options.systemPrompt?.trim() ||
 							getConnectorSystemPrompt("Telegram"),

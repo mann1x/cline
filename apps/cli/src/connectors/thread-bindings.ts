@@ -14,6 +14,11 @@ export type ConnectorThreadState = {
 	systemPrompt?: string;
 	/** `provider/model` the stored prompt was written for; stale after a switch. */
 	systemPromptKey?: string;
+	/**
+	 * The API configuration profile this conversation runs on (`/profile`);
+	 * unset runs the bot's own (its `--profile`, else what VS Code runs).
+	 */
+	profile?: string;
 	participantKey?: string;
 	participantLabel?: string;
 	welcomeSentAt?: string;
