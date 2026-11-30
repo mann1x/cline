@@ -1387,6 +1387,70 @@ export async function requestHubDrain(
 	reason?: string,
 	options?: { off?: boolean },
 ): Promise<boolean> {
+	return (await postHubDrain(url, authToken, reason, options)).ok;
+}
+
+/** What a drain reply says about the work still in the hub. */
+export interface HubDrainProgress {
+	drained: boolean;
+	idle: boolean;
+	activeRpcTurns?: number;
+	pendingRuns?: number;
+}
+
+/**
+ * Drain the hub, then wait until it is idle -- no turn executing, nothing
+ * accepted and unstarted -- or `waitMs` runs out. A stop after this does not
+ * cut a reply off mid-turn. Idle is the hub's own `idle`, not "no session has
+ * a client": a bot stays attached to its conversation between messages, and
+ * that count never reaches zero while a bot runs.
+ *
+ * Repeating the drain is the status read: it changes nothing once draining
+ * and answers with the same status as `hub.status`.
+ */
+export async function drainHubUntilIdle(
+	url: string,
+	authToken: string | undefined,
+	reason: string,
+	options: { waitMs: number; pollMs?: number },
+): Promise<HubDrainProgress> {
+	const deadline = Date.now() + Math.max(0, options.waitMs);
+	const pollMs = options.pollMs ?? 1_000;
+	let last: HubDrainProgress = { drained: false, idle: false };
+	for (;;) {
+		const response = await postHubDrain(url, authToken, reason).catch(
+			() => undefined,
+		);
+		if (response?.ok) {
+			const status = (await response.json().catch(() => ({}))) as {
+				idle?: unknown;
+				activeRpcTurns?: unknown;
+				pendingRuns?: unknown;
+			};
+			last = {
+				drained: true,
+				idle: status.idle === true,
+				...(typeof status.activeRpcTurns === "number"
+					? { activeRpcTurns: status.activeRpcTurns }
+					: {}),
+				...(typeof status.pendingRuns === "number"
+					? { pendingRuns: status.pendingRuns }
+					: {}),
+			};
+		}
+		if (last.idle || Date.now() >= deadline) {
+			return last;
+		}
+		await new Promise((resolve) => setTimeout(resolve, pollMs));
+	}
+}
+
+async function postHubDrain(
+	url: string,
+	authToken?: string,
+	reason?: string,
+	options?: { off?: boolean },
+): Promise<Response> {
 	ensureLoopbackProxyBypass();
 	const parsed = new URL(url);
 	const resolvedAuthToken =
@@ -1404,13 +1468,12 @@ export async function requestHubDrain(
 	if (options?.off) {
 		parsed.searchParams.set("off", "1");
 	}
-	const response = await fetch(parsed, {
+	return await fetch(parsed, {
 		method: "POST",
 		headers: resolvedAuthToken
 			? { authorization: `Bearer ${resolvedAuthToken}` }
 			: undefined,
 	});
-	return response.ok;
 }
 
 export async function requestHubShutdown(

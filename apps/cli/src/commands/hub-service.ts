@@ -116,7 +116,7 @@ export function buildHubServiceConfig(input: {
 			}),
 		},
 		stopCommands: [
-			[cli, "hub", "drain", "--reason", "service stop"],
+			[cli, "hub", "drain", "--reason", "service stop", "--wait", "45"],
 			[cli, "hub", "stop"],
 		],
 		stopTimeoutSecs: 60,

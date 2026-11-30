@@ -1586,6 +1586,54 @@ describe("requestHubDrain", () => {
 		expect(requested.searchParams.get("off")).toBeNull();
 	});
 
+	it("drains, then waits for the hub's own idle", async () => {
+		const replies = [
+			{ idle: false, activeRpcTurns: 1, pendingRuns: 0 },
+			{ idle: false, activeRpcTurns: 1, pendingRuns: 0 },
+			{ idle: true, activeRpcTurns: 0, pendingRuns: 0 },
+		];
+		const fetchMock = vi.fn(async () => ({
+			ok: true,
+			json: async () => replies.shift(),
+		}));
+		vi.stubGlobal("fetch", fetchMock);
+		const { drainHubUntilIdle } = await import(".");
+
+		await expect(
+			drainHubUntilIdle("ws://127.0.0.1:25463/hub", "token", "service stop", {
+				waitMs: 5_000,
+				pollMs: 1,
+			}),
+		).resolves.toEqual({
+			drained: true,
+			idle: true,
+			activeRpcTurns: 0,
+			pendingRuns: 0,
+		});
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+
+	it("gives up at the wait and says what was still running", async () => {
+		const fetchMock = vi.fn(async () => ({
+			ok: true,
+			json: async () => ({ idle: false, activeRpcTurns: 2, pendingRuns: 1 }),
+		}));
+		vi.stubGlobal("fetch", fetchMock);
+		const { drainHubUntilIdle } = await import(".");
+
+		await expect(
+			drainHubUntilIdle("ws://127.0.0.1:25463/hub", "token", "stop", {
+				waitMs: 0,
+			}),
+		).resolves.toEqual({
+			drained: true,
+			idle: false,
+			activeRpcTurns: 2,
+			pendingRuns: 1,
+		});
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
 	it("sets the off param so a drain can be lifted", async () => {
 		const fetchMock = vi.fn(async (_input: unknown, _init?: unknown) => ({
 			ok: true,

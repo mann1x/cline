@@ -1,7 +1,7 @@
 import {
 	clearHubDiscovery,
+	drainHubUntilIdle,
 	ensureDetachedHubServer,
-	localHubHasNoActiveSessions,
 	probeHubServer,
 	readHubDiscovery,
 	requestHubDrain,
@@ -185,34 +185,73 @@ export function createHubCommand(
 		.description("Refuse new mutating work while accepted runs finish")
 		.option("--reason <text>", "Why the hub is draining")
 		.option("--off", "Lift the drain and accept new mutating work again")
+		.option(
+			"--wait <seconds>",
+			"Then wait up to this long for running turns to finish",
+			parseWaitSeconds,
+		)
 		.action(
-			action(async (cmdOptions: { reason?: string; off?: boolean }) => {
-				const owner = resolveCliHubOwnerContext();
-				const discovery = await readHubDiscovery(owner.discoveryPath);
-				if (!discovery?.url) {
-					io.writeErr("No hub is running.");
-					fail();
-					return;
-				}
-				const draining = cmdOptions.off !== true;
-				const ok = await requestHubDrain(
-					discovery.url,
-					discovery.authToken,
-					cmdOptions.reason ??
-						(draining ? "cline hub drain" : "cline hub drain --off"),
-					{ off: !draining },
-				);
-				if (!ok) {
-					io.writeErr(
-						draining
-							? "Hub drain request failed."
-							: "Hub un-drain request failed.",
+			action(
+				async (cmdOptions: {
+					reason?: string;
+					off?: boolean;
+					wait?: number;
+				}) => {
+					const owner = resolveCliHubOwnerContext();
+					const discovery = await readHubDiscovery(owner.discoveryPath);
+					if (!discovery?.url) {
+						io.writeErr("No hub is running.");
+						fail();
+						return;
+					}
+					const draining = cmdOptions.off !== true;
+					if (draining && cmdOptions.wait !== undefined) {
+						// Turns that are running finish; the stop that follows (the
+						// service's) does not cut a reply off halfway.
+						const progress = await drainHubUntilIdle(
+							discovery.url,
+							discovery.authToken,
+							cmdOptions.reason ?? "cline hub drain",
+							{ waitMs: cmdOptions.wait * 1_000 },
+						);
+						if (!progress.drained) {
+							io.writeErr("Hub drain request failed.");
+							fail();
+							return;
+						}
+						if (!progress.idle) {
+							io.writeErr(
+								`Hub still has ${progress.activeRpcTurns ?? "?"} running turn(s) and ${progress.pendingRuns ?? "?"} queued run(s) after ${cmdOptions.wait}s.`,
+							);
+						}
+						io.writeln(
+							JSON.stringify({
+								draining,
+								idle: progress.idle,
+								url: discovery.url,
+							}),
+						);
+						return;
+					}
+					const ok = await requestHubDrain(
+						discovery.url,
+						discovery.authToken,
+						cmdOptions.reason ??
+							(draining ? "cline hub drain" : "cline hub drain --off"),
+						{ off: !draining },
 					);
-					fail();
-					return;
-				}
-				io.writeln(JSON.stringify({ draining, url: discovery.url }));
-			}),
+					if (!ok) {
+						io.writeErr(
+							draining
+								? "Hub drain request failed."
+								: "Hub un-drain request failed.",
+						);
+						fail();
+						return;
+					}
+					io.writeln(JSON.stringify({ draining, url: discovery.url }));
+				},
+			),
 		);
 
 	hub
@@ -232,11 +271,17 @@ export function createHubCommand(
 				const owner = resolveCliHubOwnerContext();
 				const discovery = await readHubDiscovery(owner.discoveryPath);
 				if (discovery?.url) {
-					const drained = await requestHubDrain(
+					// Drains and waits in one: idle is the hub's own (no turn
+					// running, nothing queued). "No session has a client" never
+					// came true while a bot was attached to its conversation, so
+					// an upgrade with a bot running always gave up.
+					const progress = await drainHubUntilIdle(
 						discovery.url,
 						discovery.authToken,
 						"cline hub upgrade",
-					).catch(() => false);
+						{ waitMs: cmdOptions.wait * 1_000 },
+					).catch(() => ({ drained: false, idle: false }));
+					const drained = progress.drained;
 					// An aborted upgrade must hand the hub back: leaving it
 					// draining refuses all new mutating work until a restart.
 					const undrain = async (): Promise<void> => {
@@ -251,23 +296,13 @@ export function createHubCommand(
 						).catch(() => false);
 					};
 					try {
-						const deadline = Date.now() + cmdOptions.wait * 1_000;
-						let idle = false;
-						// Check at least once so --wait 0 still observes an idle hub.
-						for (;;) {
-							idle = await localHubHasNoActiveSessions(
-								discovery.url,
-								discovery.authToken,
-							).catch(() => true);
-							if (idle || Date.now() >= deadline) {
-								break;
-							}
-							await new Promise((resolve) => setTimeout(resolve, 1_000));
-						}
+						// A hub that cannot be drained (an older one, gone) is
+						// replaced as before.
+						const idle = progress.idle || !drained;
 						if (!idle) {
 							await undrain();
 							io.writeErr(
-								"Hub is still serving sessions after the wait window; not replacing it. Re-run with a longer --wait, or finish the sessions first.",
+								"Hub still has turns running after the wait window; not replacing it. Re-run with a longer --wait, or let the running replies finish.",
 							);
 							fail();
 							return;

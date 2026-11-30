@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const {
 	mockClearHubDiscovery,
 	mockEnsureDetachedHubServer,
-	mockLocalHubHasNoActiveSessions,
+	mockDrainHubUntilIdle,
 	mockProbeHubServer,
 	mockReadHubDiscovery,
 	mockRequestHubDrain,
@@ -13,7 +13,7 @@ const {
 } = vi.hoisted(() => ({
 	mockClearHubDiscovery: vi.fn(),
 	mockEnsureDetachedHubServer: vi.fn(),
-	mockLocalHubHasNoActiveSessions: vi.fn(),
+	mockDrainHubUntilIdle: vi.fn(),
 	mockProbeHubServer: vi.fn(),
 	mockReadHubDiscovery: vi.fn(),
 	mockRequestHubDrain: vi.fn(),
@@ -31,7 +31,7 @@ const {
 vi.mock("@cline/core", () => ({
 	clearHubDiscovery: mockClearHubDiscovery,
 	ensureDetachedHubServer: mockEnsureDetachedHubServer,
-	localHubHasNoActiveSessions: mockLocalHubHasNoActiveSessions,
+	drainHubUntilIdle: mockDrainHubUntilIdle,
 	probeHubServer: mockProbeHubServer,
 	readHubDiscovery: mockReadHubDiscovery,
 	requestHubDrain: mockRequestHubDrain,
@@ -210,8 +210,7 @@ describe("createHubCommand", () => {
 			url: "ws://127.0.0.1:25463/hub",
 			authToken: "token",
 		});
-		mockRequestHubDrain.mockResolvedValue(true);
-		mockLocalHubHasNoActiveSessions.mockResolvedValue(true);
+		mockDrainHubUntilIdle.mockResolvedValue({ drained: true, idle: true });
 		mockStopLocalHubServerGracefully.mockResolvedValue(true);
 		mockEnsureDetachedHubServer.mockResolvedValue({
 			url: "ws://127.0.0.1:25463/hub",
@@ -223,11 +222,16 @@ describe("createHubCommand", () => {
 
 		expect(errors).toEqual([]);
 		expect(exitCode()).toBe(0);
-		expect(mockLocalHubHasNoActiveSessions).toHaveBeenCalled();
+		expect(mockDrainHubUntilIdle).toHaveBeenCalledWith(
+			"ws://127.0.0.1:25463/hub",
+			"token",
+			"cline hub upgrade",
+			{ waitMs: 0 },
+		);
 		expect(mockStopLocalHubServerGracefully).toHaveBeenCalled();
 		expect(mockEnsureDetachedHubServer).toHaveBeenCalled();
-		// The drain was never lifted manually: the drained hub was replaced.
-		expect(mockRequestHubDrain).toHaveBeenCalledTimes(1);
+		// The drain was never lifted: the drained hub was replaced.
+		expect(mockRequestHubDrain).not.toHaveBeenCalled();
 		expect(JSON.parse(output[0] || "")).toEqual({
 			upgraded: true,
 			url: "ws://127.0.0.1:25463/hub",
@@ -240,16 +244,21 @@ describe("createHubCommand", () => {
 			authToken: "token",
 		});
 		mockRequestHubDrain.mockResolvedValue(true);
-		mockLocalHubHasNoActiveSessions.mockResolvedValue(false);
+		mockDrainHubUntilIdle.mockResolvedValue({
+			drained: true,
+			idle: false,
+			activeRpcTurns: 1,
+		});
 
 		const { cmd, errors, exitCode } = createCommand();
 		await cmd.parseAsync(["upgrade", "--wait", "0"], { from: "user" });
 
 		expect(exitCode()).toBe(1);
-		expect(errors[0]).toContain("still serving sessions");
+		expect(errors[0]).toContain("still has turns running");
 		expect(mockStopLocalHubServerGracefully).not.toHaveBeenCalled();
 		expect(mockEnsureDetachedHubServer).not.toHaveBeenCalled();
-		expect(mockRequestHubDrain).toHaveBeenCalledTimes(2);
+		// Only the un-drain: the drain itself went through drainHubUntilIdle.
+		expect(mockRequestHubDrain).toHaveBeenCalledTimes(1);
 		expect(mockRequestHubDrain).toHaveBeenLastCalledWith(
 			"ws://127.0.0.1:25463/hub",
 			"token",
