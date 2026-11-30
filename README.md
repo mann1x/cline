@@ -739,6 +739,28 @@ cline connect discord --application-id $DISCORD_APP_ID --bot-token $DISCORD_BOT_
 
 Run `cline connect` to list every channel, and `cline connect <channel> --help` for that channel's flags and the environment variables it reads.
 
+In VS Code, **Settings → Messaging** sets up Telegram without the command line:
+the bot token (kept in an encrypted vault on Windows), who may talk to the bot,
+Start, Restart and Stop, and the hub that runs it, with a status light. On
+Windows the hub can run as a service, so the bot keeps working with no window
+open and from boot (`cline hub service install --auto`).
+
+### Install on a host without VS Code
+
+```bash
+# Linux and macOS (also over ssh: ssh host 'curl … | sh -s -- --service')
+curl -fsSL https://raw.githubusercontent.com/mann1x/cline/main/scripts/install.sh | sh
+```
+
+```powershell
+# Windows
+irm https://raw.githubusercontent.com/mann1x/cline/main/scripts/install.ps1 | iex
+```
+
+The installer downloads the CLI built for the latest release, checks it against
+the release's SHA-256 list, and puts `cline` on your PATH. `--service`
+(`-Service` on Windows) also runs the hub as a service.
+
 ## Headless CLI for CI/CD
 
 Run Cerebriline with zero interaction for scripting and automation. Pipe input, get JSON output, chain commands, integrate into CI/CD pipelines.

@@ -30,6 +30,15 @@ them as a swarm on a snapshot of your context with one merged report.
 Every agent feature, with example prompts, is documented in
 [docs/features/agents.mdx](https://github.com/mann1x/cline/blob/main/docs/features/agents.mdx).
 
+**Chat with it from Telegram.** Settings → Messaging sets up a Telegram bot:
+start conversations from your phone, approve tools and answer the model's
+questions with buttons, and see the hub and each bot with a status light. Only
+the people you name can use it, and the token stays in an encrypted vault on
+Windows. The hub can run as a Windows service, so the bot keeps working with
+no window open. Hosts without VS Code install with one line:
+`curl -fsSL https://raw.githubusercontent.com/mann1x/cline/main/scripts/install.sh | sh`
+(Windows: `install.ps1`).
+
 **Every agent works in a sandbox.** Every delegated agent (sub-agents, swarm
 workers, teammates, configured agents) writes to a private copy-on-write overlay,
 and its changes come back to the lead as revisions to review and adopt. Nothing is

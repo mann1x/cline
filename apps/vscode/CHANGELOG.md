@@ -5,6 +5,85 @@ built for local and small models.
 
 Upstream Cline's own changelog is a separate document and is not reproduced here.
 
+## [4.100.317] — 2026-11-30
+
+### New
+
+- **Messaging settings.** A new Messaging tab in Settings sets up the
+  Telegram bot: its token (kept in the encrypted connector vault, shown only
+  as "saved"), who may talk to it (one or more Telegram user IDs, separated
+  by commas), and Start, Stop and Restart. The settings live in the hub, so
+  every window and the CLI see the same ones. Turning messaging on downloads
+  the Cerebriline CLI built for this version once, checked against the
+  release's SHA-256 list. On Windows the same tab installs the background
+  service, so the bot keeps running with no window open, from boot if you
+  ask (installing asks once for administrator rights).
+- **Messaging: the hub and each bot have their own status and controls.**
+  A Hub panel at the top shows a coloured light (green running, blue
+  working with the number of turns, orange starting or stopping, red
+  stopped after an error, gray not running) and Start, Stop and Restart
+  for the hub. Two switches show their state: "Run as a Windows service"
+  and "Start at boot"; changing either asks for administrator rights. Each
+  bot shows its own light (running, restarting, gave up with the reason,
+  stopped) with Start, Restart and Stop bot. Only the apps you set up get a
+  card; the others are under "Set up another app".
+- **An agent's "Runs on" list filters as you type**, like the profile list
+  in API Configuration: every word typed has to appear in the profile's
+  name, in any order. Arrow keys and Enter pick; "The session's own model"
+  stays at the top.
+- **Install Cerebriline on a host without VS Code.** One line installs the
+  CLI and its hub, checked against the release's SHA-256 list, also over
+  ssh on a remote host:
+  `curl -fsSL https://raw.githubusercontent.com/mann1x/cline/main/scripts/install.sh | sh`
+  on Linux and macOS, `irm https://raw.githubusercontent.com/mann1x/cline/main/scripts/install.ps1 | iex`
+  on Windows. `--service` (`-Service`) also installs the hub as a Windows
+  service; the Linux and macOS services follow.
+- **The hub as a Windows service.** `cline hub service install [--auto]`
+  registers `CerebrilineHub`: the hub runs as you, with no window open,
+  from boot if asked, restarted when it fails, and stopped by letting its
+  turns finish. `start`, `stop`, `restart`, `status [--json]` and
+  `autostart on|off` manage it; only installing, removing and the boot
+  setting ask for administrator rights.
+- **The release carries the CLI.** Each release now attaches the CLI for
+  Windows, macOS and Linux (`cerebriline-cli-<platform>-<arch>.tar.gz`) with
+  a SHA-256 list, the archives the Messaging tab downloads.
+
+### Telegram
+
+- **Approvals and questions in the chat.** A tool that changes something
+  asks with Approve and Deny buttons; the model's questions arrive with
+  their options as buttons (one per row), or answer them in your own words.
+  An answered card turns into its outcome, so no stale buttons are left.
+  In ask mode reading, the question and the task board run without asking.
+- **Runs your model and your approvals.** The bot uses the extension's
+  Act model and the approval mode you choose (`--approvals
+  ask|auto|read-only`, default ask), not whatever provider wrote last.
+- **Safer by default.** Telegram refuses to start without an allowlist
+  (`--allowed-user-id`, several IDs separated by commas) or a hook, and an
+  authorization hook that fails now denies. The bot token is kept out of
+  command lines and saved arguments, in a credential vault that is
+  encrypted on Windows. A second program polling the same bot is detected
+  and the bot steps aside instead of fighting it.
+- **Fixed:** a chat kept the prompt and approvals it first met; `/abort`
+  posted an empty message and left live buttons.
+
+### Fixes
+
+- **Restarting a bot from the Messaging tab no longer kills it.** The
+  restart started the bot with no arguments, so Telegram refused to start
+  without its allowed user IDs, five times, and the hub gave up. A start or
+  restart without arguments now uses the bot's saved ones, and a start you
+  ask for is a fresh try after the hub gave up.
+- **A bot made with `cline connect` shows as set up and running** in the
+  Messaging tab (it showed "not set up" while it ran), and saving its
+  settings keeps the token it already has.
+
+- **The first line of a thinking block is readable.** The fade at the top of
+  a scrolling thinking block covered the first visible line, all of it with
+  a small font, and while the model streams that line is always there. The
+  block now starts a little lower and the fade is shorter, so the fade's
+  solid part falls on empty space.
+
 ## [4.100.316] — 2026-11-29
 
 ### Fixes
