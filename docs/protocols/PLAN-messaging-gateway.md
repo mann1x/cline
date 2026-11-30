@@ -712,15 +712,22 @@ Gaps found on the way:
   runtime, the bot answers. `/abort` also no longer posts an empty message
   or leaves live buttons (3017589c01).
 
+- **The Windows CLI package carries the host** (993ec5550b, 696381d1af):
+  `hub-service-binary.yml` builds it with MSVC and commits it into
+  `apps/vscode/assets/hub-service/`; the CLI build copies it beside
+  `cline.exe`. Installed on pandorum from the package: the service runs
+  the CI-built host.
+
 Next, in order:
 
-1. Ship the host: CI publishes `cerebriline-hub-service.exe`, the Windows
-   CLI package carries it beside `cline.exe`, and the extension runs the
-   same install (its own staged runtime) from the Messaging settings.
-2. The reboot test with the service Automatic and nobody logged on (needs
-   the owner's go to reboot pandorum), then the Linux unit and the macOS
+1. The Messaging tab in VS Code Settings, with the extension running the
+   same service install (its own staged runtime) from it.
+2. The Linux unit (systemd --user with lingering) and the macOS
    LaunchDaemon.
-3. The Messaging tab in VS Code Settings.
+3. **Last** (owner, 2026-11-30): the reboot test with the service
+   Automatic and nobody logged on; it needs the owner's go to reboot
+   pandorum. The phase 0 spike service (`CerebrilineHubSpike`, manual)
+   stays installed for it, with `boot-connect.flag` and `probe.ps1` ready.
 
 ## Tests
 
