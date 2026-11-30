@@ -990,6 +990,7 @@ export const ChatRowContent = memo(
 							<div>
 								<div onClick={(e) => e.stopPropagation()}>
 									<McpToolRow
+										autoApproveLabel="Always approve this tool"
 										serverName={useMcpServer.serverName}
 										tool={{
 											name: useMcpServer.toolName || "",

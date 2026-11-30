@@ -8,6 +8,8 @@ import { McpServiceClient } from "@/services/grpc-client"
 type McpToolRowProps = {
 	tool: McpTool
 	serverName?: string
+	/** The tick box's label; the approval card says what ticking it means there. */
+	autoApproveLabel?: string
 }
 
 // These tick boxes are the only thing that sets a tool's auto-approve flag,
@@ -19,7 +21,7 @@ type McpToolRowProps = {
 // lives in a setting nothing else writes, no tool could be approved at all.
 export const SHOW_MCP_PER_TOOL_AUTO_APPROVE = true
 
-const McpToolRow = ({ tool, serverName }: McpToolRowProps) => {
+const McpToolRow = ({ tool, serverName, autoApproveLabel = "Auto-approve" }: McpToolRowProps) => {
 	const { autoApprovalSettings } = useExtensionState()
 
 	const { setMcpServers } = useExtensionState()
@@ -65,7 +67,7 @@ const McpToolRow = ({ tool, serverName }: McpToolRowProps) => {
 						data-tool={tool.name}
 						onChange={handleAutoApproveChange}
 						style={{ fontSize: "11px" }}>
-						Auto-approve
+						{autoApproveLabel}
 					</VSCodeCheckbox>
 				)}
 			</div>

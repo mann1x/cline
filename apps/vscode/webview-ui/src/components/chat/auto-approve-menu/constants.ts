@@ -36,5 +36,8 @@ export const ACTION_METADATA: ActionMetadata[] = [
 		label: "Use MCP servers",
 		shortName: "MCP",
 		icon: "codicon-server",
+		// The toggle is a gate, not a grant (sdk-tool-policies.ts): with REA
+		// installed and this on, every REA call still asked (2026-11-30).
+		info: "Approves only the MCP tools you have ticked. Tick a tool with Auto-approve on its row in the MCP panel, or on its approval card. A tool that is not ticked always asks.",
 	},
 ]

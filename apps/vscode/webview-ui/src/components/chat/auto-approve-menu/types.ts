@@ -5,6 +5,8 @@ export interface ActionMetadata {
 	label: string
 	shortName: string
 	icon: string
+	/** A note behind an info icon beside the label: what the toggle does not say. */
+	info?: string
 	subAction?: ActionMetadata
 	sub?: boolean
 	parentActionId?: string

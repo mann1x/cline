@@ -1,5 +1,6 @@
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
 import styled from "styled-components"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { ActionMetadata } from "./types"
 
 interface AutoApproveMenuItemProps {
@@ -46,6 +47,25 @@ const AutoApproveMenuItem = ({ action, isChecked, onToggle, showIcon = true, dis
 					<div className="w-full flex text-sm items-center justify-start text-foreground gap-2">
 						{showIcon && <span className={`codicon ${action.icon} icon`} />}
 						<span className="label">{action.label}</span>
+						{action.info && (
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<span
+										aria-label={action.info}
+										className="codicon codicon-info opacity-70 hover:opacity-100"
+										onClick={(event) => {
+											event.preventDefault()
+											event.stopPropagation()
+										}}
+										role="img"
+										style={{ fontSize: 12 }}
+									/>
+								</TooltipTrigger>
+								<TooltipContent className="max-w-xs" side="top">
+									{action.info}
+								</TooltipContent>
+							</Tooltip>
+						)}
 					</div>
 				</VSCodeCheckbox>
 			</CheckboxWrapper>
