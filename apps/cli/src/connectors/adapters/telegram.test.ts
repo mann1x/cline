@@ -8,6 +8,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConnectTelegramOptions } from "@cline/shared";
+import { withConnectorStore } from "@cline/shared/db";
+import {
+	connectorSecretKey,
+	writeConnectorSecret,
+} from "@cline/shared/storage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONNECT_ALREADY_RUNNING_EXIT_CODE } from "../common";
 import { handleConnectorUserTurn } from "../connector-host";
@@ -61,6 +66,41 @@ afterEach(() => {
 	for (const dir of tempDataDirs.splice(0)) {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+describe("telegram's token without -k", () => {
+	const saveBot = (name: string, token: string) => {
+		withConnectorStore((store) =>
+			store.recordConnected("telegram", name, ["--allowed-user-id", "1"]),
+		);
+		writeConnectorSecret("telegram", connectorSecretKey.instance(name), token);
+	};
+
+	beforeEach(() => {
+		delete process.env.TELEGRAM_BOT_TOKEN;
+		delete process.env.TELEGRAM_BOT_USERNAME;
+	});
+
+	it("takes the only saved bot's token", () => {
+		useTempClineDataDir();
+		saveBot("solo_bot", "111:solo");
+		expect(parseTelegramArgs([]).botToken).toBe("111:solo");
+	});
+
+	it("names the saved bots when there are several", () => {
+		useTempClineDataDir();
+		saveBot("first_bot", "111:a");
+		saveBot("second_bot", "222:b");
+		expect(() => parseTelegramArgs([])).toThrow(
+			/2 bots are saved \(first_bot, second_bot\); name one with -m/,
+		);
+		expect(parseTelegramArgs(["-m", "second_bot"]).botToken).toBe("222:b");
+	});
+
+	it("asks for -k the first time", () => {
+		useTempClineDataDir();
+		expect(() => parseTelegramArgs([])).toThrow(/requires -k.*the first time/);
+	});
 });
 
 describe("telegramConnector", () => {

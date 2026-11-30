@@ -9,6 +9,7 @@ import {
 import { basename, join } from "node:path";
 import { resolveClineDataDir } from "@cline/core";
 import { isSupervisedConnectorProcess } from "@cline/shared";
+import { withConnectorStore } from "@cline/shared/db";
 import {
 	connectorSecretKey,
 	readConnectorSecret,
@@ -237,6 +238,24 @@ export abstract class ConnectorBase<Options, State>
 				? readConnectorSecret(this.name, connectorSecretKey.field(configFlag))
 				: undefined)
 		);
+	}
+
+	/**
+	 * The saved bot a start without a name means: the only one this channel
+	 * has. `cline connect telegram` after a first `-k` start keeps working
+	 * without the token on the line; with several saved, `names` lists them
+	 * for an error that says which to pick.
+	 */
+	savedInstance(): { instanceId?: string; names: string[] } {
+		let names: string[] = [];
+		try {
+			names = withConnectorStore((store) => store.listConnections(this.name))
+				.map((connection) => connection.instanceId)
+				.filter((name) => name.trim());
+		} catch {
+			// No store yet: nothing was ever connected.
+		}
+		return names.length === 1 ? { instanceId: names[0], names } : { names };
 	}
 
 	resolveInstanceId(rawArgs: string[]): string | undefined {

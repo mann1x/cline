@@ -663,14 +663,20 @@ class TelegramConnector extends ConnectorBase<
 			normalizeTelegramBotUsername(
 				process.env.TELEGRAM_BOT_USERNAME?.trim() ?? "",
 			);
+		// Started without the flag (a reconnect, the hub's child, a second
+		// `cline connect telegram`): the token stored when the bot was set up,
+		// under its name -- given, or the only bot saved -- or in the settings.
+		const saved = botUsername ? undefined : this.savedInstance();
 		const botToken =
 			opts.botToken?.trim() ||
 			process.env.TELEGRAM_BOT_TOKEN?.trim() ||
-			// Started without the flag (a reconnect, the hub's child): the token
-			// stored when the connector was set up.
-			this.loadSecret(botUsername, "-k");
+			this.loadSecret(botUsername || saved?.instanceId, "-k");
 		if (!botToken) {
-			throw new Error("connect telegram requires -k/--bot-token <token>");
+			throw new Error(
+				saved && saved.names.length > 1
+					? `connect telegram: ${saved.names.length} bots are saved (${saved.names.join(", ")}); name one with -m <bot username>, or give its token with -k`
+					: "connect telegram requires -k/--bot-token <token> the first time; after that the token is kept in the connector vault",
+			);
 		}
 		const hookCommand =
 			opts.hookCommand?.trim() ||
