@@ -90,6 +90,50 @@ interface Status {
 	channels?: { available: Channel[]; configured: Configured[]; active: Active[]; connections?: Configured[] }
 	supervised?: Supervised[]
 	service?: ServiceInfo
+	platform?: string
+}
+
+/** The service's words on each system: what it is, and what each switch does there. */
+interface ServiceWords {
+	label: string
+	running: string
+	on: string
+	off: string
+	/** Unset where starting before login is not offered. */
+	boot?: { on: string; off: string }
+	needs: string
+}
+
+const SERVICE_WORDS: Record<string, ServiceWords> = {
+	win32: {
+		label: "Run as a Windows service",
+		running: "as a Windows service",
+		on: "On: the hub keeps running with no window open, as you. Turning it off asks for administrator rights.",
+		off: "Off: the hub stops when nothing uses it. Turning it on asks once for administrator rights.",
+		boot: {
+			on: "On: the hub starts when Windows starts, before anyone logs on. Changing it asks for administrator rights.",
+			off: "Off: the hub starts when you or a window asks for it. Changing it asks for administrator rights.",
+		},
+		needs: "Needs the Windows service.",
+	},
+	linux: {
+		label: "Run as a systemd service",
+		running: "as a systemd service",
+		on: "On: the hub keeps running with no window open, as you, from when you log in.",
+		off: "Off: the hub stops when nothing uses it.",
+		boot: {
+			on: "On: the hub starts at boot, before anyone logs in (lingering is on for you).",
+			off: "Off: the hub starts when you log in. Turning it on may need `sudo loginctl enable-linger $USER` once.",
+		},
+		needs: "Needs the systemd service.",
+	},
+	darwin: {
+		label: "Start the hub at login",
+		running: "as a login item",
+		on: "On: the hub keeps running with no window open, as you, from when you log in.",
+		off: "Off: the hub stops when nothing uses it.",
+		needs: "Needs the login item.",
+	},
 }
 
 type Tone = "green" | "blue" | "orange" | "red" | "gray"
@@ -135,7 +179,9 @@ function hubState(status: Status | undefined): { tone: Tone; label: string; deta
 	}
 	if (hub) {
 		const how =
-			service?.installed && service.state === "running" ? "as a Windows service" : "in the background, not as a service"
+			service?.installed && service.state === "running"
+				? (SERVICE_WORDS[status.platform ?? "win32"] ?? SERVICE_WORDS.win32).running
+				: "in the background, not as a service"
 		return busy
 			? { tone: "blue", label: "Working", detail: `${work} · ${how}` }
 			: { tone: "green", label: "Running", detail: how }
@@ -356,6 +402,7 @@ const HubPanel = ({ status, busy, run }: { status: Status; busy: boolean; run: (
 	const asService = Boolean(service?.installed)
 	const up = Boolean(status.hub) || service?.state === "running"
 	const verb = (name: string) => (asService ? name : `hub-${name}`)
+	const words = SERVICE_WORDS[status.platform ?? "win32"] ?? SERVICE_WORDS.win32
 	return (
 		<div className="border border-[var(--vscode-panel-border)] rounded-sm p-3 mb-4 flex flex-col gap-2">
 			<span className="font-semibold">Hub</span>
@@ -396,30 +443,28 @@ const HubPanel = ({ status, busy, run }: { status: Status; busy: boolean; run: (
 							const want = (event.target as HTMLInputElement).checked
 							if (want !== asService) run({ op: "service", verb: want ? "install" : "uninstall" })
 						}}>
-						Run as a Windows service
+						{words.label}
 					</VSCodeCheckbox>
 					<span className="text-xs text-[var(--vscode-descriptionForeground)] ml-6">
-						{asService
-							? "On: the hub keeps running with no window open, as you. Turning it off asks for administrator rights."
-							: "Off: the hub stops when nothing uses it. Turning it on asks once for administrator rights."}
+						{asService ? words.on : words.off}
 					</span>
-					<VSCodeCheckbox
-						checked={service?.startType === "auto"}
-						disabled={busy || !asService}
-						onChange={(event) => {
-							const want = (event.target as HTMLInputElement).checked
-							if (want !== (service?.startType === "auto"))
-								run({ op: "service", verb: want ? "autostart-on" : "autostart-off" })
-						}}>
-						Start at boot
-					</VSCodeCheckbox>
-					<span className="text-xs text-[var(--vscode-descriptionForeground)] ml-6">
-						{!asService
-							? "Needs the Windows service."
-							: service?.startType === "auto"
-								? "On: the hub starts when Windows starts, before anyone logs on. Changing it asks for administrator rights."
-								: "Off: the hub starts when you or a window asks for it. Changing it asks for administrator rights."}
-					</span>
+					{words.boot && (
+						<>
+							<VSCodeCheckbox
+								checked={service?.startType === "auto"}
+								disabled={busy || !asService}
+								onChange={(event) => {
+									const want = (event.target as HTMLInputElement).checked
+									if (want !== (service?.startType === "auto"))
+										run({ op: "service", verb: want ? "autostart-on" : "autostart-off" })
+								}}>
+								Start at boot
+							</VSCodeCheckbox>
+							<span className="text-xs text-[var(--vscode-descriptionForeground)] ml-6">
+								{!asService ? words.needs : service?.startType === "auto" ? words.boot.on : words.boot.off}
+							</span>
+						</>
+					)}
 				</div>
 			)}
 		</div>

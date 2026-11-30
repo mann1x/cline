@@ -28,7 +28,8 @@ import type { Controller } from ".."
  * - `{op:"autostart", channel, instanceId, enabled}`: whether the saved bot
  *   starts with the hub (the card's "Start with the hub").
  * - `{op:"service", verb}`: `install`, `install-auto`, `uninstall`, `start`,
- *   `stop` or `status` of the background service (Windows so far).
+ *   `stop` or `status` of the background service: a Windows service, a
+ *   systemd user unit on Linux, a LaunchAgent on macOS.
  *
  * Answers `{ok, error?, ...status}`.
  */
@@ -38,6 +39,9 @@ const SECRET_ENV: Record<string, Record<string, string>> = {
 	telegram: { "-k": "TELEGRAM_BOT_TOKEN" },
 }
 
+/** Where `cline hub service` has a backend. */
+const SERVICE_PLATFORMS = new Set<NodeJS.Platform>(["win32", "linux", "darwin"])
+
 interface MessagingStatus {
 	cli?: { executable: string; source: string }
 	/** The hub answering at its discovery address, with `hub.status`. */
@@ -45,8 +49,10 @@ interface MessagingStatus {
 	channels?: ConnectorChannelsResponse
 	/** The supervisor's view of each bot (running, backoff, failed, stopped). */
 	supervised?: unknown[]
-	/** `hub service status --json` (Windows). */
+	/** `hub service status --json`. */
 	service?: Record<string, unknown>
+	/** Where the service is offered, for the tab's wording. */
+	platform?: NodeJS.Platform
 }
 
 async function getCli(download: boolean): Promise<{ executable?: string; error?: string }> {
@@ -78,7 +84,8 @@ async function status(cli: string | undefined, hub: HubEndpoint | undefined): Pr
 			| undefined
 		out.supervised = supervised?.supervised ?? []
 	}
-	if (cli && process.platform === "win32") {
+	out.platform = process.platform
+	if (cli && SERVICE_PLATFORMS.has(process.platform)) {
 		const service = await runMessagingCli(cli, ["hub", "service", "status", "--json"])
 		try {
 			out.service = JSON.parse(
@@ -174,7 +181,7 @@ export async function messagingAction(_controller: Controller, request: StringRe
 		}
 		// With the service installed, its hub is the one: start the service
 		// rather than a second, ordinary hub beside it.
-		if (process.platform === "win32" && !(await findMessagingHub())) {
+		if (SERVICE_PLATFORMS.has(process.platform) && !(await findMessagingHub())) {
 			const described = await runMessagingCli(cli.executable, ["hub", "service", "status", "--json"])
 			if (/"installed":true/.test(described.output) && !/"state":"running"/.test(described.output)) {
 				await runMessagingCli(cli.executable, ["hub", "service", "start"])
