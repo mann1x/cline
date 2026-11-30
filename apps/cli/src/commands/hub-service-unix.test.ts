@@ -48,6 +48,9 @@ describe("systemd unit", () => {
 			'ExecStop="/d/hub/runtime/3.0.71/cline" "hub" "stop"',
 		]);
 		expect(unit).toContain("TimeoutStopSec=60");
+		// Path settings are not quoted: systemd calls a quoted one "not absolute".
+		expect(unit).toContain("WorkingDirectory=/home/m\n");
+		expect(unit).toContain("StandardOutput=append:/log\n");
 		expect(unit).toContain("Restart=on-failure");
 		expect(unit).toContain("WantedBy=default.target");
 	});

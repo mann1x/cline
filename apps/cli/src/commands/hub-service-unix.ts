@@ -111,6 +111,15 @@ export function systemdQuote(value: string): string {
 	return `"${escaped}"`;
 }
 
+/**
+ * A path setting (`WorkingDirectory=`, `append:`): taken as written, so no
+ * quotes -- systemd refuses a quoted one as "not absolute" -- and only its
+ * specifiers escaped.
+ */
+export function systemdPath(value: string): string {
+	return value.replace(/%/g, "%%");
+}
+
 function systemdCommand(words: readonly string[]): string {
 	return words.map(systemdQuote).join(" ");
 }
@@ -135,7 +144,7 @@ export function buildSystemdUnit(
 		"",
 		"[Service]",
 		"Type=simple",
-		`WorkingDirectory=${systemdQuote(config.cwd)}`,
+		`WorkingDirectory=${systemdPath(config.cwd)}`,
 		...Object.entries(config.env).map(
 			([name, value]) => `Environment=${systemdQuote(`${name}=${value}`)}`,
 		),
@@ -147,8 +156,8 @@ export function buildSystemdUnit(
 		"KillMode=mixed",
 		"Restart=on-failure",
 		"RestartSec=5",
-		`StandardOutput=append:${logPath}`,
-		`StandardError=append:${logPath}`,
+		`StandardOutput=append:${systemdPath(logPath)}`,
+		`StandardError=append:${systemdPath(logPath)}`,
 		"",
 		"[Install]",
 		"WantedBy=default.target",
