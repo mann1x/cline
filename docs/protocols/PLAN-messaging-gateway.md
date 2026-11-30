@@ -549,6 +549,29 @@ session bridge (phase 2), since the bridge is one more client of it.
   day), then the standalone installer with the tray app (below), then the
   mesh and inter-host jobs.
 
+### Installer progress (2026-11-30)
+
+`scripts/install/install.sh` (Linux, macOS) and `install.ps1` (Windows),
+attached to every release by `fork-release.yml`:
+
+- download the release archive and check it against the release's SHA-256
+  list, or take `--archive`/`-Archive` (offline, with `--sha256`);
+- unpack into `<prefix>/<version>`, point `current` at it (a symlink; a
+  junction on Windows, no admin), and put `cline` on the PATH
+  (`~/.local/bin/cline`; `current\bin` on the user PATH), `--no-path` to
+  leave it alone;
+- `--service [--auto]` runs `cline hub service install` (Windows today;
+  systemd and launchd next).
+
+Remote: `ssh host 'curl -fsSL …/releases/latest/download/install.sh | sh -s -- --service'`,
+or for Windows `ssh host "powershell -Command \"& ([scriptblock]::Create((irm …/install.ps1))) -Service\""`.
+Tested from local archives: Linux (solidPC) and Windows (pandorum,
+junction, reinstall over itself, wrong hash refused). Not tested: the
+download path (needs a release carrying the archives).
+
+Next: the systemd unit and LaunchDaemon behind `hub service install`,
+`cline host install <ssh-target>`, then the tray app.
+
 ## The hub manager: a tray app (owner, 2026-11-30)
 
 With VS Code open, the plugin manages the hub (the Messaging tab). With VS

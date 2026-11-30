@@ -253,6 +253,9 @@ jobs:
                     tar -C "$dir" -czf "out/cerebriline-cli-$plat.tar.gz" .
                   done
                   (cd out && sha256sum cerebriline-cli-*.tar.gz > cerebriline-cli-SHA256SUMS.txt)
+                  # The standalone installers, fetched by the one-line installs
+                  # (releases/latest/download/install.sh, install.ps1).
+                  cp scripts/install/install.sh scripts/install/install.ps1 out/
                   cat out/cerebriline-cli-SHA256SUMS.txt
                   test -s out/cerebriline-cli-win32-x64.tar.gz
             - name: Attach to the release
