@@ -702,12 +702,21 @@ Gaps found on the way:
 - `hub drain` does not wait for running turns, so the stop drains and stops
   at once; waiting for idle needs a hub query (active runs) to poll.
 
+- **`cline hub service install|uninstall|start|stop|status`** (40487fed65):
+  install stops the service by name and any hub outside it, stages this
+  CLI under `<dataDir>/hub/runtime/<version>/` and the host under
+  `<dataDir>/hub/service/`, writes `service.json` (the shell's data-dir
+  variables travel with it), and registers the service through one
+  elevated step (`--auto` for boot). Live on pandorum: the service moved to
+  the staged host, the hub and its Telegram connector run from the staged
+  runtime, the bot answers. `/abort` also no longer posts an empty message
+  or leaves live buttons (3017589c01).
+
 Next, in order:
 
-1. The installer in the product: the CLI (`cline hub service install`) and
-   the extension write `service.json` for the staged runtime and run the
-   host's `install` with one UAC prompt; upgrades stop, swap and start
-   through the user's ACE.
+1. Ship the host: CI publishes `cerebriline-hub-service.exe`, the Windows
+   CLI package carries it beside `cline.exe`, and the extension runs the
+   same install (its own staged runtime) from the Messaging settings.
 2. The reboot test with the service Automatic and nobody logged on (needs
    the owner's go to reboot pandorum), then the Linux unit and the macOS
    LaunchDaemon.
