@@ -403,6 +403,33 @@ async function stopSupervisedConnector(payload: unknown) {
 	return { stopped, channel, instanceId };
 }
 
+/**
+ * Whether a saved bot starts with the hub, set on its own: the Messaging
+ * tab's "Start with the hub" box. Stopping a bot no longer decides it -- a
+ * stop from the tab left a bot that did not come back after a reboot.
+ */
+function setSupervisedConnectorAutostart(payload: unknown) {
+	const { channel, instanceId } = parseInstanceTarget(payload);
+	const record = isRecord(payload) ? payload : {};
+	if (typeof record.enabled !== "boolean") {
+		throw new Error("connector.autostart needs enabled: true or false");
+	}
+	const enabled = record.enabled;
+	const updated = withConnectorStore((store) => {
+		if (!store.getConnection(channel, instanceId)) {
+			return false;
+		}
+		store.setEnabled(channel, enabled, instanceId);
+		return true;
+	});
+	if (!updated) {
+		throw new Error(
+			`no saved connection for ${channel} ${instanceId}; connect it once first`,
+		);
+	}
+	return { channel, instanceId, enabled };
+}
+
 function isStateMutatingConnectorCommand(
 	command: HubCommandEnvelope["command"],
 ) {
@@ -410,7 +437,8 @@ function isStateMutatingConnectorCommand(
 		command === "connector.configure" ||
 		command === "connector.delete_config" ||
 		command === "connector.start" ||
-		command === "connector.stop"
+		command === "connector.stop" ||
+		command === "connector.autostart"
 	);
 }
 
@@ -454,6 +482,11 @@ export async function handleConnectorCommand(
 		}
 		if (envelope.command === "connector.stop") {
 			const payload = await stopSupervisedConnector(envelope.payload);
+			captureConnectorCommandUsage(ctx, envelope, true);
+			return okReply(envelope, payload);
+		}
+		if (envelope.command === "connector.autostart") {
+			const payload = setSupervisedConnectorAutostart(envelope.payload);
 			captureConnectorCommandUsage(ctx, envelope, true);
 			return okReply(envelope, payload);
 		}

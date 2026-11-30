@@ -40,6 +40,7 @@ export type HubCapabilityName =
 	| "settings.set"
 	| "connector.start"
 	| "connector.stop"
+	| "connector.autostart"
 	| "connector.supervised"
 	| "run.enqueue"
 	| "run.list"
@@ -70,6 +71,7 @@ export const HUB_CAPABILITIES: readonly HubCapabilityName[] = [
 	"settings.set",
 	"connector.start",
 	"connector.stop",
+	"connector.autostart",
 	"connector.supervised",
 	"run.enqueue",
 	"run.list",
@@ -596,6 +598,7 @@ export type HubCommandName =
 	| "connector.delete_config"
 	| "connector.start"
 	| "connector.stop"
+	| "connector.autostart"
 	| "connector.supervised"
 	| "cron.event.ingest"
 	| "cron.event.list"

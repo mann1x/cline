@@ -49,6 +49,8 @@ interface Configured {
 	secretsSet?: string[]
 	/** Set on a connection made with `cline connect` (no saved settings). */
 	instanceId?: string
+	/** On a saved connection: whether it starts with the hub. */
+	enabled?: boolean
 }
 
 interface Active {
@@ -180,11 +182,14 @@ const ChannelCard = ({
 	configured,
 	active,
 	supervised,
+	connection,
 	busy,
 	run,
 }: {
 	channel: Channel
 	configured?: Configured
+	/** The bot's saved connection, once it has started at least once. */
+	connection?: Configured
 	active: Active[]
 	supervised: Supervised[]
 	busy: boolean
@@ -321,6 +326,25 @@ const ChannelCard = ({
 					</VSCodeButton>
 				)}
 			</div>
+			{connection?.instanceId && (
+				<div className="flex flex-col gap-1">
+					<VSCodeCheckbox
+						checked={connection.enabled !== false}
+						disabled={busy}
+						onChange={(event) => {
+							const want = (event.target as HTMLInputElement).checked
+							if (want !== (connection.enabled !== false))
+								run({ op: "autostart", channel: channel.id, instanceId: connection.instanceId, enabled: want })
+						}}>
+						Start with the hub
+					</VSCodeCheckbox>
+					<span className="text-xs text-[var(--vscode-descriptionForeground)] ml-6">
+						{connection.enabled !== false
+							? "The hub starts this bot whenever it starts. Stop bot stops it until then."
+							: "Off: the bot starts only when you press Start bot."}
+					</span>
+				</div>
+			)}
 		</div>
 	)
 }
@@ -489,6 +513,7 @@ const MessagingSettingsSection = ({ renderSectionHeader }: MessagingSettingsSect
 							busy={busy}
 							channel={channel}
 							configured={savedFor(channel.id)}
+							connection={channels?.connections?.find((entry) => entry.id === channel.id)}
 							key={channel.id}
 							run={run}
 							supervised={status?.supervised ?? []}

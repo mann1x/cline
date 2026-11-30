@@ -922,6 +922,7 @@ export class HubServerTransport implements NativeHubTransport {
 			case "connector.delete_config":
 			case "connector.start":
 			case "connector.stop":
+			case "connector.autostart":
 			case "connector.supervised":
 				return await handleConnectorCommand(this.ctx, envelope);
 			case "settings.get":

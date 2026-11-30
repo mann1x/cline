@@ -23,7 +23,10 @@ import type { Controller } from ".."
  * - `{op:"configure", channel, values, security}`: saves a channel's
  *   settings (a token goes to the vault).
  * - `{op:"start", channel}`: starts the channel's bot from its settings.
- * - `{op:"stop"|"restart", channel, instanceId}`: through the hub.
+ * - `{op:"stop"|"restart", channel, instanceId}`: through the hub. A stop
+ *   stops the bot now and leaves whether it starts with the hub alone.
+ * - `{op:"autostart", channel, instanceId, enabled}`: whether the saved bot
+ *   starts with the hub (the card's "Start with the hub").
  * - `{op:"service", verb}`: `install`, `install-auto`, `uninstall`, `start`,
  *   `stop` or `status` of the background service (Windows so far).
  *
@@ -208,8 +211,19 @@ export async function messagingAction(_controller: Controller, request: StringRe
 			await messagingHubCommand(
 				hub,
 				op === "stop" ? "connector.stop" : "connector.start",
-				op === "stop" ? { channel, instanceId } : { channel, instanceId, restart: true },
+				op === "stop"
+					? // Stopping is not "never start again": that is the card's own box.
+						{ channel, instanceId, disableAutostart: false }
+					: { channel, instanceId, restart: true },
 			)
+			return answer({ ok: true, ...(await status(cli.executable, hub)) })
+		}
+		if (op === "autostart") {
+			const instanceId = typeof action.instanceId === "string" ? action.instanceId : ""
+			if (typeof action.enabled !== "boolean") {
+				return answer({ ok: false, error: "autostart needs enabled: true or false." })
+			}
+			await messagingHubCommand(hub, "connector.autostart", { channel, instanceId, enabled: action.enabled })
 			return answer({ ok: true, ...(await status(cli.executable, hub)) })
 		}
 		return answer({ ok: false, error: `Unknown messaging action "${op}".` })

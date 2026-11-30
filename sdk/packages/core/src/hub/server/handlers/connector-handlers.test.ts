@@ -673,6 +673,64 @@ describe("supervised connector hub commands", () => {
 		);
 	});
 
+	it("sets whether a saved bot starts with the hub, on its own", async () => {
+		useTempDataDir();
+		withConnectorStore((store) =>
+			store.recordConnected("telegram", "cline_bot", [
+				"--allowed-user-id",
+				"1",
+			]),
+		);
+		const enabled = () =>
+			withConnectorStore((store) =>
+				store.getConnection("telegram", "cline_bot"),
+			)?.enabled;
+
+		const off = await handleConnectorCommand(
+			createHubContext(),
+			connectorCommand("connector.autostart", {
+				channel: "telegram",
+				instanceId: "cline_bot",
+				enabled: false,
+			}),
+		);
+		expect(off.ok).toBe(true);
+		expect(enabled()).toBe(false);
+
+		await handleConnectorCommand(
+			createHubContext(),
+			connectorCommand("connector.autostart", {
+				channel: "telegram",
+				instanceId: "cline_bot",
+				enabled: true,
+			}),
+		);
+		expect(enabled()).toBe(true);
+	});
+
+	it("refuses autostart for a bot never connected, or with no answer", async () => {
+		useTempDataDir();
+		const missing = await handleConnectorCommand(
+			createHubContext(),
+			connectorCommand("connector.autostart", {
+				channel: "telegram",
+				instanceId: "nobody",
+				enabled: true,
+			}),
+		);
+		expect(missing.ok).toBe(false);
+		expect(missing.error?.message).toContain("connect it once first");
+
+		const vague = await handleConnectorCommand(
+			createHubContext(),
+			connectorCommand("connector.autostart", {
+				channel: "telegram",
+				instanceId: "nobody",
+			}),
+		);
+		expect(vague.ok).toBe(false);
+	});
+
 	it("lists supervised connectors", async () => {
 		useSupervisor();
 
