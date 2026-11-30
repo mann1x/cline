@@ -135,7 +135,14 @@ export const ThinkingRow = memo(
 						 * `overflow-hidden` cut every paragraph at the panel's edge,
 						 * not only the code (reported 2026-11-14, a v9-agentic run).
 						 */}
-						<div className="relative flex-1 min-w-0" data-testid="thinking-body">
+						{/*
+						 * pt-2: the top fade sits half over this empty band. A
+						 * 24px fade on the scroller itself covered the first
+						 * visible line -- with a small font all of it -- so
+						 * while streaming (always scrolled to the bottom) the
+						 * line the model had just moved past was unreadable.
+						 */}
+						<div className="relative flex-1 min-w-0 pt-2" data-testid="thinking-body">
 							<div
 								className={cn(
 									"flex max-h-[150px] overflow-y-auto overflow-x-hidden text-description leading-normal truncated break-words pl-0 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden [direction:ltr]",
@@ -207,7 +214,7 @@ export const ThinkingRow = memo(
 								</div>
 							)}
 							{canScrollUp && (
-								<div className="absolute top-0 left-0 right-0 h-6 pointer-events-none bg-gradient-to-b from-background to-transparent" />
+								<div className="absolute top-0 left-0 right-0 h-4 pointer-events-none bg-gradient-to-b from-background to-transparent" />
 							)}
 							{canScrollDown && (
 								<div className="absolute bottom-0 left-0 right-0 h-6 pointer-events-none bg-gradient-to-t from-background to-transparent" />
