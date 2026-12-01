@@ -25,6 +25,18 @@ interface FieldDef {
 	initialValue?: string
 	options?: Array<{ value: string; label: string; hint?: string }>
 	secret?: boolean
+	/** Shown only while another field has (or lacks) a value: Discord's public key with a base URL. */
+	includeWhen?: { flag: string; equals?: string; notEquals?: string }
+}
+
+/** The hub's rule (shouldIncludeConnectorField): a field whose condition fails is not sent. */
+function fieldApplies(field: FieldDef, valueOf: (flag: string) => string): boolean {
+	const condition = field.includeWhen
+	if (!condition) return true
+	const current = valueOf(condition.flag)
+	if (condition.equals !== undefined && current !== condition.equals) return false
+	if (condition.notEquals !== undefined && current === condition.notEquals) return false
+	return true
 }
 
 interface SecurityFieldDef {
@@ -264,41 +276,48 @@ const ChannelCard = ({
 			</div>
 			<StatusLine {...state} />
 			<p className="text-xs text-[var(--vscode-descriptionForeground)] m-0">{channel.hint}</p>
-			{channel.fields.map((field) =>
-				field.options ? (
-					<label className="flex flex-col gap-1" key={field.flag}>
-						<span className="text-sm">{field.label}</span>
-						<VSCodeDropdown
+			{channel.fields
+				.filter((field) =>
+					fieldApplies(field, (flag) => {
+						const other = channel.fields.find((entry) => entry.flag === flag)
+						return other ? value(other).trim() : ""
+					}),
+				)
+				.map((field) =>
+					field.options ? (
+						<label className="flex flex-col gap-1" key={field.flag}>
+							<span className="text-sm">{field.label}</span>
+							<VSCodeDropdown
+								disabled={busy}
+								onChange={(event) =>
+									setValues({ ...values, [field.flag]: (event.target as HTMLSelectElement).value })
+								}
+								value={value(field)}>
+								{field.options.map((option) => (
+									<VSCodeOption key={option.value} title={option.hint} value={option.value}>
+										{option.label}
+									</VSCodeOption>
+								))}
+							</VSCodeDropdown>
+						</label>
+					) : (
+						<VSCodeTextField
 							disabled={busy}
-							onChange={(event) =>
-								setValues({ ...values, [field.flag]: (event.target as HTMLSelectElement).value })
+							key={field.flag}
+							onInput={(event) => setValues({ ...values, [field.flag]: (event.target as HTMLInputElement).value })}
+							placeholder={
+								field.secret && configured?.secretsSet?.includes(field.flag)
+									? "Saved. Type a new one to replace it."
+									: field.placeholder
 							}
+							title={field.help?.join("\n")}
+							type={field.secret ? "password" : "text"}
 							value={value(field)}>
-							{field.options.map((option) => (
-								<VSCodeOption key={option.value} title={option.hint} value={option.value}>
-									{option.label}
-								</VSCodeOption>
-							))}
-						</VSCodeDropdown>
-					</label>
-				) : (
-					<VSCodeTextField
-						disabled={busy}
-						key={field.flag}
-						onInput={(event) => setValues({ ...values, [field.flag]: (event.target as HTMLInputElement).value })}
-						placeholder={
-							field.secret && configured?.secretsSet?.includes(field.flag)
-								? "Saved. Type a new one to replace it."
-								: field.placeholder
-						}
-						title={field.help?.join("\n")}
-						type={field.secret ? "password" : "text"}
-						value={value(field)}>
-						{field.label}
-						{field.required ? " *" : ""}
-					</VSCodeTextField>
-				),
-			)}
+							{field.label}
+							{field.required ? " *" : ""}
+						</VSCodeTextField>
+					),
+				)}
 			{channel.security && (
 				<div className="flex flex-col gap-1">
 					<VSCodeCheckbox

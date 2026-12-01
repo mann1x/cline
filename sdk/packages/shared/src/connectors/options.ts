@@ -104,7 +104,8 @@ export type ConnectDiscordOptions = {
 	userName: string;
 	applicationId: string;
 	botToken: string;
-	publicKey: string;
+	/** Webhook mode only: verifies Discord's signed interaction requests. */
+	publicKey?: string;
 	ownerUserId?: string;
 	allowBotAuthors: boolean;
 	mentionRoleIds?: string[];
@@ -119,9 +120,20 @@ export type ConnectDiscordOptions = {
 	enableTools: boolean;
 	rpcAddress: string;
 	hookCommand?: string;
+	/** Participant keys served (`discord:user:123`), checked in-process. */
+	allowedParticipantKeys?: string[];
+	/** A saved profile to run on; unset runs the extension's model for `mode`. */
+	profile?: string;
+	/** How chat-started sessions treat tool calls; `ask` when unset. */
+	approvals?: "ask" | "auto" | "read-only";
 	port: number;
 	host: string;
-	baseUrl: string;
+	/**
+	 * Webhook mode: the public URL Discord posts interactions to. Unset, the
+	 * connector takes everything (messages, slash commands, buttons) over the
+	 * Gateway connection it opens itself, and needs no public URL.
+	 */
+	baseUrl?: string;
 };
 
 export type DiscordConnectorState = {
@@ -129,8 +141,8 @@ export type DiscordConnectorState = {
 	applicationId: string;
 	pid: number;
 	rpcAddress: string;
-	port: number;
-	baseUrl: string;
+	port?: number;
+	baseUrl?: string;
 	startedAt: string;
 };
 

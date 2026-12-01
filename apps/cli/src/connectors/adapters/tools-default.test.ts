@@ -25,7 +25,14 @@ const connectors: Array<{
 	{
 		name: "discord",
 		connector: discordConnector,
-		baseArgs: ["--application-id", "app-1", "--bot-token", "token"],
+		baseArgs: [
+			"--application-id",
+			"app-1",
+			"--bot-token",
+			"token",
+			"--allowed-user-id",
+			"1",
+		],
 	},
 	{
 		name: "linear",

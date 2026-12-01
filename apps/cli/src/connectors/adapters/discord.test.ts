@@ -1,19 +1,54 @@
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConnectDiscordOptions } from "@cline/shared";
+import { withConnectorStore } from "@cline/shared/db";
+import {
+	connectorSecretKey,
+	writeConnectorSecret,
+} from "@cline/shared/storage";
 import type { Thread } from "chat";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readBindings, writeBindings } from "../thread-bindings";
 import { __test__, discordConnector } from "./discord";
 
-const parseDiscordArgs = (rawArgs: string[]): ConnectDiscordOptions =>
+const parseDiscordArgsExactly = (rawArgs: string[]): ConnectDiscordOptions =>
 	(
 		discordConnector as unknown as {
 			parseArgs(rawArgs: string[]): ConnectDiscordOptions;
 		}
 	).parseArgs(rawArgs);
+/** With an allowlist when the test gives none: Discord refuses to serve everyone. */
+const parseDiscordArgs = (rawArgs: string[]): ConnectDiscordOptions =>
+	parseDiscordArgsExactly(
+		rawArgs.includes("--allowed-user-id") ||
+			rawArgs.includes("--hook-command") ||
+			rawArgs.includes("--owner-user-id")
+			? rawArgs
+			: [...rawArgs, "--allowed-user-id", "1"],
+	);
+
+const originalClineDataDir = process.env.CLINE_DATA_DIR;
+const tempDataDirs: string[] = [];
+
+function useTempClineDataDir(): string {
+	const dataDir = mkdtempSync(join(tmpdir(), "cline-discord-test-"));
+	tempDataDirs.push(dataDir);
+	process.env.CLINE_DATA_DIR = dataDir;
+	return dataDir;
+}
+
+afterEach(() => {
+	if (originalClineDataDir === undefined) {
+		delete process.env.CLINE_DATA_DIR;
+	} else {
+		process.env.CLINE_DATA_DIR = originalClineDataDir;
+	}
+	for (const dir of tempDataDirs.splice(0)) {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
 
 type TestDiscordState = {
 	sessionId?: string;
@@ -56,6 +91,105 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
+describe("discord's token without --bot-token", () => {
+	const saveBot = (applicationId: string, token: string) => {
+		withConnectorStore((store) =>
+			store.recordConnected("discord", applicationId, [
+				"--application-id",
+				applicationId,
+				"--allowed-user-id",
+				"1",
+			]),
+		);
+		writeConnectorSecret(
+			"discord",
+			connectorSecretKey.instance(applicationId),
+			token,
+		);
+	};
+
+	beforeEach(() => {
+		delete process.env.DISCORD_BOT_TOKEN;
+		delete process.env.DISCORD_APPLICATION_ID;
+	});
+
+	it("takes the only saved bot and its token", () => {
+		useTempClineDataDir();
+		saveBot("900", "tok-solo");
+		const options = parseDiscordArgs([]);
+		expect(options.applicationId).toBe("900");
+		expect(options.botToken).toBe("tok-solo");
+	});
+
+	it("reads a named application's token, or the one the settings stored", () => {
+		useTempClineDataDir();
+		saveBot("901", "tok-a");
+		saveBot("902", "tok-b");
+		expect(() => parseDiscordArgs([])).toThrow(
+			/2 bots are saved \(901, 902\); name one with --application-id/,
+		);
+		expect(parseDiscordArgs(["--application-id", "902"]).botToken).toBe(
+			"tok-b",
+		);
+		writeConnectorSecret(
+			"discord",
+			connectorSecretKey.field("--bot-token"),
+			"tok-settings",
+		);
+		expect(parseDiscordArgs(["--application-id", "903"]).botToken).toBe(
+			"tok-settings",
+		);
+	});
+
+	it("keeps the token off the saved arguments", () => {
+		const split = (
+			discordConnector as unknown as {
+				splitSecretArgs(args: string[]): { args: string[]; secret?: string };
+			}
+		).splitSecretArgs(["--application-id", "9", "--token", "s3cret"]);
+		expect(split).toEqual({
+			args: ["--application-id", "9"],
+			secret: "s3cret",
+		});
+	});
+});
+
+describe("verifyDiscordBot", () => {
+	const answer = (status: number, body: unknown) => async () =>
+		new Response(JSON.stringify(body), { status });
+
+	it("returns the bot's name for its own application", async () => {
+		await expect(
+			__test__.verifyDiscordBot(
+				"t",
+				"42",
+				answer(200, { id: "42", name: "App", bot: { username: "cerebot" } }),
+			),
+		).resolves.toEqual({ botName: "cerebot" });
+	});
+
+	it("refuses a rejected token and another application's token", async () => {
+		await expect(
+			__test__.verifyDiscordBot("t", "42", answer(401, {})),
+		).rejects.toThrow(/rejected the bot token/);
+		await expect(
+			__test__.verifyDiscordBot(
+				"t",
+				"42",
+				answer(200, { id: "7", name: "Other" }),
+			),
+		).rejects.toThrow(/belongs to application 7 \(Other\), not 42/);
+	});
+
+	it("starts anyway when Discord cannot be reached", async () => {
+		await expect(
+			__test__.verifyDiscordBot("t", "42", async () => {
+				throw new Error("offline");
+			}),
+		).resolves.toEqual({ unreachable: "offline" });
+	});
+});
+
 describe("discordConnector", () => {
 	it("accepts the documented app id and token aliases", () => {
 		const options = parseDiscordArgs([
@@ -84,13 +218,93 @@ describe("discordConnector", () => {
 			"--public-key",
 			"public-key",
 			"--owner-user-id",
-			"owner-123",
+			"123",
 		]);
 
 		expect(options.applicationId).toBe("app-456");
 		expect(options.botToken).toBe("other-token");
-		expect(options.ownerUserId).toBe("owner-123");
+		expect(options.ownerUserId).toBe("123");
 		expect(options.allowBotAuthors).toBe(true);
+		// The owner alone is an allowlist of one.
+		expect(options.allowedParticipantKeys).toEqual(["discord:user:123"]);
+	});
+
+	it("needs no public key or base URL: gateway only", () => {
+		const options = parseDiscordArgs([
+			"--application-id",
+			"app-1",
+			"--bot-token",
+			"tok",
+		]);
+		expect(options.baseUrl).toBeUndefined();
+		expect(options.publicKey).toBeUndefined();
+	});
+
+	it("refuses to serve everyone", () => {
+		useTempClineDataDir();
+		expect(() =>
+			parseDiscordArgsExactly([
+				"--application-id",
+				"app-1",
+				"--bot-token",
+				"t",
+			]),
+		).toThrow(/needs --allowed-user-id/);
+		expect(() =>
+			parseDiscordArgsExactly([
+				"--application-id",
+				"app-1",
+				"--bot-token",
+				"t",
+				"--allowed-user-id",
+				"1",
+				"--hook-command",
+				"true",
+			]),
+		).toThrow(/either --allowed-user-id or --hook-command/);
+	});
+
+	it("serves the --allowed-user-id accounts and the owner", () => {
+		const options = parseDiscordArgs([
+			"--application-id",
+			"app-1",
+			"--bot-token",
+			"t",
+			"--allowed-user-id",
+			"111, 222",
+			"--owner-user-id",
+			"333",
+		]);
+		expect(options.allowedParticipantKeys).toEqual([
+			"discord:user:111",
+			"discord:user:222",
+			"discord:user:333",
+		]);
+		expect(() =>
+			parseDiscordArgs([
+				"--application-id",
+				"app-1",
+				"--bot-token",
+				"t",
+				"--allowed-user-id",
+				"@me",
+			]),
+		).toThrow(/not a Discord user ID/);
+	});
+
+	it("takes --profile and --approvals", () => {
+		const options = parseDiscordArgs([
+			"--application-id",
+			"app-1",
+			"--bot-token",
+			"t",
+			"--profile",
+			"glm",
+			"--approvals",
+			"read-only",
+		]);
+		expect(options.profile).toBe("glm");
+		expect(options.approvals).toBe("read-only");
 	});
 
 	it("can explicitly ignore bot-authored Discord messages", () => {

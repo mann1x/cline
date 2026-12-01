@@ -376,6 +376,12 @@ function validateTelegramUserId(value: string): string | undefined {
 		: "Telegram user ID must contain digits only (several: separate them with commas)";
 }
 
+function validateDiscordUserId(value: string): string | undefined {
+	return /^\d+(\s*,\s*\d+)*$/.test(value.trim())
+		? undefined
+		: "Discord user ID must contain digits only (several: separate them with commas)";
+}
+
 function validateSlackTeamId(value: string): string | undefined {
 	return /^T[A-Z0-9]+$/.test(value)
 		? undefined
@@ -516,17 +522,19 @@ export const CONNECTOR_PLATFORMS: ConnectorPlatformDef[] = [
 	{
 		id: "discord",
 		name: "Discord",
-		type: "webhook",
-		hint: "Requires a Discord app and public URL.",
+		type: "hybrid",
+		hint: "No public URL needed: messages and buttons come over the bot's own connection to Discord.",
 		fields: [
 			{
 				flag: "--application-id",
 				aliases: ["--app-id"],
 				label: "Application ID",
+				placeholder: "1234567890123456789",
 				required: true,
 				help: [
-					"Go to discord.com/developers/applications",
-					"Create a new app, copy the Application ID",
+					"Go to discord.com/developers/applications and create a New Application",
+					"General Information: copy the Application ID",
+					"Leave Interactions Endpoint URL empty",
 				],
 			},
 			{
@@ -534,25 +542,53 @@ export const CONNECTOR_PLATFORMS: ConnectorPlatformDef[] = [
 				aliases: ["--token"],
 				label: "Bot token",
 				required: true,
-				help: ["Go to Bot section, create a bot, copy the token"],
+				secret: true,
+				help: [
+					"Bot page: Reset Token, then copy it",
+					"Same page: turn on Message Content Intent",
+					"OAuth2 > URL Generator: scopes bot + applications.commands, then open the URL to add the bot to your server",
+				],
+			},
+			{
+				flag: "--base-url",
+				label: "Public base URL (optional)",
+				placeholder: "leave blank: no public URL needed",
+				help: [
+					"Only for webhook mode: a public HTTPS URL that reaches this machine",
+					"Then set the app's Interactions Endpoint URL to <base-url>/api/webhooks/discord",
+				],
 			},
 			{
 				flag: "--public-key",
 				label: "Public key",
 				required: true,
-				help: ["Found in General Information of your app"],
-			},
-			{
-				flag: "--base-url",
-				label: "Public base URL",
-				placeholder: "https://example.com",
-				required: true,
-				help: [
-					"Base URL for the connector",
-					"For Discord, set the Interactions Endpoint URL to <base-url>/api/webhooks/discord",
-				],
+				help: ["Webhook mode: General Information of your app"],
+				includeWhen: { flag: "--base-url", notEquals: "" },
 			},
 		],
+		security: {
+			prompt:
+				"By default, anyone in a server with your bot can message it and run tasks on your machine. Restrict access to your Discord user ID?",
+			fields: [
+				{
+					key: "userId",
+					label: "Your Discord user ID",
+					placeholder: "123456789012345678 (or several, comma-separated)",
+					help: [
+						"Discord settings > Advanced: turn on Developer Mode",
+						"Right-click your name, Copy User ID",
+					],
+					requiredMessage: "User ID is required to restrict access",
+					validate: validateDiscordUserId,
+				},
+			],
+			argumentFlags: ["--allowed-user-id", "--hook-command"],
+			buildArgs: ({ userId }) => ["--allowed-user-id", userId ?? ""],
+			fromArgs: (args) => {
+				const userId = connectorArgValue(args, ["--allowed-user-id"]);
+				return userId ? { userId } : undefined;
+			},
+		},
 	},
 	{
 		id: "whatsapp",

@@ -37,6 +37,7 @@ import type { Controller } from ".."
 /** Where a secret field's value reaches the connector: its environment. */
 const SECRET_ENV: Record<string, Record<string, string>> = {
 	telegram: { "-k": "TELEGRAM_BOT_TOKEN" },
+	discord: { "--bot-token": "DISCORD_BOT_TOKEN" },
 }
 
 /** Where `cline hub service` has a backend. */

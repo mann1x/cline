@@ -31,16 +31,28 @@ import {
 import { isProcessRunning } from "../common";
 import {
 	type ActiveConnectorTurn,
+	CONNECTOR_APPROVE_ACTION,
+	CONNECTOR_DENY_ACTION,
+	handleConnectorAnswerAction,
+	handleConnectorApprovalAction,
 	handleConnectorUserTurn,
 	maybeHandleConnectorApprovalReply,
+	maybeHandleConnectorQuestionReply,
 } from "../connector-host";
+import {
+	CONNECTOR_ANSWER_ACTION,
+	CONNECTOR_QUESTION_CONTRIBUTION,
+	type PendingConnectorQuestion,
+} from "../connector-questions";
 import { dispatchConnectorHook } from "../hooks";
 import {
 	type PendingConnectorApproval,
 	truncateConnectorText,
 } from "../runtime-turn";
+import { parseConnectorApprovals } from "../session-profile";
 import {
 	buildConnectorStartRequest,
+	connectorProfileStartRequests,
 	readSessionMessageCount,
 	readSessionReplyText,
 	stopConnectorSessions,
@@ -83,6 +95,84 @@ const DISCORD_SYSTEM_RULES = getConnectorSystemRules(
 );
 
 const DISCORD_FIRST_CONTACT_MESSAGE = getConnectorFirstContactMessage();
+
+/**
+ * `--allowed-user-id 123,456` as participant keys. A Discord user ID is a
+ * snowflake: digits only (Developer Mode, then right-click a name, Copy User
+ * ID).
+ */
+function discordAllowedParticipantKeys(value: string): string[] {
+	return value
+		.split(",")
+		.map((entry) => entry.trim())
+		.filter(Boolean)
+		.map((entry) => {
+			if (!/^\d+$/.test(entry)) {
+				throw new Error(
+					`connect discord: "${entry}" is not a Discord user ID (digits only: turn on Developer Mode, right-click your name, Copy User ID)`,
+				);
+			}
+			return `discord:user:${entry}`;
+		});
+}
+
+type DiscordFetch = (url: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * Checks the token against Discord before anything starts, and that it is the
+ * named application's. The Gateway listener only logs a failed login and
+ * returns, so a wrong token used to leave a connector that looked running and
+ * heard nothing. Returns the bot's name; unreachable Discord is not an error
+ * here (the listener still tries).
+ */
+async function verifyDiscordBot(
+	botToken: string,
+	applicationId: string,
+	fetchImpl: DiscordFetch = fetch,
+): Promise<{ botName?: string; unreachable?: string }> {
+	const headers = { Authorization: `Bot ${botToken}` };
+	let response: Response;
+	try {
+		response = await fetchImpl(
+			"https://discord.com/api/v10/oauth2/applications/@me",
+			{ headers, signal: AbortSignal.timeout(15_000) },
+		);
+	} catch (error) {
+		return {
+			unreachable: error instanceof Error ? error.message : String(error),
+		};
+	}
+	if (response.status === 401) {
+		throw new Error(
+			"Discord rejected the bot token (401). On the app's Bot page, Reset Token and save the new one.",
+		);
+	}
+	if (!response.ok) {
+		return { unreachable: `HTTP ${response.status}` };
+	}
+	const app = (await response.json().catch(() => ({}))) as {
+		id?: string;
+		name?: string;
+		bot?: { username?: string };
+	};
+	if (app.id && app.id !== applicationId) {
+		throw new Error(
+			`This bot token belongs to application ${app.id}${app.name ? ` (${app.name})` : ""}, not ${applicationId}. Check the Application ID.`,
+		);
+	}
+	return { botName: app.bot?.username || app.name };
+}
+
+/** Whether the argument list names the application itself. */
+function hasApplicationIdArg(args: readonly string[]): boolean {
+	return args.some(
+		(arg) =>
+			arg === "--application-id" ||
+			arg === "--app-id" ||
+			arg.startsWith("--application-id=") ||
+			arg.startsWith("--app-id="),
+	);
+}
 const DISCORD_GATEWAY_DURATION_MS = 1_800_000_000;
 
 type DiscordThreadState = ConnectorThreadState;
@@ -724,6 +814,11 @@ class DiscordConnector extends ConnectorBase<
 	ConnectDiscordOptions,
 	DiscordConnectorState
 > {
+	override readonly secretOption = {
+		flags: ["--bot-token", "--token"],
+		env: "DISCORD_BOT_TOKEN",
+	} as const;
+
 	constructor() {
 		super(
 			"discord",
@@ -735,7 +830,9 @@ class DiscordConnector extends ConnectorBase<
 		return (
 			super
 				.createCommand()
-				.usage("--base-url <PUBLIC_BASE_URL> [options]")
+				.usage(
+					"--application-id <id> --bot-token <token> --allowed-user-id <id> [options]",
+				)
 				.option("--user-name <name>", "Discord bot username label")
 				.option("--application-id <id>", "Discord application id")
 				.option("--app-id <id>", "Alias for --application-id")
@@ -761,6 +858,18 @@ class DiscordConnector extends ConnectorBase<
 				.option("--cwd <path>", "Workspace / cwd for runtime")
 				.option("--mode <act|plan>", "Agent mode", "act")
 				.option("-i, --interactive", "Keep connector in foreground")
+				.option(
+					"--profile <name>",
+					"Saved profile to run on (default: the extension's Act/Plan model)",
+				)
+				.option(
+					"--approvals <ask|auto|read-only>",
+					"Tool calls in chat sessions: ask (default), auto, or read-only",
+				)
+				.option(
+					"--allowed-user-id <id>",
+					"Only these Discord user IDs (comma-separated) may use the bot",
+				)
 				.option("--no-tools", "Disable tools for Discord sessions")
 				// Retained so existing invocations and persisted autostart arguments
 				// keep parsing; tools are on unless --no-tools is passed.
@@ -775,20 +884,29 @@ class DiscordConnector extends ConnectorBase<
 					process.env.CLINE_RPC_ADDRESS?.trim() ||
 						resolveDefaultCliRpcAddress(),
 				)
-				.option("--host <host>", "Webhook listen host")
-				.option("--port <port>", "Webhook listen port")
+				.option("--host <host>", "Webhook listen host (webhook mode)")
+				.option("--port <port>", "Webhook listen port (webhook mode)")
 				.option(
 					"--base-url <url>",
-					"Public base URL for Discord interactions webhook",
+					"Public base URL for the interactions webhook; leave out to use the Gateway only",
 				)
 				.addHelpText(
 					"after",
 					[
 						"",
+						"Notes:",
+						"  - Without --base-url, messages, slash commands and buttons all arrive",
+						"    over the Gateway connection: no public URL, no public key. Leave the",
+						"    app's Interactions Endpoint URL empty and enable Message Content Intent.",
+						"  - The token is kept in the connector vault after the first start;",
+						"    later starts need only --application-id (or nothing, with one bot saved).",
+						"  - Nobody is served unless --allowed-user-id (or --hook-command) says so.",
+						"",
 						"Environment:",
 						"  DISCORD_APPLICATION_ID      Discord application id",
 						"  DISCORD_BOT_TOKEN           Discord bot token",
 						"  DISCORD_PUBLIC_KEY          Discord application public key",
+						"  DISCORD_BASE_URL            Public base URL (webhook mode)",
 						"  DISCORD_OWNER_USER_ID       Optional connector owner user id",
 						"  DISCORD_IGNORE_BOT_AUTHORS  Set to 1 to ignore messages from other bots",
 						"  DISCORD_MENTION_ROLE_IDS    Optional comma-separated role ids",
@@ -822,6 +940,9 @@ class DiscordConnector extends ConnectorBase<
 			port?: string;
 			host?: string;
 			baseUrl?: string;
+			allowedUserId?: string;
+			profile?: string;
+			approvals?: string;
 		}>();
 		const parsedPort =
 			this.parseOptionalInteger(opts.port, "port") ??
@@ -835,27 +956,71 @@ class DiscordConnector extends ConnectorBase<
 			.split(",")
 			.map((value) => value.trim())
 			.filter(Boolean);
+		// Started without the application (a reconnect, a second `cline connect
+		// discord`): the only bot saved. Its token comes from the vault, kept
+		// under the application when the bot was set up or by the settings.
+		const namedApplicationId =
+			opts.applicationId?.trim() ||
+			opts.appId?.trim() ||
+			process.env.DISCORD_APPLICATION_ID?.trim() ||
+			"";
+		const saved = namedApplicationId ? undefined : this.savedInstance();
+		const applicationId = namedApplicationId || saved?.instanceId || "";
+		const botToken =
+			opts.botToken?.trim() ||
+			opts.token?.trim() ||
+			process.env.DISCORD_BOT_TOKEN?.trim() ||
+			this.loadSecret(applicationId, "--bot-token") ||
+			"";
+		if (!applicationId && saved && saved.names.length > 1) {
+			throw new Error(
+				`connect discord: ${saved.names.length} bots are saved (${saved.names.join(", ")}); name one with --application-id <id>`,
+			);
+		}
+		const ownerUserId =
+			opts.ownerUserId?.trim() ||
+			process.env.DISCORD_OWNER_USER_ID?.trim() ||
+			undefined;
+		const hookCommand =
+			opts.hookCommand?.trim() ||
+			process.env.CLINE_CONNECT_HOOK_COMMAND?.trim();
+		const allowedUserId = opts.allowedUserId?.trim();
+		if (hookCommand && allowedUserId) {
+			throw new Error(
+				"connect discord accepts either --allowed-user-id or --hook-command, not both",
+			);
+		}
+		// Nobody is served by default: a bot in a server anyone can join would
+		// run an agent with tools for them. The owner counts as allowed.
+		const allowedSource = allowedUserId || (hookCommand ? "" : ownerUserId);
+		if (!hookCommand && !allowedSource) {
+			throw new Error(
+				"connect discord needs --allowed-user-id <id[,id…]> (your Discord user ID: Developer Mode, right-click your name, Copy User ID) or --hook-command",
+			);
+		}
+		const allowedParticipantKeys = allowedSource
+			? [
+					...new Set([
+						...discordAllowedParticipantKeys(allowedSource),
+						...(ownerUserId ? [`discord:user:${ownerUserId}`] : []),
+					]),
+				]
+			: undefined;
+		// Not the generic BASE_URL: tools set it for themselves (Vite: "/"), and
+		// any value would switch the connector to webhook mode.
+		const baseUrl =
+			opts.baseUrl?.trim() || process.env.DISCORD_BASE_URL?.trim();
+		const publicKey =
+			opts.publicKey?.trim() || process.env.DISCORD_PUBLIC_KEY?.trim();
 		return {
 			userName:
 				opts.userName?.trim() ||
 				process.env.DISCORD_BOT_USERNAME?.trim() ||
 				"cline-discord",
-			applicationId:
-				opts.applicationId?.trim() ||
-				opts.appId?.trim() ||
-				process.env.DISCORD_APPLICATION_ID?.trim() ||
-				"",
-			botToken:
-				opts.botToken?.trim() ||
-				opts.token?.trim() ||
-				process.env.DISCORD_BOT_TOKEN?.trim() ||
-				"",
-			publicKey:
-				opts.publicKey?.trim() || process.env.DISCORD_PUBLIC_KEY?.trim() || "",
-			ownerUserId:
-				opts.ownerUserId?.trim() ||
-				process.env.DISCORD_OWNER_USER_ID?.trim() ||
-				undefined,
+			applicationId,
+			botToken,
+			...(publicKey ? { publicKey } : {}),
+			ownerUserId,
 			allowBotAuthors:
 				!opts.ignoreBotAuthors &&
 				!/^(1|true|yes)$/i.test(
@@ -870,19 +1035,17 @@ class DiscordConnector extends ConnectorBase<
 			mode: this.parseMode(opts.mode),
 			interactive: Boolean(opts.interactive),
 			enableTools: opts.tools !== false,
+			...(opts.profile?.trim() ? { profile: opts.profile.trim() } : {}),
+			approvals: parseConnectorApprovals(opts.approvals),
 			rpcAddress:
 				opts.rpcAddress?.trim() ||
 				process.env.CLINE_RPC_ADDRESS?.trim() ||
 				resolveDefaultCliRpcAddress(),
-			hookCommand:
-				opts.hookCommand?.trim() ||
-				process.env.CLINE_CONNECT_HOOK_COMMAND?.trim(),
+			...(hookCommand ? { hookCommand } : {}),
+			...(allowedParticipantKeys ? { allowedParticipantKeys } : {}),
 			port,
 			host: opts.host?.trim() || process.env.HOST?.trim() || "0.0.0.0",
-			baseUrl:
-				opts.baseUrl?.trim() ||
-				process.env.BASE_URL?.trim() ||
-				`http://127.0.0.1:${port}`,
+			...(baseUrl ? { baseUrl } : {}),
 		};
 	}
 
@@ -973,13 +1136,13 @@ class DiscordConnector extends ConnectorBase<
 		}
 		if (!options.botToken) {
 			io.writeErr(
-				"connect discord requires --bot-token <token> or DISCORD_BOT_TOKEN",
+				"connect discord requires --bot-token <token> the first time; after that the token is kept in the connector vault",
 			);
 			return 1;
 		}
-		if (!options.publicKey) {
+		if (options.baseUrl && !options.publicKey) {
 			io.writeErr(
-				"connect discord requires --public-key <key> or DISCORD_PUBLIC_KEY",
+				"connect discord: webhook mode (--base-url) needs --public-key <key>; leave out --base-url to use the Gateway only",
 			);
 			return 1;
 		}
@@ -998,6 +1161,31 @@ class DiscordConnector extends ConnectorBase<
 		io: ConnectIo,
 		context: ConnectRunContext,
 	): Promise<number> {
+		let verified: Awaited<ReturnType<typeof verifyDiscordBot>>;
+		try {
+			verified = await verifyDiscordBot(
+				options.botToken,
+				options.applicationId,
+			);
+		} catch (error) {
+			io.writeErr(error instanceof Error ? error.message : String(error));
+			return 1;
+		}
+		if (verified.unreachable) {
+			io.writeErr(
+				`[discord] could not check the token with Discord (${verified.unreachable}); starting anyway`,
+			);
+		}
+		// The background child and the saved reconnect arguments never carry
+		// the token: it is stored for this application and read back from there.
+		const argsWithoutToken = this.splitSecretArgs(rawArgs).args;
+		if (!options.interactive) {
+			this.storeSecret(options.applicationId, options.botToken);
+		}
+		const backgroundArgs = hasApplicationIdArg(argsWithoutToken)
+			? argsWithoutToken
+			: [...argsWithoutToken, "--application-id", options.applicationId];
+		context.setPersistenceArgs(backgroundArgs);
 		context.setPersistenceInstanceId(options.applicationId);
 		const statePath = this.resolveConnectorStatePath(options.applicationId);
 		const bindingsPath = this.resolveBindingsPath(options.applicationId);
@@ -1010,7 +1198,7 @@ class DiscordConnector extends ConnectorBase<
 			clearBindingSessionIds<DiscordThreadState>(bindingsPath);
 		}
 		const backgroundExitCode = await this.maybeRunInBackground({
-			rawArgs,
+			rawArgs: backgroundArgs,
 			io,
 			interactive: options.interactive,
 			childEnvVar: "CLINE_DISCORD_CONNECT_CHILD",
@@ -1018,9 +1206,9 @@ class DiscordConnector extends ConnectorBase<
 			readState: (path) => this.readConnectorState(path),
 			isRunning: (state) => isProcessRunning(state.pid),
 			formatAlreadyRunningMessage: (state) =>
-				`[discord] connector already running pid=${state.pid} rpc=${state.rpcAddress} url=${state.baseUrl}`,
+				`[discord] connector already running pid=${state.pid} rpc=${state.rpcAddress}${state.baseUrl ? ` url=${state.baseUrl}` : " (gateway)"}`,
 			formatBackgroundStartMessage: (pid) =>
-				`[discord] starting background connector pid=${pid} application=${options.applicationId}`,
+				`[discord] starting background connector pid=${pid} application=${options.applicationId}${verified.botName ? ` bot=${verified.botName}` : ""}`,
 			foregroundHint:
 				"[discord] use `cline connect discord -i ...` to run in the foreground",
 			launchFailureMessage: "failed to launch Discord connector in background",
@@ -1039,7 +1227,11 @@ class DiscordConnector extends ConnectorBase<
 			userName: options.userName,
 			applicationId: options.applicationId,
 			botToken: options.botToken,
-			publicKey: options.publicKey,
+			// Gateway only: no webhook server runs, so nothing is ever verified;
+			// the adapter still wants one of the two.
+			...(options.publicKey
+				? { publicKey: options.publicKey }
+				: { webhookVerifier: () => false }),
 			mentionRoleIds: options.mentionRoleIds,
 			logger: consoleLogger,
 		}) as DiscordAdapter;
@@ -1054,7 +1246,8 @@ class DiscordConnector extends ConnectorBase<
 		const threadQueues = new Map<string, Promise<void>>();
 		const activeTurns = new Map<string, ActiveConnectorTurn>();
 		const pendingApprovals = new Map<string, PendingConnectorApproval>();
-		const startRequest = await buildDiscordStartRequest(options, io, {
+		const pendingQuestions = new Map<string, PendingConnectorQuestion>();
+		const startLoggerConfig = {
 			enabled: loggerAdapter.runtimeConfig.enabled,
 			level: loggerAdapter.runtimeConfig.level,
 			destination: loggerAdapter.runtimeConfig.destination,
@@ -1063,7 +1256,25 @@ class DiscordConnector extends ConnectorBase<
 				applicationId: options.applicationId,
 				userName: options.userName,
 			},
-		});
+		};
+		// Questions come back as buttons (or a typed reply, caught before the
+		// turn queue), so this connector serves ask_question.
+		const startRequest: ChatStartSessionRequest = {
+			...(await buildDiscordStartRequest(options, io, startLoggerConfig)),
+			clientContributions: [CONNECTOR_QUESTION_CONTRIBUTION],
+		};
+		// `/profile`: a conversation on another saved profile, built exactly as
+		// the bot's own start request is, with that profile named instead.
+		const profileStartRequests = connectorProfileStartRequests(
+			async (profile) => ({
+				...(await buildDiscordStartRequest(
+					{ ...options, profile, provider: undefined, model: undefined },
+					io,
+					startLoggerConfig,
+				)),
+				clientContributions: [CONNECTOR_QUESTION_CONTRIBUTION],
+			}),
+		);
 		const userInstructionService = createUserInstructionConfigService({
 			skills: { workspacePath: startRequest.cwd },
 			rules: { workspacePath: startRequest.cwd },
@@ -1102,8 +1313,9 @@ class DiscordConnector extends ConnectorBase<
 			applicationId: options.applicationId,
 			pid: process.pid,
 			rpcAddress,
-			port: options.port,
-			baseUrl: options.baseUrl,
+			...(options.baseUrl
+				? { port: options.port, baseUrl: options.baseUrl }
+				: {}),
 			startedAt: new Date().toISOString(),
 		});
 
@@ -1153,7 +1365,12 @@ class DiscordConnector extends ConnectorBase<
 						}),
 						client,
 						pendingApprovals,
+						pendingQuestions,
 						baseStartRequest: startRequest,
+						startRequestForProfile: profileStartRequests.startRequestForProfile,
+						listProfiles: profileStartRequests.listProfiles,
+						allowedParticipantKeys: options.allowedParticipantKeys,
+						forceDisableTools: !options.enableTools,
 						explicitSystemPrompt:
 							options.systemPrompt?.trim() ||
 							getConnectorSystemPrompt("discord"),
@@ -1316,6 +1533,59 @@ class DiscordConnector extends ConnectorBase<
 			await enqueueTurn(runTurn);
 		};
 
+		/**
+		 * Whether a Discord user may answer this thread's approvals and
+		 * questions: on the allowlist, or, with a hook instead, the thread's own
+		 * participant. Buttons and typed replies alike: in a shared channel,
+		 * another member must not approve a tool by typing Y.
+		 */
+		const isAuthorizedActor = async (
+			thread: Thread<DiscordThreadState>,
+			userId: string | undefined,
+		): Promise<boolean> => {
+			if (!userId) {
+				return false;
+			}
+			const actorKey = `discord:user:${userId}`;
+			return options.allowedParticipantKeys?.length
+				? options.allowedParticipantKeys.includes(actorKey)
+				: (await loadThreadState(thread, bindingsPath, startRequest))
+						.participantKey === actorKey;
+		};
+
+		/** A message that answers a waiting question or approval, not a new turn. */
+		const answerPendingRequest = async (
+			thread: Thread<DiscordThreadState>,
+			message: { text: string; author: { userId: string } },
+		): Promise<boolean> => {
+			const waiting =
+				pendingQuestions.has(thread.id) || pendingApprovals.has(thread.id);
+			if (!waiting) {
+				return false;
+			}
+			const authorized = await isAuthorizedActor(thread, message.author.userId);
+			return (
+				(await maybeHandleConnectorQuestionReply({
+					thread,
+					text: message.text,
+					authorized,
+					client,
+					pendingQuestions,
+					transport: "discord",
+				})) ||
+				(await maybeHandleConnectorApprovalReply({
+					thread,
+					text: message.text,
+					client,
+					clientId,
+					pendingApprovals,
+					deniedReason: "Denied by Discord user",
+					transport: "discord",
+					authorized,
+				}))
+			);
+		};
+
 		bot.onNewMention(async (thread, message) => {
 			loggerAdapter.core.log("Discord mention handler invoked", {
 				transport: "discord",
@@ -1335,16 +1605,7 @@ class DiscordConnector extends ConnectorBase<
 				message,
 				errorLabel: "Discord",
 			});
-			if (
-				await maybeHandleConnectorApprovalReply({
-					thread,
-					text: message.text,
-					client,
-					clientId,
-					pendingApprovals,
-					deniedReason: "Denied by Discord user",
-				})
-			) {
+			if (await answerPendingRequest(thread, message)) {
 				return;
 			}
 			await handleTurn(thread, message.text, {
@@ -1372,16 +1633,7 @@ class DiscordConnector extends ConnectorBase<
 				message,
 				errorLabel: "Discord",
 			});
-			if (
-				await maybeHandleConnectorApprovalReply({
-					thread,
-					text: message.text,
-					client,
-					clientId,
-					pendingApprovals,
-					deniedReason: "Denied by Discord user",
-				})
-			) {
+			if (await answerPendingRequest(thread, message)) {
 				return;
 			}
 			await handleTurn(thread, message.text, {
@@ -1425,6 +1677,45 @@ class DiscordConnector extends ConnectorBase<
 			});
 		});
 
+		// Approve / Deny on an approval prompt. Over the Gateway these arrive as
+		// component interactions; the person pressing must be one this
+		// connector serves.
+		bot.onAction(
+			[CONNECTOR_APPROVE_ACTION, CONNECTOR_DENY_ACTION],
+			async (event) => {
+				const thread = event.thread as Thread<DiscordThreadState> | null;
+				if (!thread) {
+					return;
+				}
+				await handleConnectorApprovalAction({
+					thread,
+					actionId: event.actionId,
+					value: event.value,
+					authorized: await isAuthorizedActor(thread, event.user.userId),
+					client,
+					clientId,
+					pendingApprovals,
+					transport: "discord",
+				});
+			},
+		);
+
+		// An option button of a question (ask_question).
+		bot.onAction(CONNECTOR_ANSWER_ACTION, async (event) => {
+			const thread = event.thread as Thread<DiscordThreadState> | null;
+			if (!thread) {
+				return;
+			}
+			await handleConnectorAnswerAction({
+				thread,
+				value: event.value,
+				authorized: await isAuthorizedActor(thread, event.user.userId),
+				client,
+				pendingQuestions,
+				transport: "discord",
+			});
+		});
+
 		await bot.initialize();
 		const restoredSubscriptionCount = await restoreDiscordThreadSubscriptions({
 			bot,
@@ -1441,36 +1732,44 @@ class DiscordConnector extends ConnectorBase<
 				transport: "discord",
 			});
 
-		const webhookUrl = `${options.baseUrl.replace(/\/$/, "")}/api/webhooks/discord`;
-		const server = await startConnectorWebhookServer({
-			host: options.host,
-			port: options.port,
-			routes: {
-				"/api/webhooks/discord": async (request) => {
-					const normalizedRequest =
-						await normalizeDiscordForwardedGatewayRequest({
-							request,
-							botToken: options.botToken,
-							applicationId: options.applicationId,
-						});
-					await logDiscordForwardedGatewayMessage({
-						request: normalizedRequest,
-						logger: consoleLogger,
-						applicationId: options.applicationId,
-					});
-					return discord.handleWebhook(normalizedRequest);
-				},
-				"/health": () => new Response("ok"),
-				"/": () =>
-					new Response(
-						[
-							"Discord connector is running.",
-							`Interactions endpoint: ${webhookUrl}`,
-							`Gateway mode: ${options.allowBotAuthors ? "forwarded WebSocket listener" : "direct WebSocket listener"}`,
-						].join("\n"),
-					),
-			},
-		});
+		// Webhook mode only. Without a base URL everything (messages, slash
+		// commands, buttons) arrives over the Gateway and no port is opened.
+		const baseUrl = options.baseUrl;
+		const webhookUrl = baseUrl
+			? `${baseUrl.replace(/\/$/, "")}/api/webhooks/discord`
+			: undefined;
+		const forwardGateway = Boolean(webhookUrl && options.allowBotAuthors);
+		const server = webhookUrl
+			? await startConnectorWebhookServer({
+					host: options.host,
+					port: options.port,
+					routes: {
+						"/api/webhooks/discord": async (request) => {
+							const normalizedRequest =
+								await normalizeDiscordForwardedGatewayRequest({
+									request,
+									botToken: options.botToken,
+									applicationId: options.applicationId,
+								});
+							await logDiscordForwardedGatewayMessage({
+								request: normalizedRequest,
+								logger: consoleLogger,
+								applicationId: options.applicationId,
+							});
+							return discord.handleWebhook(normalizedRequest);
+						},
+						"/health": () => new Response("ok"),
+						"/": () =>
+							new Response(
+								[
+									"Discord connector is running.",
+									`Interactions endpoint: ${webhookUrl}`,
+									`Gateway mode: ${forwardGateway ? "forwarded WebSocket listener" : "direct WebSocket listener"}`,
+								].join("\n"),
+							),
+					},
+				})
+			: undefined;
 
 		let gatewayTask: Promise<unknown> | undefined;
 		const gatewayAbortController = new AbortController();
@@ -1488,10 +1787,10 @@ class DiscordConnector extends ConnectorBase<
 			},
 			DISCORD_GATEWAY_DURATION_MS,
 			gatewayAbortController.signal,
-			options.allowBotAuthors ? webhookUrl : undefined,
+			forwardGateway ? webhookUrl : undefined,
 		);
 		if (!gatewayStartResponse.ok) {
-			await server.close();
+			await server?.close();
 			stopTaskUpdateStream();
 			userInstructionService.stop();
 			client.close();
@@ -1555,12 +1854,18 @@ class DiscordConnector extends ConnectorBase<
 		process.once("SIGINT", () => requestStop("sigint"));
 		process.once("SIGTERM", () => requestStop("sigterm"));
 
-		io.writeln(`[discord] listening on ${options.host}:${options.port}`);
+		if (webhookUrl) {
+			io.writeln(`[discord] listening on ${options.host}:${options.port}`);
+			io.writeln(
+				`[discord] configure Discord interactions endpoint: ${webhookUrl}`,
+			);
+		} else {
+			io.writeln(
+				"[discord] gateway only: no public URL; leave the app's Interactions Endpoint URL empty",
+			);
+		}
 		io.writeln(
-			`[discord] configure Discord interactions endpoint: ${webhookUrl}`,
-		);
-		io.writeln(
-			`[discord] gateway listener started for mentions, replies, reactions, and DMs${options.allowBotAuthors ? " (bot authors allowed)" : ""}`,
+			`[discord] gateway listener started for mentions, replies, reactions, buttons, and DMs${forwardGateway ? " (bot authors allowed)" : ""}`,
 		);
 		if (restoredSubscriptionCount > 0) {
 			io.writeln(
@@ -1574,7 +1879,7 @@ class DiscordConnector extends ConnectorBase<
 		stopTaskUpdateStream();
 		stopEventStream();
 		await gatewayTask?.catch(() => undefined);
-		await server.close();
+		await server?.close();
 		userInstructionService.stop();
 		client.close();
 		this.removeStateFile(statePath);
@@ -1589,6 +1894,7 @@ export const __test__ = {
 	DISCORD_SYSTEM_RULES,
 	createDiscordEmptyRuntimeReplyResolver,
 	formatDiscordRuntimeText,
+	verifyDiscordBot,
 	resolveDiscordMuteTarget,
 	findBindingForThread: (
 		bindings: ConnectorBindingStore<DiscordThreadState>,
