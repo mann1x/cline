@@ -356,6 +356,11 @@ function formatMuteTargetList(targets: ConnectorMuteTarget[]): string {
 }
 
 type ConnectorUserTurnInput<TState extends ConnectorThreadState> = {
+	/**
+	 * The platform delivered it to this bot alone (a Discord slash command):
+	 * a command in a shared channel needs no `@bot` then.
+	 */
+	addressedToBot?: boolean;
 	thread: Thread<TState>;
 	text: string;
 	runtimeText?: string;
@@ -571,6 +576,7 @@ export async function handleConnectorUserTurn<
 	if (
 		isConnectorCommand &&
 		!input.thread.isDM &&
+		!input.addressedToBot &&
 		!isConnectorCommandAddressedToThisBot(resolvedInput, input.botUserName)
 	) {
 		input.logger.core.log("Unaddressed connector chat command ignored", {
@@ -699,7 +705,7 @@ export async function handleConnectorUserTurn<
 		await maybeHandleChatCommand(resolvedInput, {
 			enabled: true,
 			botUserName: input.botUserName,
-			requireBotMention: !input.thread.isDM,
+			requireBotMention: !input.thread.isDM && !input.addressedToBot,
 			host: input.chatCommandHost,
 			getState: async () => {
 				const current = await loadThreadState(

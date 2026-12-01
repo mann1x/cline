@@ -433,6 +433,52 @@ describe("handleConnectorUserTurn", () => {
 		expect(runtime.sendRuntimeSession).not.toHaveBeenCalled();
 	});
 
+	it("runs a platform slash command in a shared thread without @bot", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "connector-host-test-"));
+		tempDirs.push(dir);
+		const bindingsPath = join(dir, "threads.json");
+		const { thread, posts, getState } = createThread(
+			{
+				sessionId: "session-1",
+				enableTools: false,
+				autoApproveTools: false,
+				cwd: "/tmp/work",
+				workspaceRoot: "/tmp/work",
+				participantKey: "discord:user:owner",
+				participantLabel: "owner",
+			},
+			false,
+		);
+		const runtime = createRuntimeClient("unused");
+
+		await handleConnectorUserTurn({
+			thread: thread as never,
+			text: "/new",
+			addressedToBot: true,
+			client: runtime.client as never,
+			pendingApprovals: new Map(),
+			baseStartRequest: baseStartRequest() as never,
+			explicitSystemPrompt: undefined,
+			clientId: "client-1",
+			logger: {
+				core: { debug: vi.fn(), log: vi.fn(), error: vi.fn() },
+			} as never,
+			transport: "discord",
+			botUserName: "ClineAdapterBot",
+			ownerParticipantKeys: ["discord:user:owner"],
+			requestStop: vi.fn(),
+			bindingsPath,
+			systemRules: "rules",
+			errorLabel: "Discord",
+			getSessionMetadata: () => ({}),
+			reusedLogMessage: "reused",
+		});
+
+		expect(posts).toEqual(["Started a fresh session."]);
+		expect(getState().sessionId).toBeUndefined();
+		expect(runtime.sendRuntimeSession).not.toHaveBeenCalled();
+	});
+
 	it("allows owner-addressed connector slash commands in shared threads", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "connector-host-test-"));
 		tempDirs.push(dir);

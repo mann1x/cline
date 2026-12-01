@@ -1333,6 +1333,8 @@ class DiscordConnector extends ConnectorBase<
 				participant?: DiscordParticipant;
 				isDirectMention?: boolean;
 				isSubscribedThreadMessage?: boolean;
+				/** A slash command: Discord sent it to this application only. */
+				isSlashCommand?: boolean;
 			},
 		) => {
 			const queueKey = resolveThreadTurnQueueKey(thread);
@@ -1343,6 +1345,7 @@ class DiscordConnector extends ConnectorBase<
 					await handleConnectorUserTurn({
 						thread,
 						text,
+						addressedToBot: context?.isSlashCommand === true,
 						runtimeText: formatDiscordRuntimeText(text, context?.participant, {
 							ownerUserId: options.ownerUserId,
 							isDirectMention: context?.isDirectMention,
@@ -1659,6 +1662,7 @@ class DiscordConnector extends ConnectorBase<
 				participant,
 				isDirectMention: true,
 				isSubscribedThreadMessage: false,
+				isSlashCommand: true,
 			});
 		});
 
