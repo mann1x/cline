@@ -100,6 +100,32 @@ const ANSI_PATTERN =
 
 /** Unread output kept per command; older text is dropped with a count. */
 const MAX_UNREAD_CHARS = 30_000;
+/** Raw output kept for a screenshot: enough for a full screen and its history. */
+const MAX_SCREEN_HISTORY_CHARS = 200_000;
+/** After output stops on a complete line, how long a wait gives the program to exit. */
+export const RUN_COMMANDS_EXIT_GRACE_MS = 1_500;
+
+/** What a wait ended on. */
+export type WaitEnd = "done" | "max" | "quiet";
+
+/**
+ * Escape sequences written out as text: `\e[33m` for ESC [ 33 m, `\a` for
+ * the bell, so a model can read which codes a program emits.
+ */
+export function showEscapes(text: string): string {
+	return text.replaceAll("\u001b", "\\e").replaceAll("\u0007", "\\a");
+}
+
+/** Removes the partial first line a cut left, and says how many characters went. */
+function cutAtLine(
+	text: string,
+	dropped: number,
+): { text: string; dropped: number } {
+	if (dropped <= 0) return { text, dropped };
+	const newline = text.indexOf("\n");
+	if (newline < 0 || newline > 2_000) return { text, dropped };
+	return { text: text.slice(newline + 1), dropped: dropped + newline + 1 };
+}
 
 export interface RunningCommand {
 	readonly id: string;
@@ -109,6 +135,15 @@ export interface RunningCommand {
 	lastTouchedAt: number;
 	unread: string;
 	droppedChars: number;
+	/** `unread` with its escape sequences, for a call that asks for `colors`. */
+	rawUnread: string;
+	rawDroppedChars: number;
+	/** Escape sequences were removed from `unread`. */
+	escapesRemoved: boolean;
+	/** The raw output, newest last, for a screenshot. */
+	screenHistory: string;
+	/** The last output ended a line (not a prompt waiting on the same line). */
+	endsWithNewline: boolean;
 	/** Everything streamed so far, to tell what of the final result is new. */
 	seen: string;
 	seenOverflow: boolean;
@@ -130,7 +165,13 @@ export interface WaitPolicy {
 	quietMs: number;
 	/** ...but not before this much of the wait has passed. */
 	minMs: number;
+	/** Once quiet on a finished line, wait this long more for the program to exit. */
+	exitGraceMs?: number;
 }
+
+/** The line a result carries when escape sequences were taken out of it. */
+export const ESCAPES_REMOVED_NOTE =
+	'[Colour and cursor codes were removed from this output; "colors": true shows them.]';
 
 export class RunningCommands {
 	private readonly commands = new Map<string, RunningCommand>();
@@ -149,6 +190,11 @@ export class RunningCommands {
 			lastTouchedAt: now,
 			unread: "",
 			droppedChars: 0,
+			rawUnread: "",
+			rawDroppedChars: 0,
+			escapesRemoved: false,
+			screenHistory: "",
+			endsWithNewline: false,
 			seen: "",
 			seenOverflow: false,
 			tail: "",
@@ -168,10 +214,34 @@ export class RunningCommands {
 		return [...this.commands.values()];
 	}
 
-	append(command: RunningCommand, chunk: string): void {
+	/**
+	 * Output from the command. `raw` is the same text with its escape
+	 * sequences, when the host removed them from `chunk` itself; otherwise
+	 * `chunk` is taken as raw.
+	 */
+	append(command: RunningCommand, chunk: string, raw: string = chunk): void {
 		const text = chunk.replace(ANSI_PATTERN, "");
-		if (!text) return;
+		if (raw && raw !== text) {
+			command.escapesRemoved ||= ANSI_PATTERN.test(raw);
+			ANSI_PATTERN.lastIndex = 0;
+		}
+		if (raw) {
+			command.rawUnread += raw;
+			if (command.rawUnread.length > MAX_UNREAD_CHARS * 2) {
+				const cut = command.rawUnread.length - MAX_UNREAD_CHARS * 2;
+				command.rawDroppedChars += cut;
+				command.rawUnread = command.rawUnread.slice(cut);
+			}
+			command.screenHistory = (command.screenHistory + raw).slice(
+				-MAX_SCREEN_HISTORY_CHARS,
+			);
+		}
+		if (!text) {
+			if (raw) this.notify(command);
+			return;
+		}
 		command.lastOutputAt = Date.now();
+		command.endsWithNewline = /\n\s*$/.test(text);
 		command.unread += text;
 		command.tail = (command.tail + text).slice(-400);
 		if (command.unread.length > MAX_UNREAD_CHARS) {
@@ -221,15 +291,35 @@ export class RunningCommands {
 		command.idleTimer.unref?.();
 	}
 
-	takeUnread(command: RunningCommand): string {
+	/**
+	 * What the model has not been shown. A cut never leaves part of a line at
+	 * the top, where it read as the program's own output (oracle run,
+	 * 2026-12-01: "1 xxxx" for "line 1931 xxxx"). With `colors`, the escape
+	 * sequences are written out; without, a line says they were removed.
+	 */
+	takeUnread(
+		command: RunningCommand,
+		options: { colors?: boolean } = {},
+	): string {
+		const source = options.colors
+			? cutAtLine(command.rawUnread, command.rawDroppedChars)
+			: cutAtLine(command.unread, command.droppedChars);
 		const dropped =
-			command.droppedChars > 0
-				? `[${command.droppedChars} earlier characters of output were dropped]\n`
+			source.dropped > 0
+				? `[${source.dropped} earlier characters of output were dropped]\n`
 				: "";
-		const text = dropped + collapseCarriageReturns(command.unread);
+		const body = collapseCarriageReturns(source.text);
+		const shown = options.colors ? showEscapes(body) : body;
+		const note =
+			!options.colors && command.escapesRemoved && shown.trim()
+				? `\n${ESCAPES_REMOVED_NOTE}`
+				: "";
 		command.unread = "";
 		command.droppedChars = 0;
-		return text;
+		command.rawUnread = "";
+		command.rawDroppedChars = 0;
+		command.escapesRemoved = false;
+		return dropped + shown + note;
 	}
 
 	/**
@@ -237,15 +327,28 @@ export class RunningCommands {
 	 * counts from the later of the wait's start and the last output, so output
 	 * that arrived before the wait does not end it at once.
 	 */
-	async wait(command: RunningCommand, policy: WaitPolicy): Promise<void> {
+	async wait(command: RunningCommand, policy: WaitPolicy): Promise<WaitEnd> {
 		const begin = Date.now();
+		let graceUntil: number | undefined;
+		let graceFrom = 0;
 		while (!command.done) {
 			const now = Date.now();
 			const elapsed = now - begin;
-			if (elapsed >= policy.maxMs) return;
+			if (elapsed >= policy.maxMs) return "max";
 			const lastActivity = Math.max(begin, command.lastOutputAt);
 			if (elapsed >= policy.minMs && now - lastActivity >= policy.quietMs) {
-				return;
+				// Output that stopped on a finished line is often the program's
+				// last: give it a moment to exit, so the result says "finished"
+				// rather than "still running" (oracle run, 2026-12-01: "all keys
+				// done. CODE: ..." then "[Still running ...]"). A prompt left on
+				// its own line returns at once.
+				const grace = policy.exitGraceMs ?? 0;
+				if (grace <= 0 || !command.endsWithNewline) return "quiet";
+				if (graceUntil === undefined || graceFrom !== command.lastOutputAt) {
+					graceUntil = now + grace;
+					graceFrom = command.lastOutputAt;
+				}
+				if (now >= graceUntil) return "quiet";
 			}
 			await new Promise<void>((resolve) => {
 				const wake = () => {
@@ -257,6 +360,7 @@ export class RunningCommands {
 				command.wake.add(wake);
 			});
 		}
+		return "done";
 	}
 
 	/**
@@ -266,10 +370,16 @@ export class RunningCommands {
 	 * minutes, once after every key of a nine-key test; the tool description
 	 * carries the same syntax, so the reminder loses nothing.
 	 */
-	stillRunningLine(command: RunningCommand): string {
+	stillRunningLine(
+		command: RunningCommand,
+		wait?: { end: WaitEnd; waitedMs: number },
+	): string {
 		const full = !this.fullHintGiven;
 		this.fullHintGiven = true;
-		return describeStillRunning(command, full);
+		return describeStillRunning(command, full, {
+			...(wait ? { wait } : {}),
+			running: this.commands.size,
+		});
 	}
 
 	private notify(command: RunningCommand): void {
@@ -365,18 +475,27 @@ function seconds(ms: number): string {
 export function describeStillRunning(
 	command: RunningCommand,
 	full = true,
+	context: { wait?: { end: WaitEnd; waitedMs: number }; running?: number } = {},
 ): string {
 	const now = Date.now();
 	const quietFor = now - Math.max(command.lastOutputAt, command.startedAt);
+	// Why the call came back: "no new output for 0.1 s" on a command that
+	// never paused read as a near miss (oracle runs, 2026-12-01).
 	const waiting =
 		command.lastOutputAt === 0
 			? "it has printed nothing yet"
-			: `no new output for ${seconds(quietFor)}`;
+			: context.wait?.end === "max" && quietFor < 1_000
+				? `it was still printing when the ${seconds(context.wait.waitedMs)} wait ended`
+				: `no new output for ${seconds(quietFor)}`;
 	if (!full) {
 		const how = command.writer
 			? "text/keys, wait_seconds to read more, or stop"
 			: "wait_seconds to read more, or stop (it cannot take input)";
-		return `[Still running as ${command.id} after ${seconds(now - command.startedAt)}; ${waiting}. Continue with {"input": {"id": "${command.id}", ...}}: ${how}.]`;
+		const others =
+			(context.running ?? 0) > 1
+				? ` ${context.running} commands are running; {"input": {"list": true}} lists them.`
+				: "";
+		return `[Still running as ${command.id} after ${seconds(now - command.startedAt)}; ${waiting}. Continue with {"input": {"id": "${command.id}", ...}}: ${how}.${others}]`;
 	}
 	const inputHint = command.writer
 		? `To answer a prompt or drive a menu, send text and/or keys: {"input": {"id": "${command.id}", "text": "2", "keys": ["enter"]}}. Ctrl+C: {"input": {"id": "${command.id}", "keys": ["ctrl-c"]}}.`

@@ -48,14 +48,20 @@ import {
 	qaCredentialNames,
 	resolveCredentialEnv,
 } from "./qa-credentials";
+import type { RenderDriver } from "./render-image";
 import {
 	COMMAND_KEY_NAMES,
 	type CommandInputWriter,
 	type CommandKey,
+	collapseCarriageReturns,
 	describeRunningCommands,
+	ESCAPES_REMOVED_NOTE,
 	finalTail,
 	normalizeKeyName,
+	RUN_COMMANDS_EXIT_GRACE_MS,
+	type RunningCommand,
 	RunningCommands,
+	showEscapes,
 } from "./running-commands";
 import {
 	type ApplyPatchInput,
@@ -98,6 +104,7 @@ import {
 	withNewTextAlias,
 } from "./schemas";
 import { checkShellSyntax, describeSyntaxRefusal } from "./shell-syntax-check";
+import { renderTerminalScreen, terminalScreenWidth } from "./terminal-screen";
 import type {
 	ApplyPatchExecutor,
 	AskQuestionExecutor,
@@ -287,6 +294,8 @@ async function executeShellCommands(
 		shell?: string;
 		/** The call's `wait_seconds`. */
 		waitSeconds?: unknown;
+		/** The call's `colors`: keep escape sequences, written out. */
+		colors?: boolean;
 	},
 ): Promise<ToolOperationResult[]> {
 	const { executor, cwd, context, timeoutMs, timeoutSource, telemetry } =
@@ -375,12 +384,17 @@ async function executeShellCommands(
 										!Array.isArray(update)
 											? (update as Record<string, unknown>)
 											: { update };
+									const { raw, ...forward } = payload;
 									if (entry && typeof payload.chunk === "string") {
-										running?.append(entry, payload.chunk);
+										running?.append(
+											entry,
+											payload.chunk,
+											typeof raw === "string" ? raw : undefined,
+										);
 									}
 									if (!returned) {
 										context.emitUpdate?.({
-											...payload,
+											...forward,
 											commandIndex,
 											query,
 										});
@@ -481,29 +495,134 @@ async function executeShellCommands(
 					return outcome;
 				}
 				void outcome.then((result) => running.finish(entry, result));
-				await running.wait(entry, {
+				const waitStart = Date.now();
+				const end = await running.wait(entry, {
 					maxMs: maxWaitMs,
 					quietMs: RUN_COMMANDS_QUIET_MS,
 					minMs: RUN_COMMANDS_QUIET_MS,
+					exitGraceMs: RUN_COMMANDS_EXIT_GRACE_MS,
 				});
 				returned = true;
 				if (entry.done && entry.outcome) {
 					running.forget(entry);
-					return entry.outcome;
+					return withEscapes(entry.outcome, entry, options.colors === true);
 				}
 				// Still running: hand back what it printed and keep it under its id.
 				// The timeout no longer applies; nobody reading it for a while does.
 				clearTimeout(stopTimer);
 				running.touch(entry);
-				const partial = redact(running.takeUnread(entry)).trimEnd();
+				const partial = redact(
+					running.takeUnread(entry, { colors: options.colors === true }),
+				).trimEnd();
 				return {
 					query,
-					result: `${partial ? `${partial}\n` : ""}${running.stillRunningLine(entry)}`,
+					result: `${partial ? `${partial}\n` : ""}${running.stillRunningLine(entry, { end, waitedMs: Date.now() - waitStart })}`,
 					success: true,
 				};
 			},
 		),
 	);
+}
+
+/**
+ * An `input` result with a picture of the command's screen: the output
+ * replayed into a terminal emulator and drawn by the host's browser. A model
+ * that cannot see images, or a host with no browser, gets the screen as text.
+ */
+export async function withScreenshot(
+	result: ToolOperationResult,
+	entry: RunningCommand,
+	options: {
+		driver?: () => Promise<RenderDriver>;
+		cwd: string;
+		seesImages: boolean;
+	},
+): Promise<
+	| ToolOperationResult[]
+	| Array<
+			| { type: "text"; text: string }
+			| { type: "image"; data: string; mediaType: string }
+	  >
+> {
+	const asText = (why: string, screenText?: string) => [
+		{
+			...result,
+			result: `${typeof result.result === "string" ? result.result : ""}\n[No screenshot: ${why}.${screenText !== undefined ? ` The screen as text:]\n${screenText}` : "]"}`,
+		},
+	];
+	let screen: Awaited<ReturnType<typeof renderTerminalScreen>>;
+	try {
+		screen = await renderTerminalScreen(entry.screenHistory);
+	} catch (error) {
+		return asText(`the screen could not be rebuilt (${formatError(error)})`);
+	}
+	if (!options.seesImages) {
+		return asText("you cannot see images here", screen.text);
+	}
+	if (!options.driver) {
+		return asText("this host has no browser to draw it", screen.text);
+	}
+	try {
+		const driver = await options.driver();
+		const picture = await driver.render({
+			html: screen.html,
+			baseDir: options.cwd,
+			width: terminalScreenWidth(screen.cols),
+			fitContent: true,
+			scale: 1,
+			transparent: false,
+			wantSvg: false,
+			format: "png",
+		});
+		const text = [
+			result.query,
+			typeof result.result === "string" ? result.result : "",
+			result.error ? `Error: ${result.error}` : "",
+			`[Screenshot: the terminal screen, ${screen.cols} columns by ${screen.rows} rows.]`,
+		]
+			.filter(Boolean)
+			.join("\n");
+		return [
+			{ type: "text", text },
+			{
+				type: "image",
+				data: picture.data.toString("base64"),
+				mediaType: "image/png",
+			},
+		];
+	} catch (error) {
+		return asText(`drawing it failed (${formatError(error)})`, screen.text);
+	}
+}
+
+/**
+ * A finished command's result as the call asked for it: with its escape
+ * sequences written out (`colors`), or with a line saying they were removed.
+ * The host's own result has them removed already; the raw output is the
+ * registry's.
+ */
+function withEscapes(
+	outcome: ToolOperationResult,
+	entry: RunningCommand,
+	colors: boolean,
+): ToolOperationResult {
+	if (typeof outcome.result !== "string") return outcome;
+	if (colors) {
+		// The whole output, unless it outgrew what is kept.
+		if (!entry.screenHistory || entry.screenHistory.length >= 200_000) {
+			return outcome;
+		}
+		return {
+			...outcome,
+			result: showEscapes(collapseCarriageReturns(entry.screenHistory)),
+		};
+	}
+	return entry.escapesRemoved && outcome.result.trim()
+		? {
+				...outcome,
+				result: `${outcome.result.trimEnd()}\n${ESCAPES_REMOVED_NOTE}`,
+			}
+		: outcome;
 }
 
 /**
@@ -516,6 +635,8 @@ async function continueRunningCommand(
 		running: RunningCommands;
 		timeoutMs: number;
 		redact: (text: string) => string;
+		/** Set by the call: the entry it read, for a screenshot. */
+		onEntry?: (entry: RunningCommand) => void;
 	},
 ): Promise<ToolOperationResult> {
 	const { running, redact } = options;
@@ -546,6 +667,8 @@ async function continueRunningCommand(
 		};
 	}
 	running.touch(entry);
+	options.onEntry?.(entry);
+	const colors = input.colors === true;
 	const text = typeof input.text === "string" ? input.text : "";
 	const rawKeys = Array.isArray(input.keys)
 		? input.keys
@@ -575,13 +698,17 @@ async function continueRunningCommand(
 
 	const finishWith = (prefix: string, stopped = false): ToolOperationResult => {
 		const outcome = entry.outcome as ToolOperationResult;
-		const unread = running.takeUnread(entry);
+		const unread = running.takeUnread(entry, { colors });
+		// The host's final result has no escape sequences: with `colors`, what
+		// was unread (raw) is the rest.
 		const tail = redact(
-			finalTail(
-				entry,
-				typeof outcome.result === "string" ? outcome.result : "",
-				unread,
-			),
+			colors
+				? unread
+				: finalTail(
+						entry,
+						typeof outcome.result === "string" ? outcome.result : "",
+						unread,
+					),
 		).trimEnd();
 		running.forget(entry);
 		// Stopped on request is the outcome asked for, not a failure: it read
@@ -661,8 +788,10 @@ async function continueRunningCommand(
 				: RUN_COMMANDS_DEFAULT_WAIT_MS,
 		Math.max(1_000, options.timeoutMs - 250),
 	);
-	await running.wait(entry, {
+	const waitStart = Date.now();
+	const end = await running.wait(entry, {
 		maxMs,
+		exitGraceMs: RUN_COMMANDS_EXIT_GRACE_MS,
 		// After input, return as soon as the program has answered. A plain read
 		// with its own wait waits that long, unless the command ends first.
 		quietMs: sent
@@ -676,10 +805,10 @@ async function continueRunningCommand(
 	if (entry.done) {
 		return finishWith("");
 	}
-	const unread = redact(running.takeUnread(entry)).trimEnd();
+	const unread = redact(running.takeUnread(entry, { colors })).trimEnd();
 	return {
 		query: label,
-		result: `${unread ? `${unread}\n` : "[No new output.]\n"}${running.stillRunningLine(entry)}`,
+		result: `${unread ? `${unread}\n` : "[No new output.]\n"}${running.stillRunningLine(entry, { end, waitedMs: Date.now() - waitStart })}`,
 		success: true,
 	};
 }
@@ -987,6 +1116,10 @@ const RUN_COMMANDS_INTERACTION =
 	'{"input": {"id": "cmd-1", "text": "2", "keys": ["enter"]}} answers a prompt or picks a menu entry (text is typed as given, keys are pressed after it); ' +
 	`keys: ${COMMAND_KEY_NAMES.join(", ")}; {"input": {"id": "cmd-1", "keys": ["ctrl-c"]}} interrupts it and {"input": {"id": "cmd-1", "stop": true}} ends it. ` +
 	'{"input": {"list": true}} lists the commands still running, with their ids and last output line: use it rather than starting a new command when you have lost track of one. ' +
+	'"stop" in a VS Code terminal presses Ctrl+C and closes the terminal if the command ignores it for 3 s; elsewhere it ends the process at once, so send keys ["ctrl-c"] first when the program should clean up. ' +
+	"Output is plain text: colour and cursor codes are removed (the entry says so when there were some) and a line redrawn in place, such as a progress bar, shows only its last state; UTF-8 text is left as it is. " +
+	'"colors": true, on the call or in "input", keeps the codes, written out as \\e[31m, to check what a program emits. ' +
+	'{"input": {"id": "cmd-1", "screenshot": true}} also returns an image of the terminal screen as a person sees it (colours, menus, full-screen programs) when you can see images, and the screen as text otherwise. ' +
 	"Each command is first checked with the shell's own parser; one that cannot parse (an unclosed quote or bracket) is not run, and the entry says where the parser stopped. ";
 
 /**
@@ -1085,6 +1218,11 @@ export function createShellTool(
 		 * closure until a command actually needs one.
 		 */
 		qaCredentials?: readonly QaCredential[] | (() => readonly QaCredential[]);
+		/**
+		 * The host's browser, for `"screenshot": true` (render_image's). Absent:
+		 * a screenshot request gets the screen as text instead.
+		 */
+		createRenderDriver?: () => RenderDriver | Promise<RenderDriver>;
 	} = {},
 ): AgentTool<unknown, ToolOperationResult[]> {
 	const timeoutMs = config.bashTimeoutMs ?? 30000;
@@ -1118,6 +1256,8 @@ export function createShellTool(
 	const running = new RunningCommands(
 		Math.max(timeoutMs, RUN_COMMANDS_IDLE_LIMIT_MS),
 	);
+	// Built on the first screenshot: a session that takes none starts no browser.
+	let renderDriver: Promise<RenderDriver> | undefined;
 
 	const tool = createTool<unknown, ToolOperationResult[]>({
 		name: "run_commands",
@@ -1138,13 +1278,32 @@ export function createShellTool(
 				fields.input !== undefined &&
 				fields.commands === undefined
 			) {
-				return [
-					await continueRunningCommand(fields.input, {
-						running,
-						timeoutMs,
-						redact: createSecretRedactor(resolveCredentials()),
-					}),
-				];
+				let entry: RunningCommand | undefined;
+				const result = await continueRunningCommand(fields.input, {
+					running,
+					timeoutMs,
+					redact: createSecretRedactor(resolveCredentials()),
+					onEntry: (read) => {
+						entry = read;
+					},
+				});
+				const asked =
+					fields.input !== null &&
+					typeof fields.input === "object" &&
+					(fields.input as Record<string, unknown>).screenshot === true;
+				if (!asked || !entry) {
+					return [result];
+				}
+				return (await withScreenshot(result, entry, {
+					driver: config.createRenderDriver
+						? () =>
+								(renderDriver ??= Promise.resolve(
+									config.createRenderDriver?.() as RenderDriver,
+								))
+						: undefined,
+					cwd,
+					seesImages: context.metadata?.modelSupportsImages === true,
+				})) as unknown as ToolOperationResult[];
 			}
 			const commands = coalesceAdjacentStringHeredocs(
 				normalizeRunCommandsInput(input),
@@ -1162,6 +1321,7 @@ export function createShellTool(
 				running,
 				shell: describedShell ?? resolveShell(),
 				waitSeconds: fields?.wait_seconds,
+				colors: fields?.colors === true,
 			});
 		},
 	});

@@ -448,7 +448,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 				}
 
 				if (this.isListening) {
-					this.emitIfEol(data)
+					this.emitIfEol(data, chunkOutput)
 					this.lastRetrievedIndex = this.fullOutput.length - this.buffer.length
 				}
 			}
@@ -535,7 +535,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 				if (fallbackData) {
 					this.fullOutput += fallbackData
 					if (this.isListening) {
-						this.emitIfEol(fallbackData)
+						this.emitIfEol(fallbackData, preCommandBuffer)
 						this.emitRemainingBufferIfListening()
 					}
 				}
@@ -678,10 +678,12 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 	}
 
 	// Inspired by https://github.com/sindresorhus/execa/blob/main/lib/transform/split.js
-	private emitIfEol(chunk: string) {
-		// Raw text as it arrives, for a reader that cannot wait for a newline:
-		// a prompt such as "Choose: " never ends its line (running-commands.ts).
-		this.emit("chunk", chunk)
+	private emitIfEol(chunk: string, raw: string = chunk) {
+		// Text as it arrives, for a reader that cannot wait for a newline: a
+		// prompt such as "Choose: " never ends its line (running-commands.ts).
+		// `raw` keeps the escape sequences, for run_commands' "colors" and
+		// "screenshot".
+		this.emit("chunk", chunk, raw)
 		this.buffer += chunk
 		let lineEndIndex: number
 		while ((lineEndIndex = this.buffer.indexOf("\n")) !== -1) {

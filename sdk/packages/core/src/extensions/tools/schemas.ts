@@ -604,6 +604,12 @@ export const RunCommandsToolInputSchema = RunCommandsInputSchema.extend({
 		.describe(
 			"Longest wait before the call returns what the commands printed so far (default 30). A command still running then keeps running.",
 		),
+	colors: z
+		.boolean()
+		.optional()
+		.describe(
+			"Keep the output's colour and cursor codes, written out as text (\\e[31m), to check what a program emits. Default: removed.",
+		),
 	input: z
 		.object({
 			id: z
@@ -637,6 +643,18 @@ export const RunCommandsToolInputSchema = RunCommandsInputSchema.extend({
 					"Longest wait for its output (default 10 after input, 30 for a plain read).",
 				),
 			stop: z.boolean().optional().describe("End the command."),
+			colors: z
+				.boolean()
+				.optional()
+				.describe(
+					"Keep the colour and cursor codes in the output, written out as text (\\e[31m).",
+				),
+			screenshot: z
+				.boolean()
+				.optional()
+				.describe(
+					"Also return an image of the terminal screen as a person sees it (colours, menus, full-screen programs), if you can see images.",
+				),
 		})
 		.optional()
 		.describe(

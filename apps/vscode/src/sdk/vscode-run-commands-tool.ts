@@ -26,6 +26,7 @@ import { TerminalUserInterventionAction, telemetryService } from "@services/tele
 import { ClineTempManager } from "@services/temp"
 import * as fs from "fs"
 import { StateManager } from "@/core/storage/StateManager"
+import { createVscodeRenderDriver } from "@/hosts/vscode/browser-support"
 import { describeTerminalLimitFallback, TerminalLimitReachedError } from "@/hosts/vscode/terminal/terminal-limit"
 import type { VscodeTerminalManager } from "@/hosts/vscode/terminal/VscodeTerminalManager"
 import { MAX_UNRETRIEVED_LINES } from "@/integrations/terminal/constants"
@@ -235,7 +236,8 @@ type PreStartControl = "detach" | "abort"
  * Structural, so the extension does not depend on core's types for it.
  */
 export interface ForegroundCommandIo {
-	onChunk?: (text: string) => void
+	/** `raw` is the same text with its escape sequences. */
+	onChunk?: (text: string, raw?: string) => void
 	commandInput?: (writer: TerminalInputWriter) => void
 }
 
@@ -621,6 +623,8 @@ export function createVscodeRunCommandsTool(options: VscodeRunCommandsToolOption
 			return state.snapshot.shell
 		},
 		qaCredentials: options.qaCredentials,
+		// render_image's browser, for "screenshot": true.
+		createRenderDriver: createVscodeRenderDriver,
 	})
 }
 
@@ -707,7 +711,8 @@ function createVscodeShellExecutor(options: VscodeRunCommandsToolOptions, state:
 				profileId,
 				{
 					onChunk: context.emitUpdate
-						? (text: string) => context.emitUpdate?.({ stream: "stdout", chunk: text })
+						? (text: string, raw?: string) =>
+								context.emitUpdate?.({ stream: "stdout", chunk: text, ...(raw !== undefined ? { raw } : {}) })
 						: undefined,
 					commandInput: (context as { commandInput?: ForegroundCommandIo["commandInput"] }).commandInput,
 				},

@@ -1,13 +1,15 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createShellTool } from "./definitions";
 import { createShellExecutor } from "./executors/bash";
 import {
 	collapseCarriageReturns,
+	ESCAPES_REMOVED_NOTE,
 	keySequence,
 	normalizeKeyName,
+	RunningCommands,
 } from "./running-commands";
 import { checkShellSyntax, describeSyntaxRefusal } from "./shell-syntax-check";
 import type { ToolOperationResult } from "./types";
@@ -262,4 +264,145 @@ describe.runIf(posix)("the list form", () => {
 		expect(unknown.error).toContain('{"input": {"list": true}}');
 		await run({ input: { id, stop: true } });
 	}, 30_000);
+});
+
+describe("output a terminal would colour", () => {
+	it("cuts dropped output at a line, so no partial line heads the result", () => {
+		const running = new RunningCommands(60_000);
+		const entry = running.start("flood", new AbortController());
+		for (let line = 1; line <= 3000; line++) {
+			running.append(entry, `line ${line} ${"x".repeat(16)}\n`);
+		}
+		const text = running.takeUnread(entry);
+		const [notice, first] = text.split("\n");
+		expect(notice).toMatch(
+			/^\[\d+ earlier characters of output were dropped\]$/,
+		);
+		expect(first).toMatch(/^line \d+ x{16}$/);
+		expect(text.trimEnd().endsWith("line 3000 xxxxxxxxxxxxxxxx")).toBe(true);
+	});
+
+	it("says escape codes were removed, and writes them out when asked", () => {
+		const running = new RunningCommands(60_000);
+		const plain = running.start("color", new AbortController());
+		running.append(plain, "\u001b[31mred\u001b[0m ok\n");
+		const stripped = running.takeUnread(plain);
+		expect(stripped).toContain("red ok");
+		expect(stripped).toContain(ESCAPES_REMOVED_NOTE);
+
+		const colored = running.start("color", new AbortController());
+		running.append(colored, "red ok\n", "\u001b[31mred\u001b[0m ok\n");
+		const kept = running.takeUnread(colored, { colors: true });
+		expect(kept).toBe("\\e[31mred\\e[0m ok\n");
+
+		const none = running.start("plain", new AbortController());
+		running.append(none, "nothing to strip\n");
+		expect(running.takeUnread(none)).not.toContain(ESCAPES_REMOVED_NOTE);
+	});
+
+	it("says why a call came back, and names the list when several commands run", () => {
+		const running = new RunningCommands(60_000);
+		const busy = running.start("busy", new AbortController());
+		running.append(busy, "working 30\n");
+		running.stillRunningLine(busy); // the first one is the full how-to
+		const line = running.stillRunningLine(busy, {
+			end: "max",
+			waitedMs: 30_000,
+		});
+		expect(line).toContain("it was still printing when the 30.0 s wait ended");
+		expect(line).not.toContain("lists them");
+		running.start("second", new AbortController());
+		expect(running.stillRunningLine(busy)).toContain(
+			'2 commands are running; {"input": {"list": true}} lists them.',
+		);
+	});
+});
+
+describe.runIf(posix)("colours, screenshots and the end of a command", () => {
+	let dir: string;
+	beforeAll(() => {
+		dir = mkdtempSync(join(tmpdir(), "running-colors-"));
+		writeFileSync(
+			join(dir, "color.py"),
+			[
+				"import sys, time",
+				"print('\\x1b[31mERROR\\x1b[0m and \\x1b[32mOK\\x1b[0m', flush=True)",
+				"input('Go? ')",
+				"print('done', flush=True)",
+				"time.sleep(1)",
+			].join("\n"),
+		);
+	});
+	afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+	const render = vi.fn(async (_request: unknown) => ({
+		data: Buffer.from("png-bytes"),
+		width: 1044,
+		height: 60,
+	}));
+	const tool = () =>
+		createShellTool(createShellExecutor({ shell: "/bin/bash" }), {
+			cwd: dir,
+			bashTimeoutMs: 60_000,
+			shell: "/bin/bash",
+			createRenderDriver: () => ({ render }),
+		});
+	const run = async (
+		t: ReturnType<typeof tool>,
+		input: unknown,
+		seesImages = false,
+	) =>
+		(await t.execute(
+			input as never,
+			{
+				...context,
+				metadata: { modelSupportsImages: seesImages },
+			} as never,
+		)) as unknown[];
+
+	it("keeps colour codes when asked, and says they were removed when not", async () => {
+		const plain = (await run(tool(), {
+			commands: ["printf '\\033[33mwarn\\033[0m\\n'"],
+		})) as ToolOperationResult[];
+		expect(plain[0]?.result).toContain("warn");
+		expect(plain[0]?.result).toContain(ESCAPES_REMOVED_NOTE);
+		const kept = (await run(tool(), {
+			commands: ["printf '\\033[33mwarn\\033[0m\\n'"],
+			colors: true,
+		})) as ToolOperationResult[];
+		expect(kept[0]?.result).toContain("\\e[33mwarn\\e[0m");
+	}, 30_000);
+
+	it("returns the screen as an image to a model that sees, as text otherwise", async () => {
+		const t = tool();
+		await run(t, { commands: ["python3 color.py"], wait_seconds: 2 });
+		const blind = (await run(t, {
+			input: { id: "cmd-1", screenshot: true, wait_seconds: 1 },
+		})) as ToolOperationResult[];
+		expect(blind[0]?.result).toContain(
+			"[No screenshot: you cannot see images here. The screen as text:]",
+		);
+		expect(blind[0]?.result).toContain("ERROR and OK");
+		const seen = (await run(
+			t,
+			{ input: { id: "cmd-1", screenshot: true, wait_seconds: 1 } },
+			true,
+		)) as Array<Record<string, unknown>>;
+		expect(seen[1]).toEqual({
+			type: "image",
+			data: Buffer.from("png-bytes").toString("base64"),
+			mediaType: "image/png",
+		});
+		expect(String(seen[0]?.text)).toContain("[Screenshot: the terminal screen");
+		const request = render.mock.calls[0]?.[0] as { html: string } | undefined;
+		expect(request?.html).toContain("color: #cc0000");
+
+		// The program prints its last line, then takes a second to exit: the
+		// call waits for the exit instead of reporting it still running.
+		const ended = (await run(t, {
+			input: { id: "cmd-1", keys: ["enter"] },
+		})) as ToolOperationResult[];
+		expect(ended[0]?.result).toContain("done");
+		expect(ended[0]?.result).toContain("The command has finished");
+	}, 60_000);
 });

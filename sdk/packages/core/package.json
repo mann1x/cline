@@ -82,6 +82,8 @@
 		"@opentelemetry/sdk-trace-node": "2.12.0",
 		"@opentelemetry/semantic-conventions": "^1.40.0",
 		"@tesseract.js-data/eng": "1.0.0",
+		"@xterm/addon-serialize": "0.14.0",
+		"@xterm/headless": "6.0.0",
 		"cfb": "1.2.2",
 		"fast-png": "8.0.0",
 		"jiti": "^2.7.0",
