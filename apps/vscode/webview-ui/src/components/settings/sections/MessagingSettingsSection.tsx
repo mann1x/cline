@@ -29,6 +29,16 @@ interface FieldDef {
 	includeWhen?: { flag: string; equals?: string; notEquals?: string }
 }
 
+/** What a field is for and where its value comes from, shown under it (a tooltip hid it). */
+const FieldHelp = ({ lines }: { lines?: string[] }) =>
+	lines?.length ? (
+		<ul className="m-0 pl-4 text-xs text-[var(--vscode-descriptionForeground)] list-disc">
+			{lines.map((line) => (
+				<li key={line}>{line}</li>
+			))}
+		</ul>
+	) : null
+
 /** The hub's rule (shouldIncludeConnectorField): a field whose condition fails is not sent. */
 function fieldApplies(field: FieldDef, valueOf: (flag: string) => string): boolean {
 	const condition = field.includeWhen
@@ -251,16 +261,33 @@ const ChannelCard = ({
 	active: Active[]
 	supervised: Supervised[]
 	busy: boolean
-	run: (action: Record<string, unknown>) => void
+	run: (action: Record<string, unknown>) => Promise<boolean>
 }) => {
 	const [values, setValues] = useState<Record<string, string>>({})
 	const [securityOn, setSecurityOn] = useState(configured?.security?.enabled ?? true)
 	const [securityValues, setSecurityValues] = useState<Record<string, string>>(configured?.security?.values ?? {})
+	/*
+	 * What is typed here is a draft until Save. The tab polls the hub every
+	 * 10 s and each poll hands this card a new copy of the saved settings;
+	 * copying it over the fields on every poll wiped whatever had not been
+	 * saved yet (a Discord user ID, 2026-12-01). The saved settings replace the
+	 * fields only when they really changed and nothing here was touched since,
+	 * or after a Save went through.
+	 */
+	const [edited, setEdited] = useState(false)
+	const savedKey = JSON.stringify([configured?.values ?? {}, configured?.security ?? null])
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `savedKey` stands for `configured`'s content.
 	useEffect(() => {
+		if (edited) return
 		setValues(configured?.values ?? {})
 		setSecurityOn(configured?.security?.enabled ?? true)
 		setSecurityValues(configured?.security?.values ?? {})
-	}, [configured])
+	}, [savedKey, edited])
+	const editValue = (flag: string, next: string) => {
+		if ((values[flag] ?? "") === next) return
+		setValues({ ...values, [flag]: next })
+		setEdited(true)
+	}
 
 	const running = active.filter((entry) => entry.type === channel.id)
 	const watched = supervised.find((entry) => entry.channel === channel.id)
@@ -289,9 +316,7 @@ const ChannelCard = ({
 							<span className="text-sm">{field.label}</span>
 							<VSCodeDropdown
 								disabled={busy}
-								onChange={(event) =>
-									setValues({ ...values, [field.flag]: (event.target as HTMLSelectElement).value })
-								}
+								onChange={(event) => editValue(field.flag, (event.target as HTMLSelectElement).value)}
 								value={value(field)}>
 								{field.options.map((option) => (
 									<VSCodeOption key={option.value} title={option.hint} value={option.value}>
@@ -301,21 +326,29 @@ const ChannelCard = ({
 							</VSCodeDropdown>
 						</label>
 					) : (
-						<VSCodeTextField
-							disabled={busy}
-							key={field.flag}
-							onInput={(event) => setValues({ ...values, [field.flag]: (event.target as HTMLInputElement).value })}
-							placeholder={
-								field.secret && configured?.secretsSet?.includes(field.flag)
-									? "Saved. Type a new one to replace it."
-									: field.placeholder
-							}
-							title={field.help?.join("\n")}
-							type={field.secret ? "password" : "text"}
-							value={value(field)}>
-							{field.label}
-							{field.required ? " *" : ""}
-						</VSCodeTextField>
+						<div className="flex flex-col gap-1" key={field.flag}>
+							<VSCodeTextField
+								disabled={busy}
+								onInput={(event) => editValue(field.flag, (event.target as HTMLInputElement).value)}
+								placeholder={
+									field.secret && configured?.secretsSet?.includes(field.flag)
+										? "Saved. Type a new one to replace it."
+										: field.placeholder
+								}
+								type={field.secret ? "password" : "text"}
+								value={value(field)}>
+								{field.label}
+								{field.required ? " *" : ""}
+							</VSCodeTextField>
+							{field.secret && (
+								<span className="text-xs text-[var(--vscode-descriptionForeground)]">
+									{configured?.secretsSet?.includes(field.flag)
+										? "Saved in the vault. It is never shown again; leave this empty to keep it."
+										: "Not saved yet."}
+								</span>
+							)}
+							<FieldHelp lines={field.help} />
+						</div>
 					),
 				)}
 			{channel.security && (
@@ -323,25 +356,32 @@ const ChannelCard = ({
 					<VSCodeCheckbox
 						checked={securityOn}
 						disabled={busy}
-						onChange={(event) => setSecurityOn((event.target as HTMLInputElement).checked)}>
+						onChange={(event) => {
+							// The toolkit checkbox also fires when its `checked` is set from here.
+							const checked = (event.target as HTMLInputElement).checked
+							if (checked === securityOn) return
+							setSecurityOn(checked)
+							setEdited(true)
+						}}>
 						Only answer the people named here
 					</VSCodeCheckbox>
 					{securityOn &&
 						channel.security.fields.map((field) => (
-							<VSCodeTextField
-								disabled={busy}
-								key={field.key}
-								onInput={(event) =>
-									setSecurityValues({
-										...securityValues,
-										[field.key]: (event.target as HTMLInputElement).value,
-									})
-								}
-								placeholder={field.placeholder}
-								title={field.help?.join("\n")}
-								value={securityValues[field.key] ?? ""}>
-								{field.label}
-							</VSCodeTextField>
+							<div className="flex flex-col gap-1" key={field.key}>
+								<VSCodeTextField
+									disabled={busy}
+									onInput={(event) => {
+										const next = (event.target as HTMLInputElement).value
+										if ((securityValues[field.key] ?? "") === next) return
+										setSecurityValues({ ...securityValues, [field.key]: next })
+										setEdited(true)
+									}}
+									placeholder={field.placeholder}
+									value={securityValues[field.key] ?? ""}>
+									{field.label}
+								</VSCodeTextField>
+								<FieldHelp lines={field.help} />
+							</div>
 						))}
 					{!securityOn && (
 						<span className="text-xs text-[var(--vscode-errorForeground)]">
@@ -353,14 +393,16 @@ const ChannelCard = ({
 			<div className="flex gap-2 flex-wrap">
 				<VSCodeButton
 					disabled={busy}
-					onClick={() =>
-						run({
+					onClick={async () => {
+						const saved = await run({
 							op: "configure",
 							channel: channel.id,
 							values,
 							security: { enabled: securityOn, values: securityOn ? securityValues : {} },
 						})
-					}>
+						// Refused (a missing field): the draft stays for fixing.
+						if (saved) setEdited(false)
+					}}>
 					Save
 				</VSCodeButton>
 				{isUp && instanceId ? (
@@ -415,7 +457,15 @@ const ChannelCard = ({
 }
 
 /** The hub: its light, Start/Stop/Restart, and the two service switches. */
-const HubPanel = ({ status, busy, run }: { status: Status; busy: boolean; run: (action: Record<string, unknown>) => void }) => {
+const HubPanel = ({
+	status,
+	busy,
+	run,
+}: {
+	status: Status
+	busy: boolean
+	run: (action: Record<string, unknown>) => Promise<boolean>
+}) => {
 	const state = hubState(status)
 	const service = status.service
 	const asService = Boolean(service?.installed)
@@ -500,7 +550,8 @@ const MessagingSettingsSection = ({ renderSectionHeader }: MessagingSettingsSect
 	const [note, setNote] = useState<{ text: string; error: boolean } | undefined>()
 	const [adding, setAdding] = useState<string>("")
 
-	const run = useCallback(async (action: Record<string, unknown>) => {
+	/** Runs one action; true when it went through. */
+	const run = useCallback(async (action: Record<string, unknown>): Promise<boolean> => {
 		setBusy(true)
 		setNote(undefined)
 		try {
@@ -508,11 +559,15 @@ const MessagingSettingsSection = ({ renderSectionHeader }: MessagingSettingsSect
 			setStatus((previous) => ({ ...previous, ...next }))
 			if (next.error) {
 				setNote({ text: next.error, error: true })
-			} else if (next.message) {
+				return false
+			}
+			if (next.message) {
 				setNote({ text: next.message, error: false })
 			}
+			return true
 		} catch (error) {
 			setNote({ text: error instanceof Error ? error.message : String(error), error: true })
+			return false
 		} finally {
 			setBusy(false)
 		}

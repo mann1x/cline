@@ -9,6 +9,7 @@ import {
 } from "@cline/shared/db";
 import {
 	connectorSecretKey,
+	deleteConnectorSecret,
 	readConnectorSecret,
 	writeConnectorSecret,
 } from "@cline/shared/storage";
@@ -134,6 +135,58 @@ describe("connector hub handlers", () => {
 			values: { userId: "1,2" },
 		});
 		expect(JSON.stringify(response)).not.toContain("fake-token");
+	});
+
+	it("moves a token saved in plain text before it was a secret into the vault", () => {
+		useTempDataDir();
+		withConnectorStore((store) =>
+			store.upsertConfig({
+				channel: "discord",
+				type: "discord",
+				values: {
+					"--application-id": "42",
+					"--bot-token": "plain.fake.token",
+					"--base-url": "http://example.com",
+				},
+				security: { enabled: true, values: { userId: "7" } },
+			}),
+		);
+
+		const payload = __test__.connectorChannelsPayload();
+		const [entry] = payload.configured;
+		expect(entry?.secretsSet).toEqual(["--bot-token"]);
+		expect(entry?.values).not.toHaveProperty("--bot-token");
+		expect(JSON.stringify(payload)).not.toContain("plain.fake.token");
+		expect(
+			readConnectorSecret("discord", connectorSecretKey.field("--bot-token")),
+		).toBe("plain.fake.token");
+		expect(readPersistedConnector("discord")?.values).not.toHaveProperty(
+			"--bot-token",
+		);
+	});
+
+	it("counts a running bot's own token as saved for the settings", () => {
+		useTempDataDir();
+		__test__.configureConnector({
+			channel: "telegram",
+			values: { "-k": "123456:fake-token" },
+			security: { enabled: true, values: { userId: "1" } },
+		});
+		withConnectorStore((store) =>
+			store.recordConnected("telegram", "cline_bot", [
+				"--allowed-user-id",
+				"1",
+			]),
+		);
+		writeConnectorSecret(
+			"telegram",
+			connectorSecretKey.instance("cline_bot"),
+			"123456:kept-token",
+		);
+		// The settings' own copy gone (a vault from before it was kept there).
+		deleteConnectorSecret("telegram", connectorSecretKey.field("-k"));
+		const payload = __test__.connectorChannelsPayload();
+		expect(payload.configured[0]?.secretsSet).toEqual(["-k"]);
 	});
 
 	it("does not surface CLI-only connections as dashboard configurations", () => {

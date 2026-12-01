@@ -197,16 +197,10 @@ describe("discordConnector", () => {
 			"app-123",
 			"--token",
 			"bot-token",
-			"--public-key",
-			"public-key",
-			"--base-url",
-			"https://example.test",
 		]);
 
 		expect(options.applicationId).toBe("app-123");
 		expect(options.botToken).toBe("bot-token");
-		expect(options.publicKey).toBe("public-key");
-		expect(options.baseUrl).toBe("https://example.test");
 	});
 
 	it("keeps accepting the explicit application id and bot token options", () => {
@@ -215,8 +209,6 @@ describe("discordConnector", () => {
 			"app-456",
 			"--bot-token",
 			"other-token",
-			"--public-key",
-			"public-key",
 			"--owner-user-id",
 			"123",
 		]);
@@ -224,20 +216,30 @@ describe("discordConnector", () => {
 		expect(options.applicationId).toBe("app-456");
 		expect(options.botToken).toBe("other-token");
 		expect(options.ownerUserId).toBe("123");
-		expect(options.allowBotAuthors).toBe(true);
 		// The owner alone is an allowlist of one.
 		expect(options.allowedParticipantKeys).toEqual(["discord:user:123"]);
 	});
 
-	it("needs no public key or base URL: gateway only", () => {
+	it("still parses saved arguments from the removed webhook mode, and ignores them", () => {
 		const options = parseDiscordArgs([
 			"--application-id",
 			"app-1",
 			"--bot-token",
 			"tok",
+			"--base-url",
+			"http://example.com",
+			"--public-key",
+			"abc",
+			"--host",
+			"0.0.0.0",
+			"--port",
+			"8787",
+			"--ignore-bot-authors",
 		]);
-		expect(options.baseUrl).toBeUndefined();
-		expect(options.publicKey).toBeUndefined();
+		expect(options.applicationId).toBe("app-1");
+		expect(Object.keys(options)).not.toEqual(
+			expect.arrayContaining(["baseUrl", "publicKey", "port", "host"]),
+		);
 	});
 
 	it("refuses to serve everyone", () => {
@@ -305,20 +307,6 @@ describe("discordConnector", () => {
 		]);
 		expect(options.profile).toBe("glm");
 		expect(options.approvals).toBe("read-only");
-	});
-
-	it("can explicitly ignore bot-authored Discord messages", () => {
-		const options = parseDiscordArgs([
-			"--application-id",
-			"app-456",
-			"--bot-token",
-			"other-token",
-			"--public-key",
-			"public-key",
-			"--ignore-bot-authors",
-		]);
-
-		expect(options.allowBotAuthors).toBe(false);
 	});
 
 	it("builds empty-runtime fallback replies from the current Discord turn", async () => {
@@ -675,102 +663,29 @@ describe("discordConnector", () => {
 		).resolves.toBe("@alice can you check this?");
 	});
 
-	it("normalizes forwarded bot-role mentions as Discord mentions", async () => {
+	it("collects the bot's roles across its servers, skipping a failed one", async () => {
 		const fetchMock = vi.fn(async (url: string | URL) => {
-			expect(String(url)).toContain("/guilds/guild-role-test/members/app-123");
-			return new Response(JSON.stringify({ roles: ["role-123"] }), {
-				status: 200,
-			});
+			const path = String(url);
+			if (path.endsWith("/users/@me/guilds")) {
+				return new Response(
+					JSON.stringify([{ id: "g1" }, { id: "g2" }, { id: "g3" }]),
+				);
+			}
+			if (path.includes("/guilds/g1/")) {
+				return new Response(JSON.stringify({ roles: ["r1", "r2"] }));
+			}
+			if (path.includes("/guilds/g2/")) {
+				return new Response(JSON.stringify({ roles: ["r2", "r3"] }));
+			}
+			return new Response("nope", { status: 500 });
 		});
 		vi.stubGlobal("fetch", fetchMock);
-
-		const request = new Request("https://example.test/api/webhooks/discord", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				type: "GATEWAY_MESSAGE_CREATE",
-				data: {
-					id: "message-1",
-					guild_id: "guild-role-test",
-					channel_id: "channel-1",
-					content: "<@&role-123> hello",
-					mention_roles: ["role-123"],
-					mentions: [],
-					author: {
-						id: "user-1",
-						username: "alice",
-						bot: false,
-					},
-				},
+		await expect(
+			__test__.readDiscordBotRoleIds({
+				botToken: "t",
+				applicationId: "app-roles",
 			}),
-		});
-
-		const normalized = await __test__.normalizeDiscordForwardedGatewayRequest({
-			request,
-			botToken: "token",
-			applicationId: "app-123",
-		});
-		const event = (await normalized.json()) as {
-			data: { is_mention?: boolean };
-		};
-
-		expect(event.data.is_mention).toBe(true);
-	});
-
-	it("retries bot role lookups after transient Discord API failures", async () => {
-		const fetchMock = vi
-			.fn()
-			.mockResolvedValueOnce(new Response("temporary", { status: 500 }))
-			.mockResolvedValueOnce(
-				new Response(JSON.stringify({ roles: ["role-123"] }), {
-					status: 200,
-				}),
-			);
-		vi.stubGlobal("fetch", fetchMock);
-
-		const buildRequest = () =>
-			new Request("https://example.test/api/webhooks/discord", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					type: "GATEWAY_MESSAGE_CREATE",
-					data: {
-						id: "message-1",
-						guild_id: "guild-retry-test",
-						channel_id: "channel-1",
-						content: "<@&role-123> hello",
-						mention_roles: ["role-123"],
-						mentions: [],
-						author: {
-							id: "user-1",
-							username: "alice",
-							bot: false,
-						},
-					},
-				}),
-			});
-
-		const failed = await __test__.normalizeDiscordForwardedGatewayRequest({
-			request: buildRequest(),
-			botToken: "token",
-			applicationId: "app-retry",
-		});
-		const failedEvent = (await failed.json()) as {
-			data: { is_mention?: boolean };
-		};
-		expect(failedEvent.data.is_mention).toBeUndefined();
-
-		const retried = await __test__.normalizeDiscordForwardedGatewayRequest({
-			request: buildRequest(),
-			botToken: "token",
-			applicationId: "app-retry",
-		});
-		const retriedEvent = (await retried.json()) as {
-			data: { is_mention?: boolean };
-		};
-
-		expect(retriedEvent.data.is_mention).toBe(true);
-		expect(fetchMock).toHaveBeenCalledTimes(2);
+		).resolves.toEqual(["r1", "r2", "r3"]);
 	});
 
 	it("restores persisted thread subscriptions once on startup", async () => {

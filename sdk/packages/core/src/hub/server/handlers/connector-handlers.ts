@@ -77,14 +77,64 @@ function listConfiguredConnectors(): ConfiguredConnectorRecord[] {
 	return withConnectorStore((store) => store.listConfigs())
 		.map((entry) => {
 			const platform = CONNECTOR_PLATFORMS.find((p) => p.id === entry.channel);
-			const secretsSet = (platform?.fields ?? [])
+			const secretFields = (platform?.fields ?? []).filter(
+				(field) => field.secret,
+			);
+			// A field that became a secret after it was saved (Discord's token
+			// before 4.100.317) sits in the stored values in plain text: it moves
+			// to the vault here, once, and leaves the store.
+			const legacy = secretFields.filter((field) =>
+				entry.values[field.flag]?.trim(),
+			);
+			for (const field of legacy) {
+				if (
+					readConnectorSecret(
+						entry.channel,
+						connectorSecretKey.field(field.flag),
+					) === undefined
+				) {
+					writeConnectorSecret(
+						entry.channel,
+						connectorSecretKey.field(field.flag),
+						entry.values[field.flag]?.trim() ?? "",
+					);
+				}
+			}
+			const values = Object.fromEntries(
+				Object.entries(entry.values).filter(
+					([flag]) => !secretFields.some((field) => field.flag === flag),
+				),
+			);
+			if (legacy.length > 0) {
+				withConnectorStore((store) =>
+					store.upsertConfig({
+						channel: entry.channel,
+						type: entry.type,
+						values,
+						security: entry.security,
+						configuredAt: entry.configuredAt,
+					}),
+				);
+			}
+			// Set when the vault holds it for the settings, or for a running bot
+			// of this channel (where `cline connect` keeps a token).
+			const instanceIds = withConnectorStore((store) =>
+				store.listConnections(entry.channel),
+			).map((connection) => connection.instanceId);
+			const secretsSet = secretFields
 				.filter(
 					(field) =>
-						field.secret &&
 						readConnectorSecret(
 							entry.channel,
 							connectorSecretKey.field(field.flag),
-						) !== undefined,
+						) !== undefined ||
+						instanceIds.some(
+							(instanceId) =>
+								readConnectorSecret(
+									entry.channel,
+									connectorSecretKey.instance(instanceId),
+								) !== undefined,
+						),
 				)
 				.map((field) => field.flag);
 			return {
@@ -92,7 +142,7 @@ function listConfiguredConnectors(): ConfiguredConnectorRecord[] {
 				type: entry.type,
 				configuredAt: entry.configuredAt,
 				updatedAt: entry.updatedAt,
-				values: { ...entry.values },
+				values,
 				security: entry.security
 					? {
 							enabled: entry.security.enabled,

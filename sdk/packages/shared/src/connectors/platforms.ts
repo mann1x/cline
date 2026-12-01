@@ -522,8 +522,8 @@ export const CONNECTOR_PLATFORMS: ConnectorPlatformDef[] = [
 	{
 		id: "discord",
 		name: "Discord",
-		type: "hybrid",
-		hint: "No public URL needed: messages and buttons come over the bot's own connection to Discord.",
+		type: "polling",
+		hint: "No public URL needed: the bot opens its own connection to Discord and gets messages and button presses over it.",
 		fields: [
 			{
 				flag: "--application-id",
@@ -532,9 +532,9 @@ export const CONNECTOR_PLATFORMS: ConnectorPlatformDef[] = [
 				placeholder: "1234567890123456789",
 				required: true,
 				help: [
-					"Go to discord.com/developers/applications and create a New Application",
-					"General Information: copy the Application ID",
-					"Leave Interactions Endpoint URL empty",
+					"Which Discord app this bot is; the token is checked against it at start",
+					"discord.com/developers/applications > your app > General Information > Application ID",
+					"Leave Interactions Endpoint URL empty there",
 				],
 			},
 			{
@@ -544,26 +544,11 @@ export const CONNECTOR_PLATFORMS: ConnectorPlatformDef[] = [
 				required: true,
 				secret: true,
 				help: [
+					"What the bot logs in to Discord with; kept in the encrypted connector vault, never shown again",
 					"Bot page: Reset Token, then copy it",
 					"Same page: turn on Message Content Intent",
 					"OAuth2 > URL Generator: scopes bot + applications.commands, then open the URL to add the bot to your server",
 				],
-			},
-			{
-				flag: "--base-url",
-				label: "Public base URL (optional)",
-				placeholder: "leave blank: no public URL needed",
-				help: [
-					"Only for webhook mode: a public HTTPS URL that reaches this machine",
-					"Then set the app's Interactions Endpoint URL to <base-url>/api/webhooks/discord",
-				],
-			},
-			{
-				flag: "--public-key",
-				label: "Public key",
-				required: true,
-				help: ["Webhook mode: General Information of your app"],
-				includeWhen: { flag: "--base-url", notEquals: "" },
 			},
 		],
 		security: {

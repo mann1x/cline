@@ -14,7 +14,7 @@ import type {
 	DiscordConnectorState,
 } from "@cline/shared";
 import { Chat, ConsoleLogger, type Thread, ThreadImpl } from "chat";
-import type { Command } from "commander";
+import { type Command, Option } from "commander";
 import { createCliLoggerAdapter } from "../../logging/adapter";
 import {
 	ensureCliHubServer,
@@ -23,11 +23,7 @@ import {
 } from "../../utils/hub-runtime";
 import { createWorkspaceChatCommandHost } from "../../utils/plugin-chat-commands";
 import { ConnectorBase } from "../base";
-import {
-	createChatSdkLogger,
-	enqueueThreadTurn,
-	startConnectorWebhookServer,
-} from "../chat-runtime";
+import { createChatSdkLogger, enqueueThreadTurn } from "../chat-runtime";
 import { isProcessRunning } from "../common";
 import {
 	type ActiveConnectorTurn,
@@ -182,10 +178,6 @@ type DiscordThreadIdParts = {
 	guildId?: string;
 	channelId?: string;
 	threadId?: string;
-};
-type DiscordForwardedGatewayEvent = {
-	type?: string;
-	data?: unknown;
 };
 type DiscordGuildMemberResponse = {
 	roles?: unknown;
@@ -426,91 +418,33 @@ async function readDiscordBotGuildRoleIds(input: {
 	return pending;
 }
 
-async function normalizeDiscordForwardedGatewayRequest(input: {
-	request: Request;
+/**
+ * The roles the bot holds in every server it is in. A message that mentions
+ * one of them (Discord's @-autocomplete often offers the bot's role rather
+ * than the bot) counts as a mention. Read at start: a server joined later
+ * needs a restart for its role.
+ */
+async function readDiscordBotRoleIds(input: {
 	botToken: string;
 	applicationId: string;
-}): Promise<Request> {
-	let event: DiscordForwardedGatewayEvent | undefined;
-	try {
-		event = (await input.request
-			.clone()
-			.json()) as DiscordForwardedGatewayEvent;
-	} catch {
-		return input.request;
-	}
-	if (event?.type !== "GATEWAY_MESSAGE_CREATE") {
-		return input.request;
-	}
-	const data = asRecord(event.data);
-	const guildId = readIdentifier(data?.guild_id);
-	const mentionRoleIds = readStringArray(data?.mention_roles);
-	if (!guildId || mentionRoleIds.length === 0 || data?.is_mention === true) {
-		return input.request;
-	}
-	const botRoleIds = await readDiscordBotGuildRoleIds({
+}): Promise<string[]> {
+	const guilds = await fetchDiscordJson({
 		botToken: input.botToken,
-		guildId,
-		applicationId: input.applicationId,
-	});
-	const mentionsBotRole = mentionRoleIds.some((roleId) =>
-		botRoleIds.has(roleId),
+		path: "/users/@me/guilds",
+	}).catch(() => []);
+	const guildIds = (Array.isArray(guilds) ? guilds : [])
+		.map((guild) => readIdentifier(asRecord(guild)?.id))
+		.filter((id): id is string => Boolean(id));
+	const roleSets = await Promise.all(
+		guildIds.map((guildId) =>
+			readDiscordBotGuildRoleIds({
+				botToken: input.botToken,
+				guildId,
+				applicationId: input.applicationId,
+			}),
+		),
 	);
-	if (!mentionsBotRole) {
-		return input.request;
-	}
-	const headers = new Headers(input.request.headers);
-	headers.set("Content-Type", "application/json");
-	return new Request(input.request.url, {
-		method: input.request.method,
-		headers,
-		body: JSON.stringify({
-			...event,
-			data: {
-				...data,
-				is_mention: true,
-			},
-		}),
-	});
-}
-
-async function logDiscordForwardedGatewayMessage(input: {
-	request: Request;
-	logger: ConsoleLogger;
-	applicationId: string;
-}): Promise<void> {
-	let event: DiscordForwardedGatewayEvent | undefined;
-	try {
-		event = (await input.request
-			.clone()
-			.json()) as DiscordForwardedGatewayEvent;
-	} catch {
-		return;
-	}
-	if (event?.type !== "GATEWAY_MESSAGE_CREATE") {
-		return;
-	}
-	const data = asRecord(event.data);
-	const author = asRecord(data?.author);
-	const mentions = Array.isArray(data?.mentions)
-		? data.mentions
-				.map((mention) => readIdentifier(asRecord(mention)?.id))
-				.filter(Boolean)
-		: [];
-	const mentionRoleIds = readStringArray(data?.mention_roles);
-	input.logger.info("Discord forwarded Gateway message received", {
-		channelId: readIdentifier(data?.channel_id),
-		guildId: readIdentifier(data?.guild_id) ?? null,
-		authorId: readIdentifier(author?.id),
-		authorName: readString(author?.username),
-		authorIsBot: author?.bot === true,
-		isMe: readIdentifier(author?.id) === input.applicationId,
-		isMentioned: mentions.includes(input.applicationId),
-		isRoleMentioned: data?.is_mention === true,
-		mentionIds: mentions,
-		mentionRoleIds,
-		content: readString(data?.content)?.slice(0, 100) ?? "",
-	});
+	return [...new Set(roleSets.flatMap((roles) => [...roles]))];
 }
 
 async function fetchDiscordJson(input: {
@@ -838,14 +772,27 @@ class DiscordConnector extends ConnectorBase<
 				.option("--app-id <id>", "Alias for --application-id")
 				.option("--bot-token <token>", "Discord bot token")
 				.option("--token <token>", "Alias for --bot-token")
-				.option("--public-key <key>", "Discord application public key")
 				.option(
 					"--owner-user-id <id>",
 					"Discord user id that should be marked as connector owner",
 				)
-				.option(
-					"--ignore-bot-authors",
-					"Ignore messages from other Discord bots",
+				// Webhook mode is gone (everything comes over the Gateway, and other
+				// bots' messages are always ignored there). These stay accepted, and
+				// ignored, so saved reconnect arguments that carry them still parse.
+				.addOption(
+					new Option("--ignore-bot-authors", "No effect (removed)").hideHelp(),
+				)
+				.addOption(
+					new Option("--public-key <key>", "No effect (removed)").hideHelp(),
+				)
+				.addOption(
+					new Option("--base-url <url>", "No effect (removed)").hideHelp(),
+				)
+				.addOption(
+					new Option("--host <host>", "No effect (removed)").hideHelp(),
+				)
+				.addOption(
+					new Option("--port <port>", "No effect (removed)").hideHelp(),
 				)
 				.option(
 					"--mention-role-ids <ids>",
@@ -884,20 +831,14 @@ class DiscordConnector extends ConnectorBase<
 					process.env.CLINE_RPC_ADDRESS?.trim() ||
 						resolveDefaultCliRpcAddress(),
 				)
-				.option("--host <host>", "Webhook listen host (webhook mode)")
-				.option("--port <port>", "Webhook listen port (webhook mode)")
-				.option(
-					"--base-url <url>",
-					"Public base URL for the interactions webhook; leave out to use the Gateway only",
-				)
 				.addHelpText(
 					"after",
 					[
 						"",
 						"Notes:",
-						"  - Without --base-url, messages, slash commands and buttons all arrive",
-						"    over the Gateway connection: no public URL, no public key. Leave the",
-						"    app's Interactions Endpoint URL empty and enable Message Content Intent.",
+						"  - Messages, slash commands and buttons all arrive over the bot's own",
+						"    Gateway connection: no public URL, no open port. Leave the app's",
+						"    Interactions Endpoint URL empty and enable Message Content Intent.",
 						"  - The token is kept in the connector vault after the first start;",
 						"    later starts need only --application-id (or nothing, with one bot saved).",
 						"  - Nobody is served unless --allowed-user-id (or --hook-command) says so.",
@@ -905,10 +846,7 @@ class DiscordConnector extends ConnectorBase<
 						"Environment:",
 						"  DISCORD_APPLICATION_ID      Discord application id",
 						"  DISCORD_BOT_TOKEN           Discord bot token",
-						"  DISCORD_PUBLIC_KEY          Discord application public key",
-						"  DISCORD_BASE_URL            Public base URL (webhook mode)",
 						"  DISCORD_OWNER_USER_ID       Optional connector owner user id",
-						"  DISCORD_IGNORE_BOT_AUTHORS  Set to 1 to ignore messages from other bots",
 						"  DISCORD_MENTION_ROLE_IDS    Optional comma-separated role ids",
 					].join("\n"),
 				)
@@ -922,9 +860,7 @@ class DiscordConnector extends ConnectorBase<
 			appId?: string;
 			botToken?: string;
 			token?: string;
-			publicKey?: string;
 			ownerUserId?: string;
-			ignoreBotAuthors?: boolean;
 			mentionRoleIds?: string;
 			cwd?: string;
 			model?: string;
@@ -937,17 +873,10 @@ class DiscordConnector extends ConnectorBase<
 			tools?: boolean;
 			rpcAddress?: string;
 			hookCommand?: string;
-			port?: string;
-			host?: string;
-			baseUrl?: string;
 			allowedUserId?: string;
 			profile?: string;
 			approvals?: string;
 		}>();
-		const parsedPort =
-			this.parseOptionalInteger(opts.port, "port") ??
-			Number.parseInt(process.env.PORT ?? "8787", 10);
-		const port = Number.isFinite(parsedPort) ? parsedPort : 8787;
 		const mentionRoleIds = (
 			opts.mentionRoleIds?.trim() ||
 			process.env.DISCORD_MENTION_ROLE_IDS?.trim() ||
@@ -1006,12 +935,6 @@ class DiscordConnector extends ConnectorBase<
 					]),
 				]
 			: undefined;
-		// Not the generic BASE_URL: tools set it for themselves (Vite: "/"), and
-		// any value would switch the connector to webhook mode.
-		const baseUrl =
-			opts.baseUrl?.trim() || process.env.DISCORD_BASE_URL?.trim();
-		const publicKey =
-			opts.publicKey?.trim() || process.env.DISCORD_PUBLIC_KEY?.trim();
 		return {
 			userName:
 				opts.userName?.trim() ||
@@ -1019,13 +942,7 @@ class DiscordConnector extends ConnectorBase<
 				"cline-discord",
 			applicationId,
 			botToken,
-			...(publicKey ? { publicKey } : {}),
 			ownerUserId,
-			allowBotAuthors:
-				!opts.ignoreBotAuthors &&
-				!/^(1|true|yes)$/i.test(
-					process.env.DISCORD_IGNORE_BOT_AUTHORS?.trim() ?? "",
-				),
 			mentionRoleIds: mentionRoleIds.length > 0 ? mentionRoleIds : undefined,
 			cwd: opts.cwd || process.cwd(),
 			model: opts.model,
@@ -1043,9 +960,6 @@ class DiscordConnector extends ConnectorBase<
 				resolveDefaultCliRpcAddress(),
 			...(hookCommand ? { hookCommand } : {}),
 			...(allowedParticipantKeys ? { allowedParticipantKeys } : {}),
-			port,
-			host: opts.host?.trim() || process.env.HOST?.trim() || "0.0.0.0",
-			...(baseUrl ? { baseUrl } : {}),
 		};
 	}
 
@@ -1140,12 +1054,6 @@ class DiscordConnector extends ConnectorBase<
 			);
 			return 1;
 		}
-		if (options.baseUrl && !options.publicKey) {
-			io.writeErr(
-				"connect discord: webhook mode (--base-url) needs --public-key <key>; leave out --base-url to use the Gateway only",
-			);
-			return 1;
-		}
 		return 0;
 	}
 
@@ -1206,7 +1114,7 @@ class DiscordConnector extends ConnectorBase<
 			readState: (path) => this.readConnectorState(path),
 			isRunning: (state) => isProcessRunning(state.pid),
 			formatAlreadyRunningMessage: (state) =>
-				`[discord] connector already running pid=${state.pid} rpc=${state.rpcAddress}${state.baseUrl ? ` url=${state.baseUrl}` : " (gateway)"}`,
+				`[discord] connector already running pid=${state.pid} rpc=${state.rpcAddress}`,
 			formatBackgroundStartMessage: (pid) =>
 				`[discord] starting background connector pid=${pid} application=${options.applicationId}${verified.botName ? ` bot=${verified.botName}` : ""}`,
 			foregroundHint:
@@ -1227,12 +1135,18 @@ class DiscordConnector extends ConnectorBase<
 			userName: options.userName,
 			applicationId: options.applicationId,
 			botToken: options.botToken,
-			// Gateway only: no webhook server runs, so nothing is ever verified;
-			// the adapter still wants one of the two.
-			...(options.publicKey
-				? { publicKey: options.publicKey }
-				: { webhookVerifier: () => false }),
-			mentionRoleIds: options.mentionRoleIds,
+			// No webhook server runs, so no request is ever verified; the adapter
+			// still wants a public key or a verifier.
+			webhookVerifier: () => false,
+			mentionRoleIds: [
+				...new Set([
+					...(options.mentionRoleIds ?? []),
+					...(await readDiscordBotRoleIds({
+						botToken: options.botToken,
+						applicationId: options.applicationId,
+					})),
+				]),
+			],
 			logger: consoleLogger,
 		}) as DiscordAdapter;
 		const bot = new Chat({
@@ -1313,9 +1227,6 @@ class DiscordConnector extends ConnectorBase<
 			applicationId: options.applicationId,
 			pid: process.pid,
 			rpcAddress,
-			...(options.baseUrl
-				? { port: options.port, baseUrl: options.baseUrl }
-				: {}),
 			startedAt: new Date().toISOString(),
 		});
 
@@ -1732,45 +1643,6 @@ class DiscordConnector extends ConnectorBase<
 				transport: "discord",
 			});
 
-		// Webhook mode only. Without a base URL everything (messages, slash
-		// commands, buttons) arrives over the Gateway and no port is opened.
-		const baseUrl = options.baseUrl;
-		const webhookUrl = baseUrl
-			? `${baseUrl.replace(/\/$/, "")}/api/webhooks/discord`
-			: undefined;
-		const forwardGateway = Boolean(webhookUrl && options.allowBotAuthors);
-		const server = webhookUrl
-			? await startConnectorWebhookServer({
-					host: options.host,
-					port: options.port,
-					routes: {
-						"/api/webhooks/discord": async (request) => {
-							const normalizedRequest =
-								await normalizeDiscordForwardedGatewayRequest({
-									request,
-									botToken: options.botToken,
-									applicationId: options.applicationId,
-								});
-							await logDiscordForwardedGatewayMessage({
-								request: normalizedRequest,
-								logger: consoleLogger,
-								applicationId: options.applicationId,
-							});
-							return discord.handleWebhook(normalizedRequest);
-						},
-						"/health": () => new Response("ok"),
-						"/": () =>
-							new Response(
-								[
-									"Discord connector is running.",
-									`Interactions endpoint: ${webhookUrl}`,
-									`Gateway mode: ${forwardGateway ? "forwarded WebSocket listener" : "direct WebSocket listener"}`,
-								].join("\n"),
-							),
-					},
-				})
-			: undefined;
-
 		let gatewayTask: Promise<unknown> | undefined;
 		const gatewayAbortController = new AbortController();
 		const gatewayStartResponse = await discord.startGatewayListener(
@@ -1787,10 +1659,8 @@ class DiscordConnector extends ConnectorBase<
 			},
 			DISCORD_GATEWAY_DURATION_MS,
 			gatewayAbortController.signal,
-			forwardGateway ? webhookUrl : undefined,
 		);
 		if (!gatewayStartResponse.ok) {
-			await server?.close();
 			stopTaskUpdateStream();
 			userInstructionService.stop();
 			client.close();
@@ -1854,18 +1724,8 @@ class DiscordConnector extends ConnectorBase<
 		process.once("SIGINT", () => requestStop("sigint"));
 		process.once("SIGTERM", () => requestStop("sigterm"));
 
-		if (webhookUrl) {
-			io.writeln(`[discord] listening on ${options.host}:${options.port}`);
-			io.writeln(
-				`[discord] configure Discord interactions endpoint: ${webhookUrl}`,
-			);
-		} else {
-			io.writeln(
-				"[discord] gateway only: no public URL; leave the app's Interactions Endpoint URL empty",
-			);
-		}
 		io.writeln(
-			`[discord] gateway listener started for mentions, replies, reactions, buttons, and DMs${forwardGateway ? " (bot authors allowed)" : ""}`,
+			"[discord] gateway listener started for mentions, replies, reactions, buttons, and DMs (no public URL, no open port)",
 		);
 		if (restoredSubscriptionCount > 0) {
 			io.writeln(
@@ -1879,7 +1739,6 @@ class DiscordConnector extends ConnectorBase<
 		stopTaskUpdateStream();
 		stopEventStream();
 		await gatewayTask?.catch(() => undefined);
-		await server?.close();
 		userInstructionService.stop();
 		client.close();
 		this.removeStateFile(statePath);
@@ -1903,7 +1762,7 @@ export const __test__ = {
 		},
 	) => findBindingForThread(bindings, thread),
 	persistDiscordThreadContext,
-	normalizeDiscordForwardedGatewayRequest,
+	readDiscordBotRoleIds,
 	resolveDiscordOutboundMentions,
 	resolveDiscordParticipant,
 	restoreDiscordThreadSubscriptions,
