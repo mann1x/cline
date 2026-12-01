@@ -41,6 +41,8 @@ import {
 	maybeHandleConnectorApprovalReply,
 	maybeHandleConnectorQuestionReply,
 	setConnectorCardSettler,
+	WINDOW_FOLLOW_RESUME,
+	windowBoundThreads,
 } from "../connector-host";
 import {
 	CONNECTOR_ANSWER_ACTION,
@@ -1786,6 +1788,21 @@ class DiscordConnector extends ConnectorBase<
 		});
 
 		await bot.initialize();
+		// Chats bound to a VS Code window conversation follow it again.
+		for (const serialized of windowBoundThreads(bindingsPath)) {
+			try {
+				const thread = JSON.parse(
+					serialized,
+					bot.reviver(),
+				) as Thread<DiscordThreadState>;
+				void handleTurn(thread, WINDOW_FOLLOW_RESUME, { isSlashCommand: true });
+			} catch (error) {
+				loggerAdapter.core.log("Window follow not resumed", {
+					severity: "warn",
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+		}
 		setConnectorCardSettler("discord", (message, text) =>
 			settleDiscordCard(options.botToken, message, text),
 		);

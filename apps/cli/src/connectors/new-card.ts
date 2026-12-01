@@ -17,7 +17,19 @@ export const CONNECTOR_NEW_ACTION = "cl_new";
 export const NEW_CARD_START_TOKEN = "--card-start";
 
 /** Where a new conversation runs: the hub, or an open VS Code window by its label. */
-export type NewWhere = { kind: "hub" } | { kind: "window"; label: string };
+export type NewWhere =
+	| { kind: "hub" }
+	| { kind: "window"; label: string }
+	/** Not new: the conversation already open in a window, joined as /use does. */
+	| { kind: "join"; sessionId: string; label: string; title: string };
+
+/** A conversation open in a window, offered as "Join". */
+export interface JoinableConversation {
+	sessionId: string;
+	label: string;
+	title: string;
+	running: boolean;
+}
 export type NewTools = "off" | "ask" | "auto";
 
 export interface NewChoices {
@@ -35,6 +47,7 @@ interface NewCardDraft {
 	id: string;
 	choices: NewChoices;
 	windows: string[];
+	joinable: JoinableConversation[];
 	profiles: string[];
 	hubFolder: string;
 	view: "summary" | "where" | "profile" | "tools";
@@ -51,9 +64,11 @@ const TOOLS_LABEL: Record<NewTools, string> = {
 };
 
 function whereLabel(where: NewWhere, hubFolder: string): string {
-	return where.kind === "hub"
-		? `This machine (hub) · ${hubFolder}`
-		: where.label;
+	if (where.kind === "hub") return `This machine (hub) · ${hubFolder}`;
+	if (where.kind === "join") {
+		return `join "${where.title}", open in ${where.label}`;
+	}
+	return `a new conversation in ${where.label}`;
 }
 
 /** The summary's text: also what the card says once started. */
@@ -62,7 +77,9 @@ export function describeNewChoices(
 	hubFolder: string,
 ): string {
 	const lines = [`Where: ${whereLabel(choices.where, hubFolder)}`];
-	if (choices.where.kind === "hub") {
+	if (choices.where.kind === "join") {
+		lines.push("Profile and tools: the conversation's own");
+	} else if (choices.where.kind === "hub") {
 		lines.push(`Profile: ${choices.profile ?? "the bot's own"}`);
 		lines.push(`Tools: ${TOOLS_LABEL[choices.tools]}`);
 	} else {
@@ -103,17 +120,35 @@ export function renderNewCard(draft: NewCardDraft) {
 	switch (draft.view) {
 		case "where": {
 			const options = [
-				button(draft, "w:0", clip(`This machine (hub) · ${draft.hubFolder}`)),
+				...draft.joinable
+					.slice(0, 9)
+					.map((entry, index) =>
+						button(
+							draft,
+							`j:${index}`,
+							clip(
+								`${entry.running ? "▶ " : ""}Join: ${entry.title} · ${entry.label}`,
+							),
+							true,
+						),
+					),
+				button(
+					draft,
+					"w:0",
+					clip(`New on this machine (hub) · ${draft.hubFolder}`),
+				),
 				...draft.windows
-					.slice(0, 18)
-					.map((label, index) => button(draft, `w:${index + 1}`, clip(label))),
+					.slice(0, 9)
+					.map((label, index) =>
+						button(draft, `w:${index + 1}`, clip(`New in ${label}`)),
+					),
 			];
 			return Card({
 				title: "New conversation · where",
 				children: [
 					CardText(
 						draft.windows.length > 0
-							? "The hub runs it in the background; a VS Code window runs it in its panel, where you can watch it."
+							? "Join a conversation open in a VS Code window, or start a new one: the hub runs it in the background, a window in its panel."
 							: "No VS Code window is open with Cerebriline, so the hub runs it. /new <folder> starts it in another folder.",
 					),
 					...rows([...options, back]),
@@ -178,14 +213,17 @@ export function createNewCardDraft(
 	input: {
 		choices: NewChoices;
 		windows: string[];
+		joinable?: JoinableConversation[];
 		profiles: string[];
 		hubFolder: string;
 	},
 ): NewCardDraft {
 	// A remembered window that is not open now, or a profile since deleted.
+	// A join is never a default: the conversation it names comes and goes.
 	const where =
-		input.choices.where.kind === "window" &&
-		!input.windows.includes(input.choices.where.label)
+		(input.choices.where.kind === "window" &&
+			!input.windows.includes(input.choices.where.label)) ||
+		input.choices.where.kind === "join"
 			? ({ kind: "hub" } as const)
 			: input.choices.where;
 	const profile =
@@ -200,6 +238,7 @@ export function createNewCardDraft(
 			...(profile ? { profile } : { profile: undefined }),
 		},
 		windows: input.windows,
+		joinable: input.joinable ?? [],
 		profiles: input.profiles,
 		hubFolder: input.hubFolder,
 		view: "summary",
@@ -254,6 +293,19 @@ export function pressNewCard(
 		case "back":
 			draft.view = "summary";
 			return { kind: "redraw" };
+		case "j": {
+			const entry = draft.joinable[Number(arg)];
+			if (entry) {
+				draft.choices.where = {
+					kind: "join",
+					sessionId: entry.sessionId,
+					label: entry.label,
+					title: entry.title,
+				};
+			}
+			draft.view = "summary";
+			return { kind: "redraw" };
+		}
 		case "w": {
 			const index = Number(arg);
 			const label = index > 0 ? draft.windows[index - 1] : undefined;

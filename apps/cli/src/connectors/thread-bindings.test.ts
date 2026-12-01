@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Thread } from "chat";
 import { afterEach, describe, expect, it } from "vitest";
+import { windowBoundThreads } from "./connector-host";
 import {
 	type ConnectorThreadState,
 	clearBindingSessionIds,
@@ -309,6 +310,25 @@ describe("clearBindingSessionIds", () => {
 		expect(serializedThread.sessionId).toBeUndefined();
 		expect(serializedThread.state?.sessionId).toBeUndefined();
 		expect(serializedThread.state?.cwd).toBe("/tmp/work");
+	});
+
+	it("keeps a chat bound to a VS Code window conversation, which outlives the bot", () => {
+		const path = createBindingsPath();
+		const state = { sessionId: "win-1", hostedBy: "vscode" as const };
+		writeBindings<TestState>(path, {
+			thread_1: {
+				channelId: "discord:C123",
+				isDM: false,
+				serializedThread: JSON.stringify({ id: "thread_1", state }),
+				sessionId: "win-1",
+				state,
+				updatedAt: "2026-12-01T00:00:00.000Z",
+			},
+		});
+		clearBindingSessionIds<TestState>(path);
+		const binding = readBindings<TestState>(path).thread_1;
+		expect(binding?.state?.sessionId).toBe("win-1");
+		expect(windowBoundThreads(path)).toEqual([binding?.serializedThread]);
 	});
 });
 

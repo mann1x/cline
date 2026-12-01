@@ -548,6 +548,28 @@ export async function handleConnectorUserTurn<
 		input.bindingsPath,
 		input.baseStartRequest,
 	);
+	if (resolvedInput === WINDOW_FOLLOW_RESUME) {
+		// Startup, not a person: follow the window conversation this chat was
+		// bound to before the bot restarted. Nothing is posted.
+		const sessionId = initialState.sessionId?.trim();
+		if (initialState.hostedBy === "vscode" && sessionId) {
+			followWindowConversation(
+				input,
+				sessionId,
+				input.turnKey ||
+					resolveThreadBindingKey(
+						{
+							id: input.thread.id,
+							channelId: input.thread.channelId,
+							isDM: input.thread.isDM,
+							participantKey: initialState.participantKey,
+						},
+						initialState,
+					),
+			);
+		}
+		return;
+	}
 	const allowlisted = input.allowedParticipantKeys?.length
 		? input.allowedParticipantKeys.includes(initialState.participantKey ?? "")
 		: undefined;
@@ -1135,6 +1157,51 @@ export async function handleConnectorUserTurn<
 									text,
 								)
 							: postConnectorText(input.thread, input.transport, text);
+					if (choices.where.kind === "join") {
+						// The conversation open in a window, as /use binds it: it keeps
+						// its own profile and tools, and nothing is reset.
+						const { sessionId, label, title } = choices.where;
+						const host = await findWindowHost(input.client, sessionId).catch(
+							() => undefined,
+						);
+						if (!host) {
+							await said(
+								`"${title}" is no longer open in ${label}. /new shows what is open now.`,
+							);
+							return;
+						}
+						const fresh = await loadThreadState(
+							input.thread,
+							input.bindingsPath,
+							input.baseStartRequest,
+						);
+						await persistMergedThreadState(
+							input.thread,
+							input.bindingsPath,
+							{
+								...fresh,
+								sessionId,
+								hostedBy: "vscode",
+								pendingWindow: undefined,
+							} as TState,
+							input.errorLabel,
+						);
+						input.logger.core.log(
+							"Connector thread bound to a VS Code window",
+							{
+								transport: input.transport,
+								threadId: input.thread.id,
+								sessionId,
+								hostClientId: host,
+							},
+						);
+						followWindowConversation(input, sessionId, turnKey);
+						await said(
+							`Now in "${title}", open in ${label}. Your messages go there, as if typed in its chat, and what happens there shows here.`,
+						);
+						commandPrompt = prompt;
+						return;
+					}
 					if (choices.where.kind === "window") {
 						const label = choices.where.label;
 						const open = (await listWindows(input.client)).some(
@@ -1239,6 +1306,14 @@ export async function handleConnectorUserTurn<
 					windows: (await listWindows(input.client)).map(
 						(entry) => entry.label,
 					),
+					joinable: (await listWindowSessions(input.client)).map((row) => ({
+						sessionId: row.sessionId,
+						label: row.host ?? "VS Code",
+						title:
+							(typeof row.metadata?.title === "string" && row.metadata.title) ||
+							"untitled",
+						running: row.status === "running" || row.status === "waiting",
+					})),
 					profiles: input.listProfiles ? await input.listProfiles() : [],
 					hubFolder,
 				});
@@ -1894,6 +1969,33 @@ async function runWindowTurn<TState extends ConnectorThreadState>(params: {
 		hostClientId,
 		runTurn: send,
 	});
+}
+
+/**
+ * The text an adapter sends through its turn path at startup for each chat
+ * bound to a window conversation (`windowBoundThreads`): it re-arms the
+ * follow loop and does nothing else. No person can type it.
+ */
+export const WINDOW_FOLLOW_RESUME = "\u0000resume-window-follow";
+
+/** The saved threads of chats bound to a window conversation, one per thread. */
+export function windowBoundThreads(bindingsPath: string): string[] {
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const binding of Object.values(readBindings(bindingsPath))) {
+		const state = binding.state as ConnectorThreadState | undefined;
+		if (
+			state?.hostedBy !== "vscode" ||
+			!state.sessionId?.trim() ||
+			!binding.serializedThread?.trim() ||
+			seen.has(binding.serializedThread)
+		) {
+			continue;
+		}
+		seen.add(binding.serializedThread);
+		out.push(binding.serializedThread);
+	}
+	return out;
 }
 
 /**

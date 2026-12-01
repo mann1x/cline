@@ -2617,6 +2617,54 @@ describe("the /new card", () => {
 		);
 	});
 
+	it("joins the conversation open in a VS Code window, as /use does", async () => {
+		const requestCapability = vi.fn(
+			async () => await new Promise<Record<string, unknown>>(() => {}),
+		);
+		const h = setup({
+			listClients: vi.fn(async () => [
+				{
+					clientId: "w1",
+					clientType: "cerebriline-vscode",
+					displayName: "VS Code · test",
+					capabilities: [{ name: "session.host" }],
+					metadata: {
+						hostedSessions: [
+							{
+								sessionId: "s1",
+								title: "read instructions.txt",
+								status: "running",
+							},
+						],
+					},
+				},
+			]),
+			requestCapability,
+		});
+		await h.turn("/new");
+		const id = h.cardId();
+		await h.press(`${id}:v:where`);
+		expect(JSON.stringify(h.posts.at(-1))).toContain(
+			"Join: read instructions.txt",
+		);
+		await h.press(`${id}:j:0`);
+		await h.press(`${id}:start`);
+		expect(h.getState()).toEqual(
+			expect.objectContaining({ sessionId: "s1", hostedBy: "vscode" }),
+		);
+		expect(messageText(h.posts.at(-1))).toContain(
+			'Now in "read instructions.txt"',
+		);
+		// It follows the window from now on.
+		await vi.waitFor(() =>
+			expect(requestCapability).toHaveBeenCalledWith(
+				expect.objectContaining({
+					payload: expect.objectContaining({ action: "watch" }),
+				}),
+			),
+		);
+	});
+
 	it("puts the next message in a new conversation in the chosen VS Code window", async () => {
 		const requestCapability = vi.fn(
 			async (request: { payload?: Record<string, unknown> }) => {

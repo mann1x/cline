@@ -580,6 +580,11 @@ export function clearBindingSessionIds<TState extends ConnectorThreadState>(
 	const bindings = readBindings<TState>(path);
 	let updated = false;
 	for (const binding of Object.values(bindings)) {
+		// A conversation open in a VS Code window outlives the bot: the chat
+		// stays bound to it, and the next start follows it again.
+		if (binding.state?.hostedBy === "vscode") {
+			continue;
+		}
 		if ("sessionId" in binding) {
 			delete binding.sessionId;
 			updated = true;
