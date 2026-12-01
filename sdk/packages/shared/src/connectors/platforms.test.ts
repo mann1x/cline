@@ -122,3 +122,24 @@ describe("mergeConnectorConnectArgs", () => {
 		]);
 	});
 });
+
+describe("connectorChannelsFromPlatforms: secret fields", () => {
+	it("tells the settings panel which fields are credentials", async () => {
+		const { connectorChannelsFromPlatforms, CONNECTOR_PLATFORMS } =
+			await import("./platforms");
+		const channels = connectorChannelsFromPlatforms(CONNECTOR_PLATFORMS);
+		for (const platform of CONNECTOR_PLATFORMS) {
+			const channel = channels.find((entry) => entry.id === platform.id);
+			if (!channel) continue;
+			for (const field of platform.fields.filter((entry) => entry.secret)) {
+				expect(
+					channel.fields.find((entry) => entry.flag === field.flag)?.secret,
+				).toBe(true);
+			}
+		}
+		const discord = channels.find((entry) => entry.id === "discord");
+		expect(
+			discord?.fields.find((entry) => entry.flag === "--bot-token")?.secret,
+		).toBe(true);
+	});
+});

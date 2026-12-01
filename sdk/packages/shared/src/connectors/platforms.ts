@@ -62,7 +62,7 @@ export interface ConnectorFieldDef {
 	/**
 	 * A credential. Its value goes to the connector vault, never into the
 	 * store's values or the connect arguments; the connector reads it from
-	 * the vault. Set only where the connector does (Telegram so far).
+	 * the vault. Set only where the connector reads it there (Telegram, Discord).
 	 */
 	secret?: boolean;
 }
@@ -349,6 +349,8 @@ export function connectorChannelsFromPlatforms(
 				label: field.label,
 				placeholder: field.placeholder,
 				required: field.required,
+				// The settings panel masks it and says whether the vault holds it.
+				secret: field.secret,
 				help: field.help,
 				initialValue: field.initialValue,
 				options: field.options,
