@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
-import { basename, isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
 import type {
 	ChatRunTurnRequest,
 	ChatStartSessionRequest,
@@ -20,6 +20,13 @@ import {
 	maybeHandleChatCommand,
 	normalizeCommandName,
 } from "../utils/chat-commands";
+import {
+	attachmentDir,
+	attachmentMentions,
+	type IncomingAttachment,
+	saveAttachments,
+	windowAttachments,
+} from "./attachments";
 import {
 	answerFromReply,
 	CONNECTOR_ANSWER_ACTION,
@@ -424,6 +431,8 @@ type ConnectorUserTurnInput<TState extends ConnectorThreadState> = {
 	thread: Thread<TState>;
 	text: string;
 	runtimeText?: string;
+	/** Files and pictures sent with the message. */
+	attachments?: readonly IncomingAttachment[];
 	client: HubSessionClient;
 	pendingApprovals: Map<string, PendingConnectorApproval>;
 	/**
@@ -541,7 +550,10 @@ async function startBaseFor<TState extends ConnectorThreadState>(
 export async function handleConnectorUserTurn<
 	TState extends ConnectorThreadState,
 >(input: ConnectorUserTurnInput<TState>): Promise<void> {
-	const resolvedInput = input.text.trim();
+	// A picture or file sent without words still starts a turn.
+	const resolvedInput =
+		input.text.trim() ||
+		(input.attachments?.length ? ATTACHMENT_ONLY_TEXT : "");
 	if (!resolvedInput) {
 		return;
 	}
@@ -1610,6 +1622,33 @@ export async function handleConnectorUserTurn<
 		input.bindingsPath,
 		input.baseStartRequest,
 	);
+	const toWindow = Boolean(
+		currentState.pendingWindow ||
+			(currentState.hostedBy === "vscode" && currentState.sessionId?.trim()),
+	);
+	let windowFiles: { images: string[]; files: string[] } | undefined;
+	if (input.attachments?.length) {
+		const { saved, skipped } = await saveAttachments(
+			input.attachments,
+			attachmentDir(dirname(input.bindingsPath), input.thread.id),
+		);
+		if (skipped.length > 0) {
+			await postConnectorText(
+				input.thread,
+				input.transport,
+				`Not passed on: ${skipped.join(", ")}.`,
+			);
+		}
+		if (saved.length > 0) {
+			if (toWindow) {
+				windowFiles = windowAttachments(saved);
+			} else {
+				runtimeInput = `${runtimeInput}\n\n${attachmentMentions(saved)}`;
+			}
+		} else if (!input.text.trim()) {
+			return;
+		}
+	}
 	if (currentState.pendingWindow) {
 		await runFreshWindowTurn({
 			input,
@@ -1617,6 +1656,7 @@ export async function handleConnectorUserTurn<
 			turnKey,
 			currentState,
 			label: currentState.pendingWindow,
+			...(windowFiles ? { windowFiles } : {}),
 		});
 		return;
 	}
@@ -1627,6 +1667,7 @@ export async function handleConnectorUserTurn<
 			turnKey,
 			currentState,
 			sessionId: currentState.sessionId.trim(),
+			...(windowFiles ? { windowFiles } : {}),
 		});
 		return;
 	}
@@ -1846,6 +1887,7 @@ async function runFreshWindowTurn<TState extends ConnectorThreadState>(params: {
 	turnKey: string;
 	currentState: TState;
 	label: string;
+	windowFiles?: { images: string[]; files: string[] };
 }): Promise<void> {
 	const { input, runtimeInput, turnKey, currentState, label } = params;
 	const window = (await listWindows(input.client)).find(
@@ -1875,6 +1917,7 @@ async function runFreshWindowTurn<TState extends ConnectorThreadState>(params: {
 			prompt: runtimeInput,
 			requesterClientId: input.clientId,
 			fresh: true,
+			...params.windowFiles,
 		});
 	} catch (error) {
 		await postConnectorText(
@@ -1941,6 +1984,7 @@ async function runWindowTurn<TState extends ConnectorThreadState>(params: {
 	turnKey: string;
 	currentState: TState;
 	sessionId: string;
+	windowFiles?: { images: string[]; files: string[] };
 }): Promise<void> {
 	const { input, runtimeInput, turnKey, currentState, sessionId } = params;
 	const hostClientId = await findWindowHost(input.client, sessionId);
@@ -1958,6 +2002,7 @@ async function runWindowTurn<TState extends ConnectorThreadState>(params: {
 			hostClientId,
 			prompt: runtimeInput,
 			requesterClientId: input.clientId,
+			...params.windowFiles,
 		});
 	if (running) {
 		await send();
@@ -2412,6 +2457,9 @@ async function settleCardMessage(
 			.catch(() => undefined);
 	}
 }
+
+/** The words of a message that only carried a picture or file. */
+export const ATTACHMENT_ONLY_TEXT = "(sent the attached file)";
 
 /** The chats that show the model's thinking behind a button. */
 const THINKING_TRANSPORTS = new Set(["telegram", "discord"]);

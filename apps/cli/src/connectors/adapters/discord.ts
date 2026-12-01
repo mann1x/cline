@@ -24,6 +24,7 @@ import {
 	resolveDefaultCliRpcAddress,
 } from "../../utils/hub-runtime";
 import { createWorkspaceChatCommandHost } from "../../utils/plugin-chat-commands";
+import type { IncomingAttachment } from "../attachments";
 import { ConnectorBase } from "../base";
 import { createChatSdkLogger, enqueueThreadTurn } from "../chat-runtime";
 import { isProcessRunning } from "../common";
@@ -1373,6 +1374,7 @@ class DiscordConnector extends ConnectorBase<
 				isSubscribedThreadMessage?: boolean;
 				/** A slash command: Discord sent it to this application only. */
 				isSlashCommand?: boolean;
+				attachments?: readonly IncomingAttachment[];
 			},
 		) => {
 			const queueKey = resolveThreadTurnQueueKey(thread);
@@ -1383,6 +1385,7 @@ class DiscordConnector extends ConnectorBase<
 					await handleConnectorUserTurn({
 						thread,
 						text,
+						attachments: context?.attachments,
 						addressedToBot: context?.isSlashCommand === true,
 						// The approval bell: a mention pings the person on their phone.
 						mentionFor: (state) => {
@@ -1645,6 +1648,7 @@ class DiscordConnector extends ConnectorBase<
 				participant,
 				isDirectMention: message.isMention,
 				isSubscribedThreadMessage: false,
+				attachments: message.attachments,
 			});
 		});
 
@@ -1673,6 +1677,7 @@ class DiscordConnector extends ConnectorBase<
 				participant,
 				isDirectMention: message.isMention,
 				isSubscribedThreadMessage: true,
+				attachments: message.attachments,
 			});
 		});
 

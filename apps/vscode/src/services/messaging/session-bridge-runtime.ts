@@ -27,14 +27,22 @@ function panelFor(controller: Controller): BridgePanel {
 					listener(event.payload.event, event.payload.teamRole)
 				}
 			}),
-		respond: async (responseType, text) => {
-			await askResponse(controller, AskResponseRequest.create({ responseType, text: text ?? "" }))
+		respond: async (responseType, text, media) => {
+			await askResponse(
+				controller,
+				AskResponseRequest.create({
+					responseType,
+					text: text ?? "",
+					images: media?.images ?? [],
+					files: media?.files ?? [],
+				}),
+			)
 		},
 		cancel: () => controller.cancelTask(),
-		newTask: async (prompt) => {
+		newTask: async (prompt, media) => {
 			await controller.clearTask()
 			// Runs to the turn's end; the bridge follows it through its events.
-			void controller.initTask(prompt).catch(() => undefined)
+			void controller.initTask(prompt, media?.images, media?.files).catch(() => undefined)
 		},
 	}
 }

@@ -200,6 +200,51 @@ describe("handleConnectorUserTurn", () => {
 		}
 	});
 
+	it("passes a picture sent without words to the conversation", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "connector-host-test-"));
+		tempDirs.push(dir);
+		const bindingsPath = join(dir, "threads.json");
+		const { thread } = createThread({
+			cwd: "/tmp/work",
+			workspaceRoot: "/tmp/work",
+			participantKey: "telegram:user:1",
+		});
+		const runtime = createRuntimeClient("a cat");
+		await handleConnectorUserTurn({
+			thread: thread as never,
+			client: runtime.client as never,
+			pendingApprovals: new Map(),
+			baseStartRequest: baseStartRequest() as never,
+			explicitSystemPrompt: undefined,
+			clientId: "client-1",
+			logger: {
+				core: { debug: vi.fn(), log: vi.fn(), error: vi.fn() },
+			} as never,
+			transport: "telegram",
+			botUserName: "bot",
+			requestStop: vi.fn(),
+			bindingsPath,
+			systemRules: "rules",
+			errorLabel: "Telegram",
+			getSessionMetadata: () => ({}),
+			reusedLogMessage: "reused",
+			startedLogMessage: "started",
+			text: "",
+			attachments: [
+				{ type: "image", mimeType: "image/png", data: Buffer.from("png") },
+			],
+		});
+		expect(runtime.sendRuntimeSession).toHaveBeenCalledWith(
+			"session-1",
+			expect.objectContaining({
+				prompt: expect.stringMatching(
+					/sent the attached file[\s\S]*attached image: .*image-1\.png/,
+				),
+			}),
+			{ timeoutMs: null },
+		);
+	});
+
 	it("posts no greeting when the adapter configures none", async () => {
 		// Slack deliberately configures no first-contact message: the greeting is
 		// gated on per-thread state, so a restart or a cleared history replayed it

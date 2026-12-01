@@ -122,6 +122,9 @@ export async function sendToWindow(
 		hostClientId: string;
 		prompt: string;
 		requesterClientId: string;
+		/** Pictures as data URLs and files as paths, sent with the message. */
+		images?: string[];
+		files?: string[];
 	},
 ): Promise<{
 	result?: { text?: string; finishReason?: string; iterations?: number };
@@ -135,6 +138,8 @@ export async function sendToWindow(
 			action: "send",
 			prompt: input.prompt,
 			requesterClientId: input.requesterClientId,
+			...(input.images?.length ? { images: input.images } : {}),
+			...(input.files?.length ? { files: input.files } : {}),
 		},
 		timeoutMs: null,
 	});
@@ -160,6 +165,8 @@ export async function startInWindow(
 		prompt: string;
 		requesterClientId: string;
 		fresh?: boolean;
+		images?: string[];
+		files?: string[];
 	},
 ): Promise<{ sessionId?: string; turnId?: string; queued?: boolean }> {
 	const reply = await client.requestCapability({
@@ -171,6 +178,8 @@ export async function startInWindow(
 			prompt: input.prompt,
 			requesterClientId: input.requesterClientId,
 			...(input.fresh ? { fresh: true } : {}),
+			...(input.images?.length ? { images: input.images } : {}),
+			...(input.files?.length ? { files: input.files } : {}),
 		},
 		timeoutMs: 120_000,
 	});

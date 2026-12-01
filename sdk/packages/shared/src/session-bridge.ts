@@ -38,6 +38,9 @@ export type SessionHostRequest =
 			prompt: string;
 			/** The connector client that sent it: its chat answers the questions. */
 			requesterClientId?: string;
+			/** Pictures (data URLs) and files (paths) sent with it from the chat. */
+			images?: string[];
+			files?: string[];
 	  }
 	/**
 	 * Like `send`, but the reply comes once the turn has begun: `{ sessionId,
@@ -48,6 +51,8 @@ export type SessionHostRequest =
 			prompt: string;
 			fresh?: boolean;
 			requesterClientId?: string;
+			images?: string[];
+			files?: string[];
 	  }
 	/** Reports a started turn from its start; the reply is its end. */
 	| { action: "attach"; turnId: string }

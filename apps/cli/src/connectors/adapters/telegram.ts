@@ -20,6 +20,7 @@ import {
 	resolveDefaultCliRpcAddress,
 } from "../../utils/hub-runtime";
 import { createWorkspaceChatCommandHost } from "../../utils/plugin-chat-commands";
+import type { IncomingAttachment } from "../attachments";
 import { ConnectorBase } from "../base";
 import { createChatSdkLogger, enqueueThreadTurn } from "../chat-runtime";
 import { CONNECT_ALREADY_RUNNING_EXIT_CODE, isProcessRunning } from "../common";
@@ -1095,7 +1096,10 @@ class TelegramConnector extends ConnectorBase<
 			thread: Thread<TelegramThreadState>,
 			text: string,
 			/** Set for a press on the bot's own card: addressed to it in a group too. */
-			context?: { addressedToBot?: boolean },
+			context?: {
+				addressedToBot?: boolean;
+				attachments?: readonly IncomingAttachment[];
+			},
 		) => {
 			const queueKey = resolveThreadTurnQueueKey(thread);
 			const enqueueTurn = (work: () => Promise<void>) =>
@@ -1103,6 +1107,7 @@ class TelegramConnector extends ConnectorBase<
 			const runTurn = async () => {
 				try {
 					await handleConnectorUserTurn({
+						attachments: context?.attachments,
 						thread,
 						text,
 						...(context?.addressedToBot ? { addressedToBot: true } : {}),
@@ -1309,7 +1314,9 @@ class TelegramConnector extends ConnectorBase<
 			if (await answerPendingRequest(thread, message)) {
 				return;
 			}
-			await handleTurn(thread, message.text);
+			await handleTurn(thread, message.text, {
+				attachments: message.attachments,
+			});
 		});
 
 		bot.onSubscribedMessage(async (thread, message) => {
@@ -1323,7 +1330,9 @@ class TelegramConnector extends ConnectorBase<
 			if (await answerPendingRequest(thread, message)) {
 				return;
 			}
-			await handleTurn(thread, message.text);
+			await handleTurn(thread, message.text, {
+				attachments: message.attachments,
+			});
 		});
 
 		// Approve / Deny on an approval prompt (Telegram's inline keyboard). The

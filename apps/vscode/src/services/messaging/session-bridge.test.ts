@@ -87,7 +87,7 @@ describe("SessionBridge", () => {
 		const h = harness()
 		h.bridge.start()
 		h.request("req-1", { action: "send", prompt: "run the tests", requesterClientId: "tg" })
-		await vi.waitFor(() => expect(h.respond).toHaveBeenCalledWith("messageResponse", "run the tests"))
+		await vi.waitFor(() => expect(h.respond).toHaveBeenCalledWith("messageResponse", "run the tests", undefined))
 		h.setPhase("streaming")
 		h.agent({ type: "content_start", contentType: "text", text: "Running" })
 		h.agent({ type: "content_start", contentType: "text", text: "Sub", parentAgentId: "lead" })
@@ -102,6 +102,24 @@ describe("SessionBridge", () => {
 			ok: true,
 			payload: { result: { text: "All 12 pass.", finishReason: "completed", iterations: 3 } },
 		})
+	})
+
+	it("hands the panel the pictures and files sent with a chat message", async () => {
+		const h = harness()
+		h.bridge.start()
+		h.request("req-1", {
+			action: "send",
+			prompt: "what is this?",
+			requesterClientId: "tg",
+			images: ["data:image/png;base64,AAAA"],
+			files: ["C:/x/notes.txt", 7],
+		})
+		await vi.waitFor(() =>
+			expect(h.respond).toHaveBeenCalledWith("messageResponse", "what is this?", {
+				images: ["data:image/png;base64,AAAA"],
+				files: ["C:/x/notes.txt"],
+			}),
+		)
 	})
 
 	it("queues a message sent while a turn runs, and refuses another conversation", async () => {
@@ -293,7 +311,7 @@ describe("describeApprovalAsk", () => {
 		h.request("f1", { action: "start", fresh: true, prompt: "hello", requesterClientId: "discord-1" }, "new")
 		await vi.waitFor(() => expect(h.replyTo("f1")).toBeDefined())
 		const reply = h.replyTo("f1")?.payload as Record<string, unknown>
-		expect(h.newTask).toHaveBeenCalledWith("hello")
+		expect(h.newTask).toHaveBeenCalledWith("hello", undefined)
 		expect(reply.sessionId).toBe("s9")
 		// Attaching follows it to its end.
 		h.request("a1", { action: "attach", turnId: reply.turnId }, "s9")

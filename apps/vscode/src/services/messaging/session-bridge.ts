@@ -50,16 +50,35 @@ export interface BridgeSnapshot {
 }
 
 /** What the bridge needs of the panel. */
+/** Pictures (data URLs) and files (paths) sent from a chat with a message. */
+export interface BridgeMedia {
+	images?: string[]
+	files?: string[]
+}
+
+function mediaOf(request: Record<string, unknown>): BridgeMedia | undefined {
+	const strings = (value: unknown) =>
+		Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.length > 0) : []
+	const images = strings(request.images)
+	const files = strings(request.files)
+	if (images.length === 0 && files.length === 0) return undefined
+	return { ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) }
+}
+
 export interface BridgePanel {
 	snapshot(): BridgeSnapshot
 	onTurnPhase(listener: (state: TurnState) => void): () => void
 	/** Lead and teammate agent events of the open conversation. */
 	onAgentEvent(listener: (event: AgentEventLike, teamRole?: "lead" | "teammate") => void): () => void
 	/** The panel's answer path: a message, or an approval's buttons. */
-	respond(response: "messageResponse" | "yesButtonClicked" | "noButtonClicked", text?: string): Promise<void>
+	respond(
+		response: "messageResponse" | "yesButtonClicked" | "noButtonClicked",
+		text?: string,
+		media?: BridgeMedia,
+	): Promise<void>
 	cancel(): Promise<void>
 	/** Clears the open conversation and begins a new one with `prompt` (not awaited to its end). */
-	newTask(prompt: string): Promise<void>
+	newTask(prompt: string, media?: BridgeMedia): Promise<void>
 }
 
 /** What the bridge needs of the hub connection. */
@@ -369,8 +388,9 @@ export class SessionBridge {
 		const snapshot = this.panel.snapshot()
 		const requesterClientId = typeof request.requesterClientId === "string" ? request.requesterClientId : undefined
 		const prompt = typeof request.prompt === "string" ? request.prompt : ""
+		const media = mediaOf(request)
 		if (request.action === "start" && request.fresh === true) {
-			return await this.startFresh(prompt, requesterClientId)
+			return await this.startFresh(prompt, requesterClientId, media)
 		}
 		if (!sessionId || snapshot.sessionId !== sessionId) {
 			throw new Error("That conversation is no longer open in its VS Code window.")
@@ -399,20 +419,20 @@ export class SessionBridge {
 		}
 		if (this.turn || TURN_PHASES.has(snapshot.phase)) {
 			// A turn runs: the panel queues it, as a message typed now would be.
-			await this.panel.respond("messageResponse", prompt)
+			await this.panel.respond("messageResponse", prompt, media)
 			return { queued: true } satisfies SessionHostSendResult
 		}
 		if (request.action === "start") {
 			const turn = this.newTurn(sessionId, requesterClientId)
 			this.turn = turn
-			await this.panel.respond("messageResponse", prompt)
+			await this.panel.respond("messageResponse", prompt, media)
 			return { sessionId, turnId: turn.turnId }
 		}
 		return await this.runTurn(requestId, sessionId, prompt, request)
 	}
 
 	/** A new conversation in this window, begun with `prompt`; replies with its id. */
-	private async startFresh(prompt: string, requesterClientId?: string): Promise<Record<string, unknown>> {
+	private async startFresh(prompt: string, requesterClientId?: string, media?: BridgeMedia): Promise<Record<string, unknown>> {
 		if (!prompt.trim()) {
 			throw new Error("Nothing to send.")
 		}
@@ -424,7 +444,7 @@ export class SessionBridge {
 		const turn = this.newTurn("", requesterClientId)
 		this.turn = turn
 		try {
-			await this.panel.newTask(prompt)
+			await this.panel.newTask(prompt, media)
 			const deadline = Date.now() + FRESH_START_MS
 			for (;;) {
 				const open = this.panel.snapshot().sessionId
@@ -484,7 +504,7 @@ export class SessionBridge {
 		)
 		this.turn = turn
 		try {
-			await this.panel.respond("messageResponse", prompt)
+			await this.panel.respond("messageResponse", prompt, mediaOf(request))
 			await turn.ended
 			return this.turnResult(turn)
 		} finally {
