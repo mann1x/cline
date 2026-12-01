@@ -49,6 +49,15 @@ import {
 	resolveCredentialEnv,
 } from "./qa-credentials";
 import {
+	COMMAND_KEY_NAMES,
+	type CommandInputWriter,
+	type CommandKey,
+	describeStillRunning,
+	finalTail,
+	normalizeKeyName,
+	RunningCommands,
+} from "./running-commands";
+import {
 	type ApplyPatchInput,
 	ApplyPatchInputSchema,
 	ApplyPatchInputUnionSchema,
@@ -72,7 +81,7 @@ import {
 	type ReadFilesInput,
 	ReadFilesInputSchema,
 	ReadFilesInputUnionSchema,
-	RunCommandsInputSchema,
+	RunCommandsToolInputSchema,
 	type SearchCodebaseInput,
 	SearchCodebaseInputSchema,
 	SearchCodebaseUnionInputSchema,
@@ -88,6 +97,7 @@ import {
 	withFilePathAlias,
 	withNewTextAlias,
 } from "./schemas";
+import { checkShellSyntax, describeSyntaxRefusal } from "./shell-syntax-check";
 import type {
 	ApplyPatchExecutor,
 	AskQuestionExecutor,
@@ -102,6 +112,7 @@ import type {
 	SedExecutor,
 	SemanticSearchExecutor,
 	ShellExecutor,
+	ShellToolContext,
 	SkillsExecutorWithMetadata,
 	ToolOperationResult,
 	VerifySubmitExecutor,
@@ -235,6 +246,28 @@ function readRequestedCredentials(input: unknown): string[] {
 	return requested.filter((name): name is string => typeof name === "string");
 }
 
+/** A command quiet this long has probably finished printing or is waiting for input. */
+const RUN_COMMANDS_QUIET_MS = 5_000;
+/** How long a call waits before handing back what a command printed so far. */
+const RUN_COMMANDS_DEFAULT_WAIT_MS = 30_000;
+/** After input, the program usually answers at once. */
+const RUN_COMMANDS_INPUT_QUIET_MS = 1_500;
+const RUN_COMMANDS_INPUT_DEFAULT_WAIT_MS = 10_000;
+/** A running command nobody reads or writes for this long is stopped. */
+const RUN_COMMANDS_IDLE_LIMIT_MS = 10 * 60_000;
+
+function waitLimitMs(requestedSeconds: unknown, timeoutMs: number): number {
+	const requested =
+		typeof requestedSeconds === "number" && Number.isFinite(requestedSeconds)
+			? Math.max(1, requestedSeconds) * 1000
+			: RUN_COMMANDS_DEFAULT_WAIT_MS;
+	// Under a short timeout (tests, a user who set seconds) the timeout keeps
+	// deciding, as it always has.
+	return timeoutMs > 2_000
+		? Math.min(requested, timeoutMs - 250)
+		: timeoutMs + 1_000;
+}
+
 async function executeShellCommands(
 	commands: Array<string | StructuredCommandInput>,
 	options: {
@@ -248,6 +281,12 @@ async function executeShellCommands(
 		credentials?: readonly QaCredential[];
 		/** Names the call asked for, for a command that references none by text. */
 		requestedCredentials?: readonly string[];
+		/** Commands that may outlive this call; see running-commands.ts. */
+		running?: RunningCommands;
+		/** The shell that will run them, for the syntax check. */
+		shell?: string;
+		/** The call's `wait_seconds`. */
+		waitSeconds?: unknown;
 	},
 ): Promise<ToolOperationResult[]> {
 	const { executor, cwd, context, timeoutMs, timeoutSource, telemetry } =
@@ -259,6 +298,22 @@ async function executeShellCommands(
 	// that resolved its own environment -- and that is the leak worth catching.
 	const redact = createSecretRedactor(credentials);
 	const withheldNames = qaCredentialNames([...credentials]);
+	const running = options.running;
+	const maxWaitMs = waitLimitMs(options.waitSeconds, timeoutMs);
+	// All checked before any starts, so commands still start in the order given.
+	const shell = options.shell;
+	const refusals = await Promise.all(
+		commands.map(async (command) =>
+			shell && (typeof command === "string" || !("args" in command))
+				? describeSyntaxRefusal(
+						await checkShellSyntax(
+							shell,
+							typeof command === "string" ? command : command.command,
+						),
+					)
+				: undefined,
+		),
+	);
 
 	return Promise.all(
 		commands.map(
@@ -268,6 +323,10 @@ async function executeShellCommands(
 				// inlined instead of referencing would return in the transcript from
 				// here even if the command printed nothing.
 				const query = redact(formatRunCommandQueryPreview(command));
+				const refusal = refusals[commandIndex];
+				if (refusal) {
+					return { query, result: "", error: refusal, success: false };
+				}
 				const env = resolveCredentialEnv(credentials, {
 					command,
 					requested: options.requestedCredentials,
@@ -289,96 +348,323 @@ async function executeShellCommands(
 						),
 					timeoutMs,
 				);
-				const commandContext: AgentToolContext = context.emitUpdate
+				// Under a timeout of a couple of seconds (tests, a user who chose it)
+				// the timeout decides alone, as it always did.
+				const entry =
+					timeoutMs > 2_000 ? running?.start(query, stop) : undefined;
+				// Once this call has returned, the command's output is kept for the
+				// next read rather than streamed into a finished tool call.
+				let returned = false;
+				const inputHook = entry
 					? {
-							...context,
-							signal: stop.signal,
-							emitUpdate: (update) => {
-								const payload =
-									update && typeof update === "object" && !Array.isArray(update)
-										? (update as Record<string, unknown>)
-										: { update };
-								context.emitUpdate?.({
-									...payload,
-									commandIndex,
-									query,
-								});
+							commandInput: (writer: CommandInputWriter) => {
+								entry.writer = writer;
 							},
 						}
-					: { ...context, signal: stop.signal };
-				try {
-					const output = await withTimeout(
-						// Called with three arguments when there is nothing to say, so
-						// an executor that has never heard of per-call options sees the
-						// call it has always seen.
-						//
-						// `withhold` goes on every command once any credential exists,
-						// including the ones that get nothing: its job is to take the
-						// declared names *out* of the inherited environment, which
-						// matters most for the commands that did not ask.
-						credentials.length > 0
-							? executor(command, cwd, commandContext, {
-									...(Object.keys(env).length > 0 ? { env } : {}),
-									withhold: withheldNames,
-								})
-							: executor(command, cwd, commandContext),
-						// A backstop for an executor that ignores the signal; the
-						// stop above is what ends a command on time.
-						timeoutMs + RUN_COMMANDS_STOP_GRACE_MS,
-						`Command timed out after ${timeoutMs}ms and did not stop when asked; it may still be running`,
+					: {};
+				const commandContext: ShellToolContext =
+					context.emitUpdate || entry
+						? {
+								...inputHook,
+								...context,
+								signal: stop.signal,
+								emitUpdate: (update) => {
+									const payload =
+										update &&
+										typeof update === "object" &&
+										!Array.isArray(update)
+											? (update as Record<string, unknown>)
+											: { update };
+									if (entry && typeof payload.chunk === "string") {
+										running?.append(entry, payload.chunk);
+									}
+									if (!returned) {
+										context.emitUpdate?.({
+											...payload,
+											commandIndex,
+											query,
+										});
+									}
+								},
+							}
+						: { ...context, signal: stop.signal };
+				// A backstop for an executor that ignores the signal; the stop is
+				// what ends a command on time.
+				const backstop = new Promise<never>((_, reject) => {
+					stop.signal.addEventListener(
+						"abort",
+						() => {
+							setTimeout(
+								() =>
+									reject(
+										new TimeoutError(
+											`Command was asked to stop and did not stop within ${RUN_COMMANDS_STOP_GRACE_MS / 1000} s; it may still be running`,
+											timeoutMs,
+										),
+									),
+								RUN_COMMANDS_STOP_GRACE_MS,
+							).unref?.();
+						},
+						{ once: true },
 					);
-					return {
-						query,
-						result: redact(output),
-						success: true,
-					};
-				} catch (error) {
-					if (error instanceof TimeoutError) {
-						captureRunCommandsTimeoutFromContext(telemetry, context, {
-							// The configured timeout, not the backstop's.
-							effectiveTimeoutMs: timeoutMs,
-							timeoutSource,
-							commandCount: commands.length,
-							durationMs: Date.now() - startedAt,
-						});
-					}
-					if (
-						error instanceof CommandExitError ||
-						error instanceof CommandTerminationError
-					) {
+				});
+				const outcome = (async (): Promise<ToolOperationResult> => {
+					try {
+						const output = await Promise.race([
+							// Called with three arguments when there is nothing to say, so
+							// an executor that has never heard of per-call options sees the
+							// call it has always seen.
+							//
+							// `withhold` goes on every command once any credential exists,
+							// including the ones that get nothing: its job is to take the
+							// declared names *out* of the inherited environment, which
+							// matters most for the commands that did not ask.
+							credentials.length > 0
+								? executor(command, cwd, commandContext, {
+										...(Object.keys(env).length > 0 ? { env } : {}),
+										withhold: withheldNames,
+									})
+								: executor(command, cwd, commandContext),
+							backstop,
+						]);
 						return {
 							query,
-							result: redact(error.output),
-							error: redact(error.message),
-							success: false,
+							result: redact(output),
+							success: true,
 						};
-					}
-					// What it printed before the timeout stays: the description
-					// promises it, and it is usually where the hang is.
-					if (error instanceof TimeoutError && error.output) {
+					} catch (error) {
+						if (error instanceof TimeoutError) {
+							captureRunCommandsTimeoutFromContext(telemetry, context, {
+								// The configured timeout, not the backstop's.
+								effectiveTimeoutMs: timeoutMs,
+								timeoutSource,
+								commandCount: commands.length,
+								durationMs: Date.now() - startedAt,
+							});
+						}
+						if (
+							error instanceof CommandExitError ||
+							error instanceof CommandTerminationError
+						) {
+							return {
+								query,
+								result: redact(error.output),
+								error: redact(error.message),
+								success: false,
+							};
+						}
+						// What it printed before the timeout stays: the description
+						// promises it, and it is usually where the hang is.
+						if (error instanceof TimeoutError && error.output) {
+							return {
+								query,
+								result: redact(error.output),
+								error: redact(
+									`${error.message}. What it printed before then is above.`,
+								),
+								success: false,
+							};
+						}
+						const msg = formatError(error);
 						return {
 							query,
-							result: redact(error.output),
-							error: redact(
-								`${error.message}. What it printed before then is above.`,
-							),
+							result: "",
+							error: redact(`Command failed: ${msg}`),
 							success: false,
 						};
+					} finally {
+						clearTimeout(stopTimer);
+						context.signal?.removeEventListener("abort", forward);
 					}
-					const msg = formatError(error);
-					return {
-						query,
-						result: "",
-						error: redact(`Command failed: ${msg}`),
-						success: false,
-					};
-				} finally {
-					clearTimeout(stopTimer);
-					context.signal?.removeEventListener("abort", forward);
+				})();
+				if (!entry || !running) {
+					return outcome;
 				}
+				void outcome.then((result) => running.finish(entry, result));
+				await running.wait(entry, {
+					maxMs: maxWaitMs,
+					quietMs: RUN_COMMANDS_QUIET_MS,
+					minMs: RUN_COMMANDS_QUIET_MS,
+				});
+				returned = true;
+				if (entry.done && entry.outcome) {
+					running.forget(entry);
+					return entry.outcome;
+				}
+				// Still running: hand back what it printed and keep it under its id.
+				// The timeout no longer applies; nobody reading it for a while does.
+				clearTimeout(stopTimer);
+				running.touch(entry);
+				const partial = redact(running.takeUnread(entry)).trimEnd();
+				return {
+					query,
+					result: `${partial ? `${partial}\n` : ""}${describeStillRunning(entry)}`,
+					success: true,
+				};
 			},
 		),
 	);
+}
+
+/**
+ * The `input` form of a call: read more of a running command, send it text
+ * and keys, or stop it.
+ */
+async function continueRunningCommand(
+	rawInput: unknown,
+	options: {
+		running: RunningCommands;
+		timeoutMs: number;
+		redact: (text: string) => string;
+	},
+): Promise<ToolOperationResult> {
+	const { running, redact } = options;
+	const input =
+		rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)
+			? (rawInput as Record<string, unknown>)
+			: {};
+	const id = typeof input.id === "string" ? input.id : String(input.id ?? "");
+	const active = running.list().map((command) => command.id);
+	const known = active.length
+		? `Running now: ${active.join(", ")}.`
+		: "No command is running.";
+	const query = `input to ${id || "(no id)"}`;
+	const entry = id ? running.get(id) : undefined;
+	if (!entry) {
+		return {
+			query,
+			result: "",
+			error: `No running command "${id}". ${known} Start one with "commands"; "input" only continues a command that a call reported as still running.`,
+			success: false,
+		};
+	}
+	running.touch(entry);
+	const text = typeof input.text === "string" ? input.text : "";
+	const rawKeys = Array.isArray(input.keys)
+		? input.keys
+		: typeof input.keys === "string"
+			? [input.keys]
+			: [];
+	const keys: CommandKey[] = [];
+	for (const raw of rawKeys) {
+		const key = normalizeKeyName(String(raw));
+		if (!key) {
+			return {
+				query,
+				result: "",
+				error: `Unknown key "${String(raw)}". Keys: ${COMMAND_KEY_NAMES.join(", ")}. Send other text in "text".`,
+				success: false,
+			};
+		}
+		keys.push(key);
+	}
+	const sent = [
+		text ? JSON.stringify(text) : "",
+		...keys.map((key) => `[${key}]`),
+	]
+		.filter(Boolean)
+		.join(" + ");
+	const label = `${query}${sent ? `: ${sent}` : input.stop === true ? ": stop" : ": read"} (${entry.query})`;
+
+	const finishWith = (prefix: string): ToolOperationResult => {
+		const outcome = entry.outcome as ToolOperationResult;
+		const unread = running.takeUnread(entry);
+		const tail = redact(
+			finalTail(
+				entry,
+				typeof outcome.result === "string" ? outcome.result : "",
+				unread,
+			),
+		).trimEnd();
+		running.forget(entry);
+		const ending = outcome.success
+			? "[The command has finished.]"
+			: `[The command has finished: ${outcome.error ?? "it failed"}]`;
+		return {
+			query: label,
+			result: `${prefix}${tail ? `${tail}\n` : ""}${ending}`,
+			...(outcome.success ? {} : { error: outcome.error }),
+			success: outcome.success,
+		};
+	};
+
+	if (entry.done) {
+		return finishWith(
+			sent ? "[It had already finished; nothing was sent.]\n" : "",
+		);
+	}
+	if (input.stop === true) {
+		entry.stop.abort(new Error("Stopped on request"));
+		await running.wait(entry, {
+			maxMs: RUN_COMMANDS_STOP_GRACE_MS + 1_000,
+			quietMs: Number.POSITIVE_INFINITY,
+			minMs: 0,
+		});
+		if (entry.done) {
+			return finishWith("[Stopped.]\n");
+		}
+		const unread = redact(running.takeUnread(entry)).trimEnd();
+		running.forget(entry);
+		return {
+			query: label,
+			result: `${unread ? `${unread}\n` : ""}[Asked to stop; it had not ended ${(RUN_COMMANDS_STOP_GRACE_MS + 1_000) / 1000} s later and may still be running.]`,
+			error: "The command did not stop when asked",
+			success: false,
+		};
+	}
+	if (text || keys.length > 0) {
+		if (!entry.writer) {
+			return {
+				query: label,
+				result: "",
+				error: `${entry.id} cannot take input here: this host runs it without an input channel. Stop it with {"input": {"id": "${entry.id}", "stop": true}} and run a non-interactive form instead.`,
+				success: false,
+			};
+		}
+		try {
+			if (text) entry.writer.write(text);
+			for (const key of keys) await entry.writer.key(key);
+		} catch (error) {
+			return {
+				query: label,
+				result: "",
+				error: `Could not send to ${entry.id}: ${formatError(error)}`,
+				success: false,
+			};
+		}
+	}
+	const explicitWait =
+		typeof input.wait_seconds === "number" &&
+		Number.isFinite(input.wait_seconds);
+	const maxMs = Math.min(
+		explicitWait
+			? Math.max(0.2, input.wait_seconds as number) * 1000
+			: sent
+				? RUN_COMMANDS_INPUT_DEFAULT_WAIT_MS
+				: RUN_COMMANDS_DEFAULT_WAIT_MS,
+		Math.max(1_000, options.timeoutMs - 250),
+	);
+	await running.wait(entry, {
+		maxMs,
+		// After input, return as soon as the program has answered. A plain read
+		// with its own wait waits that long, unless the command ends first.
+		quietMs: sent
+			? RUN_COMMANDS_INPUT_QUIET_MS
+			: explicitWait
+				? Number.POSITIVE_INFINITY
+				: RUN_COMMANDS_QUIET_MS,
+		minMs: sent ? 300 : RUN_COMMANDS_QUIET_MS,
+	});
+	running.touch(entry);
+	if (entry.done) {
+		return finishWith("");
+	}
+	const unread = redact(running.takeUnread(entry)).trimEnd();
+	return {
+		query: label,
+		result: `${unread ? `${unread}\n` : "[No new output.]\n"}${describeStillRunning(entry)}`,
+		success: true,
+	};
 }
 
 // =============================================================================
@@ -671,7 +957,19 @@ const RUN_COMMANDS_STOP_GRACE_MS = 5_000;
 
 const RUN_COMMANDS_SHARED_INSTRUCTIONS =
 	"Use for listing files, checking git status, running builds, executing tests, etc. " +
-	"Commands must be non-interactive. Commands that require follow-up input like pagers should be skipped or used with supported flags/env (e.g. git --no-pager, --non-interactive) to bypass the interaction steps. ";
+	"Prefer non-interactive forms (git --no-pager, --yes, --non-interactive) when a command offers them. ";
+
+/**
+ * Running commands and their input (running-commands.ts), and the syntax check
+ * (shell-syntax-check.ts): said once, for every shell.
+ */
+const RUN_COMMANDS_INTERACTION =
+	`A call returns when its commands finish, or after "wait_seconds" (default ${RUN_COMMANDS_DEFAULT_WAIT_MS / 1000}), or once a command has printed nothing for ${RUN_COMMANDS_QUIET_MS / 1000} s, which often means it is waiting for input. ` +
+	"A command still running then is not stopped: the entry holds what it printed so far, ending at its prompt if it has one, and names it with an id such as cmd-1. " +
+	'Continue it by calling run_commands with "input" instead of "commands": {"input": {"id": "cmd-1", "wait_seconds": 30}} waits for more output; ' +
+	'{"input": {"id": "cmd-1", "text": "2", "keys": ["enter"]}} answers a prompt or picks a menu entry (text is typed as given, keys are pressed after it); ' +
+	`keys: ${COMMAND_KEY_NAMES.join(", ")}; {"input": {"id": "cmd-1", "keys": ["ctrl-c"]}} interrupts it and {"input": {"id": "cmd-1", "stop": true}} ends it. ` +
+	"Each command is first checked with the shell's own parser; one that cannot parse (an unclosed quote or bracket) is not run, and the entry says where the parser stopped. ";
 
 /**
  * Said separately from the envelope because the failure case is the useful
@@ -717,6 +1015,7 @@ export function buildRunCommandsDescription(
 			`Output beyond ~${Math.round(MAX_COMMAND_OUTPUT_CHARS / 1000)}k characters is middle-truncated (start and end preserved); filter output when you need specific sections. ` +
 			`Commands run through ${shellName}; quote paths and arguments for ${executable} and use ${sequencingOperator} to sequence commands. ` +
 			`Write commands directly; do not wrap them in another ${wrapper} invocation. ` +
+			RUN_COMMANDS_INTERACTION +
 			"Only start another shell when you intentionally need a different shell or a separate process. " +
 			"Include multiple commands in the same call when they are independent and safe to run concurrently. When independent reads or searches are also needed, call those tools in the same response; edits are the exception, and go one at a time. " +
 			RUN_COMMANDS_OUTPUT
@@ -735,8 +1034,8 @@ export function buildRunCommandsDescription(
 		environmentNote +
 		"Commands should be properly shell-escaped and targeted to avoid error or timeout. Include multiple commands in the same call when they are independent complete shell commands and safe to run concurrently; multiline scripts and heredocs must be a single command string. When independent reads or searches are also needed, call those tools in the same response; edits are the exception, and go one at a time. " +
 		`Output beyond ~${Math.round(MAX_COMMAND_OUTPUT_CHARS / 1000)}k characters is middle-truncated (start and end preserved); pipe through grep/head/tail when you need specific sections of large output. ` +
-		"A pipe does not hide a failure: in bash and zsh a pipeline exits with its last failing command's code (pipefail). A command still running at the timeout is stopped, and what it printed until then is returned. " +
-		"For long-running commands, run them in background and redirect output to a tmp file that you can read from later. " +
+		"A pipe does not hide a failure: in bash and zsh a pipeline exits with its last failing command's code (pipefail). " +
+		RUN_COMMANDS_INTERACTION +
 		RUN_COMMANDS_OUTPUT
 	);
 }
@@ -787,18 +1086,48 @@ export function createShellTool(
 		typeof configCredentials === "function"
 			? configCredentials()
 			: (configCredentials ?? []);
-	const describe = () =>
-		buildRunCommandsDescription(resolveShell(), isWindows) +
-		describeQaCredentials(qaCredentialNames([...resolveCredentials()]));
+	// The shell the model was last told about. Resolving it again at execute
+	// time is not neutral: a host's resolver can snapshot its setting there (the
+	// VS Code tool does, so commands run in the shell their request named).
+	let describedShell: string | undefined;
+	const describe = () => {
+		describedShell = resolveShell();
+		return (
+			buildRunCommandsDescription(describedShell, isWindows) +
+			describeQaCredentials(qaCredentialNames([...resolveCredentials()]))
+		);
+	};
+	const running = new RunningCommands(
+		Math.max(timeoutMs, RUN_COMMANDS_IDLE_LIMIT_MS),
+	);
 
 	const tool = createTool<unknown, ToolOperationResult[]>({
 		name: "run_commands",
 		description: describe(),
-		inputSchema: zodToJsonSchema(RunCommandsInputSchema),
+		inputSchema: zodToJsonSchema(RunCommandsToolInputSchema),
 		timeoutMs: timeoutMs * 2,
 		retryable: false,
 		maxRetries: 0,
 		execute: async (input, context) => {
+			const fields =
+				input && typeof input === "object" && !Array.isArray(input)
+					? (input as Record<string, unknown>)
+					: undefined;
+			// `input` continues a command an earlier call left running. With
+			// `commands` beside it, the commands win: starting is what was asked.
+			if (
+				fields &&
+				fields.input !== undefined &&
+				fields.commands === undefined
+			) {
+				return [
+					await continueRunningCommand(fields.input, {
+						running,
+						timeoutMs,
+						redact: createSecretRedactor(resolveCredentials()),
+					}),
+				];
+			}
 			const commands = coalesceAdjacentStringHeredocs(
 				normalizeRunCommandsInput(input),
 			);
@@ -812,6 +1141,9 @@ export function createShellTool(
 				telemetry: config.telemetry,
 				credentials: resolveCredentials(),
 				requestedCredentials: readRequestedCredentials(input),
+				running,
+				shell: describedShell ?? resolveShell(),
+				waitSeconds: fields?.wait_seconds,
 			});
 		},
 	});

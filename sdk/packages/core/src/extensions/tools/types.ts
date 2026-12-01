@@ -12,6 +12,7 @@ import type {
 } from "@cline/shared";
 import type { SedFileOutcome } from "./executors/sed";
 import type { QaCredential } from "./qa-credentials";
+import type { CommandInputWriter } from "./running-commands";
 import type {
 	ApplyPatchInput,
 	AwkToolInput,
@@ -123,6 +124,7 @@ export interface SemanticSearchOptions {
 /**
  * Per-call execution options for a shell executor.
  */
+
 export interface ShellExecutionOptions {
 	/**
 	 * Environment for this command and no other.
@@ -157,6 +159,18 @@ export interface ShellExecutionOptions {
  * @param options - Per-call options, currently the command's own environment
  * @returns Command output (stdout)
  */
+/**
+ * The context `run_commands` gives its executor. `commandInput` is offered when
+ * the caller can pass input to the running command (running-commands.ts): an
+ * executor that keeps the command's input open calls it once the process has
+ * started; one that cannot leaves it alone. It rides on the context, not the
+ * per-call options, so an executor that knows nothing of it is called exactly
+ * as before.
+ */
+export type ShellToolContext = AgentToolContext & {
+	commandInput?: (writer: CommandInputWriter) => void;
+};
+
 export type ShellExecutor = (
 	command: string | StructuredCommandInput,
 	cwd: string,

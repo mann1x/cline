@@ -269,16 +269,25 @@ function createFakeTerminalProcess(options: { lines?: string[]; completionDetail
 	// `await terminalManager.getOrCreateTerminal(cwd)` and subsequent
 	// `process.on("line", ...)` registration are guaranteed to run first,
 	// matching the ordering a real terminal process provides.
+	//
+	// The timer starts when executeForeground first listens for lines, not when
+	// the fake is made: run_commands checks a command's syntax before running
+	// it, and a real process prints nothing before it runs.
 	const promise = new Promise<void>((resolve) => {
 		resolvePromise = resolve
-		setTimeout(() => {
-			for (const line of options.lines ?? []) {
-				emitter.emit("line", line)
-			}
-			emitter.emit("completed", options.completionDetails)
-			emitter.emit("continue")
-			resolve()
-		}, 0)
+		const start = (event: string | symbol) => {
+			if (event !== "line") return
+			emitter.off("newListener", start)
+			setTimeout(() => {
+				for (const line of options.lines ?? []) {
+					emitter.emit("line", line)
+				}
+				emitter.emit("completed", options.completionDetails)
+				emitter.emit("continue")
+				resolve()
+			}, 0)
+		}
+		emitter.on("newListener", start)
 	})
 	const fakeProcess = Object.assign(emitter, {
 		then: promise.then.bind(promise),

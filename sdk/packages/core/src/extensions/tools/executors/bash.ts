@@ -29,7 +29,8 @@ import {
 	probeProcessStartTokenAsync,
 } from "../../../runtime/process-start-token";
 import { TimeoutError } from "../helpers";
-import type { ShellExecutor } from "../types";
+import { type CommandInputWriter, keySequence } from "../running-commands";
+import type { ShellExecutor, ShellToolContext } from "../types";
 import {
 	MAX_COMMAND_OUTPUT_CHARS,
 	truncateCommandOutput,
@@ -597,6 +598,12 @@ interface SpawnConfig {
 	withhold?: readonly string[];
 	input?: string;
 	/**
+	 * Given, the command's stdin stays open and this receives a writer for it
+	 * once the process has started (running-commands.ts). Not given, stdin is
+	 * closed after `input`, as it always was.
+	 */
+	onInput?: (writer: CommandInputWriter) => void;
+	/**
 	 * Run when a detached command ends, its answer written into the log: the
 	 * changed-files check ran only at detach, and what the command wrote
 	 * after that was never reported (bash audit m7).
@@ -613,14 +620,19 @@ interface SpawnConfig {
  * was stripped a line earlier -- that is the whole point of asking.
  */
 function buildChildEnv(config: SpawnConfig): NodeJS.ProcessEnv {
+	// A Python program on a pipe holds its prompt in a buffer until it exits,
+	// so a menu it printed never reaches the model that is meant to answer it.
+	const interactive: NodeJS.ProcessEnv = config.onInput
+		? { PYTHONUNBUFFERED: process.env.PYTHONUNBUFFERED ?? "1" }
+		: {};
 	if (!config.withhold || config.withhold.length === 0) {
-		return { ...process.env, ...config.env };
+		return { ...process.env, ...interactive, ...config.env };
 	}
 	const inherited: NodeJS.ProcessEnv = { ...process.env };
 	for (const name of config.withhold) {
 		delete inherited[name];
 	}
-	return { ...inherited, ...config.env };
+	return { ...inherited, ...interactive, ...config.env };
 }
 
 /**
@@ -1405,7 +1417,45 @@ function spawnAndCollect(
 				new Error(`Failed to write command input: ${error.message}`),
 			);
 		});
-		child.stdin?.end(config.input, "utf8");
+		if (!config.onInput) {
+			child.stdin?.end(config.input, "utf8");
+			return;
+		}
+		if (config.input) child.stdin?.write(config.input, "utf8");
+		const writeInput = (text: string) => {
+			const stdin = child.stdin;
+			if (!stdin || stdin.destroyed || stdin.writableEnded) {
+				throw new Error(
+					"its input is closed (it was ended with ctrl-d, or the command has finished)",
+				);
+			}
+			stdin.write(text, "utf8");
+		};
+		config.onInput({
+			write: writeInput,
+			key: async (name) => {
+				if (name === "ctrl-c") {
+					// A pipe carries no Ctrl+C. On POSIX the command runs in its own
+					// process group, so the interrupt reaches everything it started;
+					// Windows has no such signal for a pipe, so the tree is stopped.
+					if (!isWindows && childPid) {
+						try {
+							process.kill(-childPid, "SIGINT");
+							return;
+						} catch {
+							// fall through to stopping it
+						}
+					}
+					await killProcessTree();
+					return;
+				}
+				if (name === "ctrl-d") {
+					child.stdin?.end();
+					return;
+				}
+				writeInput(keySequence(name, "pipe"));
+			},
+		});
 	});
 }
 
@@ -1487,11 +1537,18 @@ export function createShellExecutor(
 		// caller saying "this command, and only this one, needs these". Both are
 		// merged over `process.env` at spawn, so the child is the only place
 		// either exists.
+		const stdinPlan = stdinFreeInvocation(
+			invocation,
+			(context as ShellToolContext).commandInput,
+		);
+		const callEnv = callOptions?.env ? { ...env, ...callOptions.env } : env;
 		const baseSpec = {
 			executable: invocation.executable,
-			args: invocation.args,
+			args: stdinPlan.args ?? invocation.args,
 			cwd,
-			env: callOptions?.env ? { ...env, ...callOptions.env } : env,
+			env: stdinPlan.scriptEnv
+				? { ...callEnv, ...stdinPlan.scriptEnv }
+				: callEnv,
 		};
 		// A delegated agent roots the whole command tree at the sandbox launcher,
 		// so the command and everything it spawns reads and writes the overlay.
@@ -1519,7 +1576,8 @@ export function createShellExecutor(
 					cwd: spec.cwd,
 					env: spec.env,
 					withhold: callOptions?.withhold,
-					input: invocation.input,
+					input: stdinPlan.input,
+					onInput: stdinPlan.onInput,
 					// Other commands have run since the detach, so whose write it
 					// was is said as unknown.
 					afterDetachedExit: async () => {
@@ -1587,6 +1645,48 @@ export function createShellExecutor(
 		}
 		return `${output}${note}`;
 	};
+}
+
+/** Windows caps one environment variable at 32767 characters. */
+const MAX_ENV_SCRIPT_CHARS = 30_000;
+const STDIN_SCRIPT_READ = "$c=[Console]::In.ReadToEnd();";
+const ENV_SCRIPT_READ =
+	"$c=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:CLINE_RUN_SCRIPT));Remove-Item Env:CLINE_RUN_SCRIPT;";
+
+/**
+ * The PowerShell bootstrap reads the script from stdin, which leaves no input
+ * for the program it runs. When the caller can send input, the script goes in
+ * an environment variable instead, stdin stays the program's, and
+ * `-NonInteractive` is dropped so `Read-Host` and confirmations can be
+ * answered. A script too long for one variable keeps the old path, without
+ * input.
+ */
+function stdinFreeInvocation(
+	invocation: { executable: string; args: string[]; input?: string },
+	onInput: ((writer: CommandInputWriter) => void) | undefined,
+): {
+	input?: string;
+	onInput?: (writer: CommandInputWriter) => void;
+	args?: string[];
+	scriptEnv?: Record<string, string>;
+} {
+	if (!onInput) return { input: invocation.input };
+	if (invocation.input === undefined) return { onInput };
+	const bootstrapIndex = invocation.args.findIndex((arg) =>
+		arg.includes(STDIN_SCRIPT_READ),
+	);
+	const encoded = Buffer.from(invocation.input, "utf8").toString("base64");
+	if (bootstrapIndex < 0 || encoded.length > MAX_ENV_SCRIPT_CHARS) {
+		return { input: invocation.input };
+	}
+	const args = invocation.args
+		.filter((arg) => arg !== "-NonInteractive")
+		.map((arg) =>
+			arg.includes(STDIN_SCRIPT_READ)
+				? arg.replace(STDIN_SCRIPT_READ, ENV_SCRIPT_READ)
+				: arg,
+		);
+	return { onInput, args, scriptEnv: { CLINE_RUN_SCRIPT: encoded } };
 }
 
 /** Shells that take `-o pipefail` before `-c`. */

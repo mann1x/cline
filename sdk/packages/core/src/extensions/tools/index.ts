@@ -140,6 +140,7 @@ export {
 	ReadFilesInputSchema,
 	type RunCommandsInput,
 	RunCommandsInputSchema,
+	RunCommandsToolInputSchema,
 	type SearchCodebaseInput,
 	SearchCodebaseInputSchema,
 	SedInputSchema,

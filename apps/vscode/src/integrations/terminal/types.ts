@@ -54,6 +54,8 @@ export interface TerminalCompletionDetails {
 
 export interface TerminalProcessEvents {
 	line: [line: string]
+	/** Raw output as it arrives, partial lines included (running-commands.ts). */
+	chunk: [text: string]
 	continue: []
 	completed: [details?: TerminalCompletionDetails]
 	error: [error: Error]

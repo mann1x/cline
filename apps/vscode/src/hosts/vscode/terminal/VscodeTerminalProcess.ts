@@ -660,6 +660,9 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 
 	// Inspired by https://github.com/sindresorhus/execa/blob/main/lib/transform/split.js
 	private emitIfEol(chunk: string) {
+		// Raw text as it arrives, for a reader that cannot wait for a newline:
+		// a prompt such as "Choose: " never ends its line (running-commands.ts).
+		this.emit("chunk", chunk)
 		this.buffer += chunk
 		let lineEndIndex: number
 		while ((lineEndIndex = this.buffer.indexOf("\n")) !== -1) {

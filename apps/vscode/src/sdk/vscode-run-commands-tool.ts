@@ -226,6 +226,55 @@ function formatDetachedResult(logFilePath: string, output: string, reason: Detac
 type PreStartControl = "detach" | "abort"
 
 /** Exported for direct unit testing of the CommandExitError/terminalClosed mapping. */
+/**
+ * What core's run_commands offers a foreground command (running-commands.ts):
+ * its output as it arrives, and a way to send it input once it is running.
+ * Structural, so the extension does not depend on core's types for it.
+ */
+export interface ForegroundCommandIo {
+	onChunk?: (text: string) => void
+	commandInput?: (writer: TerminalInputWriter) => void
+}
+
+interface TerminalInputWriter {
+	write(text: string): void
+	key(name: string): void | Promise<void>
+}
+
+/** A terminal is a real console: keys go in as the bytes a keyboard sends. */
+const TERMINAL_KEYS: Record<string, string> = {
+	enter: "\r",
+	tab: "\t",
+	escape: "\u001b",
+	up: "\u001b[A",
+	down: "\u001b[B",
+	right: "\u001b[C",
+	left: "\u001b[D",
+	backspace: "\u007f",
+	space: " ",
+	"ctrl-d": "\u0004",
+}
+
+function terminalInputWriter(
+	terminalManager: VscodeTerminalManager,
+	terminalInfo: Parameters<VscodeTerminalManager["sendInterrupt"]>[0],
+): TerminalInputWriter {
+	return {
+		write: (text) => terminalInfo.terminal.sendText(text, false),
+		key: (name) => {
+			if (name === "ctrl-c") {
+				terminalManager.sendInterrupt(terminalInfo)
+				return
+			}
+			const sequence = TERMINAL_KEYS[name]
+			if (sequence === undefined) {
+				throw new Error(`no terminal sequence for "${name}"`)
+			}
+			terminalInfo.terminal.sendText(sequence, false)
+		},
+	}
+}
+
 export async function executeForeground(
 	command: ShellCommand,
 	cwd: string,
@@ -234,6 +283,7 @@ export async function executeForeground(
 	abortSignal?: AbortSignal,
 	foregroundCommands?: SdkForegroundCommandCoordinator,
 	terminalProfileId?: string,
+	io?: ForegroundCommandIo,
 ): Promise<string> {
 	const terminalCommand = formatCommandForTerminal(command)
 
@@ -362,6 +412,10 @@ export async function executeForeground(
 		const { terminalInfo } = firstOutcome
 
 		const process = terminalManager.runCommand(terminalInfo, terminalCommand)
+		if (io?.onChunk) {
+			process.on("chunk", io.onChunk)
+		}
+		io?.commandInput?.(terminalInputWriter(terminalManager, terminalInfo))
 		const outputLines: string[] = []
 		let droppedLines = 0
 
@@ -629,6 +683,12 @@ function createVscodeShellExecutor(options: VscodeRunCommandsToolOptions, state:
 				context.signal,
 				options.foregroundCommands,
 				profileId,
+				{
+					onChunk: context.emitUpdate
+						? (text: string) => context.emitUpdate?.({ stream: "stdout", chunk: text })
+						: undefined,
+					commandInput: (context as { commandInput?: ForegroundCommandIo["commandInput"] }).commandInput,
+				},
 			)
 		} catch (error) {
 			// Every Cerebriline terminal is busy and the "Maximum terminals"

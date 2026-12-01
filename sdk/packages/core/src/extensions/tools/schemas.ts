@@ -585,6 +585,56 @@ export const RunCommandsInputSchema = z.object({
 		),
 });
 
+/**
+ * What the model is shown: the parsing schema plus the forms that continue a
+ * running command (running-commands.ts). Parsing still goes through
+ * RunCommandsInputSchema, whose `commands` stays required, so an empty call
+ * is refused as before.
+ */
+export const RunCommandsToolInputSchema = RunCommandsInputSchema.extend({
+	commands: z
+		.array(CommandInputSchema)
+		.optional()
+		.describe(
+			'Array of complete shell command strings to execute. Leave out when sending "input".',
+		),
+	wait_seconds: z
+		.number()
+		.optional()
+		.describe(
+			"Longest wait before the call returns what the commands printed so far (default 30). A command still running then keeps running.",
+		),
+	input: z
+		.object({
+			id: z
+				.string()
+				.describe("The id a result gave a running command, such as cmd-1."),
+			text: z
+				.string()
+				.optional()
+				.describe(
+					'Text to type, as given; no Enter is added. Add the key "enter" to submit it.',
+				),
+			keys: z
+				.array(z.string())
+				.optional()
+				.describe(
+					"Keys to press after the text: enter, tab, escape, up, down, left, right, backspace, space, ctrl-c, ctrl-d.",
+				),
+			wait_seconds: z
+				.number()
+				.optional()
+				.describe(
+					"Longest wait for its output (default 10 after input, 30 for a plain read).",
+				),
+			stop: z.boolean().optional().describe("End the command."),
+		})
+		.optional()
+		.describe(
+			'Continue a command a result reported as still running, instead of "commands": read more output, send it text and keys, or stop it.',
+		),
+});
+
 const StructuredCommandsInputSchema = z.object({
 	commands: z.array(StructuredCommandEntrySchema),
 });

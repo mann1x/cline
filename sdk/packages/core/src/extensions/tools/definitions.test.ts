@@ -1257,7 +1257,9 @@ describe("default run_commands tool", () => {
 			},
 		);
 
-		expect(execute).toHaveBeenCalledTimes(2);
+		// Each runs on its own; the second is Python, which bash cannot parse,
+		// so the syntax check returns it unrun with the parser's reason.
+		expect(execute).toHaveBeenCalledTimes(1);
 		expect(result).toEqual([
 			expect.objectContaining({
 				query: "python3 << 'PYEOF'",
@@ -1265,7 +1267,10 @@ describe("default run_commands tool", () => {
 			}),
 			expect.objectContaining({
 				query: "print('ok')",
-				result: "ran:print('ok')",
+				success: false,
+				error: expect.stringContaining(
+					"Not run: The shell cannot parse this command",
+				),
 			}),
 		]);
 	});
