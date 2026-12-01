@@ -459,28 +459,56 @@ export async function executeForeground(
 				// foreground process, so send Ctrl+C (SIGINT) before detaching our
 				// listeners; continue() alone would leave the command running in the
 				// user's terminal after cancellation.
-				try {
-					terminalManager.sendInterrupt(terminalInfo)
-				} catch (error) {
-					Logger.warn(
-						`[VscodeRunCommands] Failed to interrupt command on cancellation: ${
-							error instanceof Error ? error.message : String(error)
-						}`,
-					)
-				}
+				//
 				// A program that ignores Ctrl+C would keep the terminal busy with
 				// nothing tracking it; if it has not ended shortly, close the
-				// terminal, which ends it.
+				// terminal, which ends it. The command is reported ended only then:
+				// releasing it at once said "the command has ended" while it still
+				// ran (oracle run, 2026-12-01: the first Ctrl+C was lost, the
+				// program saw only end of input and slept on).
 				let ended = false
-				process.once("completed", () => {
+				let again: ReturnType<typeof setTimeout> | undefined
+				let close: ReturnType<typeof setTimeout> | undefined
+				const release = () => {
+					if (ended) return
 					ended = true
-				})
-				setTimeout(() => {
-					if (!ended) {
-						terminalManager.closeStoppedTerminal(terminalInfo)
+					clearTimeout(again)
+					clearTimeout(close)
+					process.continue()
+				}
+				// Listening before the Ctrl+C: a program can end on it at once.
+				process.once("completed", release)
+				const interrupt = () => {
+					try {
+						terminalManager.sendInterrupt(terminalInfo)
+					} catch (error) {
+						Logger.warn(
+							`[VscodeRunCommands] Failed to interrupt command on cancellation: ${
+								error instanceof Error ? error.message : String(error)
+							}`,
+						)
 					}
-				}, STOP_GRACE_MS).unref?.()
-				process.continue()
+				}
+				interrupt()
+				if (ended) return
+				// The Windows console can drop a Ctrl+C that arrives with other
+				// input; one more halfway through the grace.
+				again = setTimeout(() => {
+					if (!ended) interrupt()
+				}, STOP_GRACE_MS / 2)
+				close = setTimeout(() => {
+					if (ended) return
+					try {
+						terminalManager.closeStoppedTerminal(terminalInfo)
+					} catch (error) {
+						Logger.warn(
+							`[VscodeRunCommands] Failed to close a stopped terminal: ${error instanceof Error ? error.message : String(error)}`,
+						)
+					}
+					release()
+				}, STOP_GRACE_MS)
+				again.unref?.()
+				close.unref?.()
 			}
 
 			applyDetach = (reason) => {

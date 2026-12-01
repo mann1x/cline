@@ -598,7 +598,10 @@ describe("executeForeground", () => {
 
 	it("interrupts the running command in the terminal when the task is aborted", async () => {
 		const { process, emitLine } = createControllableTerminalProcess()
-		const sendInterrupt = vi.fn()
+		// The program ends on Ctrl+C, as a real one does.
+		const sendInterrupt = vi.fn(() => {
+			process.emit("completed")
+		})
 		const terminalManager = {
 			getOrCreateTerminal: async () => ({ terminal: { show: () => {} } }) as never,
 			runCommand: () => process,

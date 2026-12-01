@@ -298,6 +298,47 @@ describe("output a terminal would colour", () => {
 		const none = running.start("plain", new AbortController());
 		running.append(none, "nothing to strip\n");
 		expect(running.takeUnread(none)).not.toContain(ESCAPES_REMOVED_NOTE);
+
+		// The Windows console's own cursor, title and reset codes are not colour.
+		const console = running.start("console", new AbortController());
+		running.append(
+			console,
+			"PASS quick\n",
+			"\u001b[?25l\u001b]0;python\u0007\u001b[2;1HPASS quick\u001b[m\u001b[?25h\n",
+		);
+		expect(running.takeUnread(console)).not.toContain(ESCAPES_REMOVED_NOTE);
+	});
+
+	it("waits a moment for an exit only when the wait ends close behind a line", async () => {
+		const running = new RunningCommands(60_000);
+		const quiet = running.start("quiet", new AbortController());
+		running.append(quiet, "working\n");
+		const started = Date.now();
+		// A long quiet wait is not stretched by the exit grace.
+		expect(
+			await running.wait(quiet, {
+				maxMs: 10_000,
+				quietMs: 400,
+				minMs: 0,
+				exitGraceMs: 150,
+			}),
+		).toBe("quiet");
+		expect(Date.now() - started).toBeLessThan(700);
+		// A short one is, and an exit within it reads as finished.
+		const keys = running.start("keys", new AbortController());
+		running.append(keys, "all keys done\n");
+		setTimeout(
+			() => running.finish(keys, { query: "keys", result: "", success: true }),
+			250,
+		);
+		expect(
+			await running.wait(keys, {
+				maxMs: 10_000,
+				quietMs: 200,
+				minMs: 0,
+				exitGraceMs: 400,
+			}),
+		).toBe("done");
 	});
 
 	it("says why a call came back, and names the list when several commands run", () => {

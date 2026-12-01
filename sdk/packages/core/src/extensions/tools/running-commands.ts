@@ -169,6 +169,9 @@ export interface WaitPolicy {
 	exitGraceMs?: number;
 }
 
+/** A colour or style code (SGR) that is not a bare reset. */
+const COLOUR_CODE = new RegExp(`${String.fromCharCode(27)}\\[(?!0*m)[0-9;:]*m`);
+
 /** The line a result carries when escape sequences were taken out of it. */
 export const ESCAPES_REMOVED_NOTE =
 	'[Colour and cursor codes were removed from this output; "colors": true shows them.]';
@@ -222,7 +225,10 @@ export class RunningCommands {
 	append(command: RunningCommand, chunk: string, raw: string = chunk): void {
 		const text = chunk.replace(ANSI_PATTERN, "");
 		if (raw && raw !== text) {
-			command.escapesRemoved ||= ANSI_PATTERN.test(raw);
+			// Colour only: the Windows console adds cursor and title sequences of
+			// its own to everything, and a notice on every result is noise
+			// (oracle run, 2026-12-01). A reset alone is no colour either.
+			command.escapesRemoved ||= COLOUR_CODE.test(raw);
 			ANSI_PATTERN.lastIndex = 0;
 		}
 		if (raw) {
@@ -340,10 +346,18 @@ export class RunningCommands {
 				// Output that stopped on a finished line is often the program's
 				// last: give it a moment to exit, so the result says "finished"
 				// rather than "still running" (oracle run, 2026-12-01: "all keys
-				// done. CODE: ..." then "[Still running ...]"). A prompt left on
+				// done. CODE: ..." then "[Still running ...]"). Only for a short
+				// quiet wait, the one after input: a long silence already gave it
+				// the time (the quiet test came back 1.5 s late). A prompt left on
 				// its own line returns at once.
 				const grace = policy.exitGraceMs ?? 0;
-				if (grace <= 0 || !command.endsWithNewline) return "quiet";
+				if (
+					grace <= 0 ||
+					policy.quietMs >= grace * 2 ||
+					!command.endsWithNewline
+				) {
+					return "quiet";
+				}
 				if (graceUntil === undefined || graceFrom !== command.lastOutputAt) {
 					graceUntil = now + grace;
 					graceFrom = command.lastOutputAt;
