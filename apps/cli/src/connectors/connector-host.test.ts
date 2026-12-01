@@ -11,6 +11,7 @@ import {
 	escapeCardText,
 	handleConnectorAnswerAction,
 	handleConnectorApprovalAction,
+	handleConnectorNewCardAction,
 	handleConnectorUserTurn,
 	maybeHandleConnectorApprovalReply,
 	maybeHandleConnectorQuestionReply,
@@ -30,6 +31,7 @@ import {
 	connectorAnswerValue,
 } from "./connector-questions";
 import { authorizeConnectorEvent, dispatchConnectorHook } from "./hooks";
+import { NEW_CARD_START_TOKEN } from "./new-card";
 
 const authorizeConnectorEventMock = vi.mocked(authorizeConnectorEvent);
 const dispatchConnectorHookMock = vi.mocked(dispatchConnectorHook);
@@ -454,7 +456,7 @@ describe("handleConnectorUserTurn", () => {
 
 		await handleConnectorUserTurn({
 			thread: thread as never,
-			text: "/new",
+			text: "/clear",
 			addressedToBot: true,
 			client: runtime.client as never,
 			pendingApprovals: new Map(),
@@ -500,7 +502,7 @@ describe("handleConnectorUserTurn", () => {
 
 		await handleConnectorUserTurn({
 			thread: thread as never,
-			text: "/new@ClineAdapterBot",
+			text: "/clear@ClineAdapterBot",
 			client: runtime.client as never,
 			pendingApprovals: new Map(),
 			baseStartRequest: baseStartRequest() as never,
@@ -595,7 +597,7 @@ describe("handleConnectorUserTurn", () => {
 
 		await handleConnectorUserTurn({
 			thread: thread as never,
-			text: "/new",
+			text: "/clear",
 			client: runtime.client as never,
 			pendingApprovals: new Map(),
 			baseStartRequest: baseStartRequest() as never,
@@ -2489,5 +2491,182 @@ describe("questions (ask_question)", () => {
 		expect(posts).toEqual([
 			{ raw: "You are not authorized to answer this approval." },
 		]);
+	});
+});
+
+describe("the /new card", () => {
+	const tempDirs: string[] = [];
+	afterEach(() => {
+		for (const dir of tempDirs.splice(0)) {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	function setup(extraClient: Record<string, unknown> = {}) {
+		const dir = mkdtempSync(join(tmpdir(), "connector-new-card-"));
+		tempDirs.push(dir);
+		const bindingsPath = join(dir, "threads.json");
+		const { thread, posts, getState } = createThread(
+			{
+				sessionId: "session-1",
+				enableTools: false,
+				autoApproveTools: false,
+				cwd: dir,
+				workspaceRoot: dir,
+				participantKey: "discord:user:owner",
+				participantLabel: "owner",
+			},
+			true,
+		);
+		const runtime = createRuntimeClient("the reply");
+		const client = {
+			...runtime.client,
+			listClients: vi.fn(async () => []),
+			...extraClient,
+		};
+		const turn = (text: string) =>
+			handleConnectorUserTurn({
+				thread: thread as never,
+				text,
+				addressedToBot: true,
+				client: client as never,
+				pendingApprovals: new Map(),
+				baseStartRequest: baseStartRequest({
+					cwd: dir,
+					workspaceRoot: dir,
+				}) as never,
+				explicitSystemPrompt: undefined,
+				clientId: "client-1",
+				logger: {
+					core: { debug: vi.fn(), log: vi.fn(), error: vi.fn() },
+				} as never,
+				transport: "discord",
+				botUserName: "ClineAdapterBot",
+				ownerParticipantKeys: ["discord:user:owner"],
+				requestStop: vi.fn(),
+				bindingsPath,
+				systemRules: "rules",
+				errorLabel: "Discord",
+				getSessionMetadata: () => ({}),
+				reusedLogMessage: "reused",
+				listProfiles: () => ["fast", "deep"],
+				startRequestForProfile: async () => baseStartRequest() as never,
+			});
+		const press = (value: string) =>
+			handleConnectorNewCardAction({
+				thread: thread as never,
+				value,
+				authorized: true,
+				transport: "discord",
+				start: () => turn(`/new ${NEW_CARD_START_TOKEN}`),
+			});
+		const cardId = () => {
+			const card = posts.find(
+				(post) =>
+					post &&
+					typeof post === "object" &&
+					(post as { type?: string }).type === "card",
+			);
+			const match = /"value":"([0-9a-z]+):/.exec(JSON.stringify(card));
+			return match?.[1] ?? "";
+		};
+		return { thread, posts, getState, runtime, client, turn, press, cardId };
+	}
+
+	it("starts at once with the remembered choices when /new carries a message", async () => {
+		const h = setup();
+		await h.turn("/new hello there");
+		expect(h.runtime.sendRuntimeSession).toHaveBeenCalled();
+		const sent = JSON.stringify(h.runtime.sendRuntimeSession.mock.calls.at(-1));
+		expect(sent).toContain("hello there");
+		expect(h.posts.map(messageText).join("\n")).toContain("Started:");
+		expect((h.getState() as Record<string, unknown>).newDefaults).toEqual({
+			where: { kind: "hub" },
+			tools: "off",
+		});
+	});
+
+	it("opens a card, takes the choices pressed, and sets the chat up on Start", async () => {
+		const h = setup();
+		await h.turn("/new");
+		const id = h.cardId();
+		expect(id).not.toBe("");
+		await h.press(`${id}:v:tools`);
+		await h.press(`${id}:t:auto`);
+		await h.press(`${id}:v:profile`);
+		await h.press(`${id}:p:2`);
+		await h.press(`${id}:start`);
+		const state = h.getState();
+		expect(state).toEqual(
+			expect.objectContaining({
+				enableTools: true,
+				autoApproveTools: true,
+				profile: "deep",
+				newDefaults: { where: { kind: "hub" }, profile: "deep", tools: "auto" },
+			}),
+		);
+		expect(state.sessionId).toBeUndefined();
+		expect(messageText(h.posts.at(-1))).toContain("New conversation ready");
+		// The card is spent: a later press on it is refused.
+		await h.press(`${id}:start`);
+		expect(messageText(h.posts.at(-1))).toContain(
+			"That card is no longer open",
+		);
+	});
+
+	it("puts the next message in a new conversation in the chosen VS Code window", async () => {
+		const requestCapability = vi.fn(
+			async (request: { payload?: Record<string, unknown> }) => {
+				switch (request.payload?.action) {
+					case "start":
+						return { sessionId: "s9", turnId: "turn-1" };
+					case "attach":
+						return { result: { text: "Hello from the window" } };
+					default:
+						return await new Promise<Record<string, unknown>>(() => {});
+				}
+			},
+		);
+		const h = setup({
+			listClients: vi.fn(async () => [
+				{
+					clientId: "w1",
+					clientType: "cerebriline-vscode",
+					displayName: "VSCodium · repo",
+					capabilities: [{ name: "session.host" }],
+					metadata: { hostedSessions: [] },
+				},
+			]),
+			requestCapability,
+		});
+		await h.turn("/new");
+		const id = h.cardId();
+		await h.press(`${id}:v:where`);
+		await h.press(`${id}:w:1`);
+		await h.press(`${id}:start`);
+		expect((h.getState() as Record<string, unknown>).pendingWindow).toBe(
+			"VSCodium · repo",
+		);
+		await h.turn("build it");
+		expect(requestCapability.mock.calls[0]?.[0]).toEqual(
+			expect.objectContaining({
+				targetClientId: "w1",
+				payload: expect.objectContaining({
+					action: "start",
+					fresh: true,
+					prompt: "build it",
+				}),
+			}),
+		);
+		expect(h.getState()).toEqual(
+			expect.objectContaining({
+				sessionId: "s9",
+				hostedBy: "vscode",
+				pendingWindow: undefined,
+			}),
+		);
+		expect(
+			requestCapability.mock.calls.map((call) => call[0].payload?.action),
+		).toContain("attach");
 	});
 });

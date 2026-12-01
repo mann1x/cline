@@ -31,8 +31,10 @@ import {
 	type ActiveConnectorTurn,
 	CONNECTOR_APPROVE_ACTION,
 	CONNECTOR_DENY_ACTION,
+	CONNECTOR_NEW_ACTION,
 	handleConnectorAnswerAction,
 	handleConnectorApprovalAction,
+	handleConnectorNewCardAction,
 	handleConnectorUserTurn,
 	maybeHandleConnectorApprovalReply,
 	maybeHandleConnectorQuestionReply,
@@ -44,6 +46,7 @@ import {
 	type PendingConnectorQuestion,
 } from "../connector-questions";
 import { dispatchConnectorHook } from "../hooks";
+import { NEW_CARD_START_TOKEN } from "../new-card";
 import {
 	type PendingConnectorApproval,
 	truncateConnectorText,
@@ -1717,6 +1720,25 @@ class DiscordConnector extends ConnectorBase<
 				});
 			},
 		);
+
+		// The /new card's buttons.
+		bot.onAction(CONNECTOR_NEW_ACTION, async (event) => {
+			const thread = event.thread as Thread<DiscordThreadState> | null;
+			if (!thread) {
+				return;
+			}
+			await handleConnectorNewCardAction({
+				thread,
+				value: event.value,
+				authorized: await isAuthorizedActor(thread, event.user.userId),
+				transport: "discord",
+				start: () =>
+					handleTurn(thread, `/new ${NEW_CARD_START_TOKEN}`, {
+						isDirectMention: true,
+						isSlashCommand: true,
+					}),
+			});
+		});
 
 		// An option button of a question (ask_question).
 		bot.onAction(CONNECTOR_ANSWER_ACTION, async (event) => {

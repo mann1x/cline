@@ -58,6 +58,11 @@ export type ChatCommandContext = {
 	useSession?: (reference: string) => Promise<string> | string;
 	/** The bound conversation: model, profile, approvals, folder, state. */
 	status?: () => Promise<string> | string;
+	/**
+	 * `/new` with these arguments, when the chat handles it itself (its card,
+	 * or a message to start with). False leaves it to the plain command.
+	 */
+	newConversation?: (args: string) => Promise<boolean> | boolean;
 
 	fork?: () =>
 		| Promise<ForkSessionResult | undefined>
@@ -305,8 +310,9 @@ export const CONNECTOR_MENU_COMMANDS: ReadonlyArray<{
 	},
 	{
 		command: "new",
-		usage: "[folder]",
-		description: "Start a fresh conversation (in a folder)",
+		usage: "[message|folder]",
+		description:
+			"New conversation: choose where and how, or start with a message",
 	},
 	{
 		command: "status",
@@ -427,8 +433,11 @@ function createDefaultChatCommandHost(): ChatCommandHost {
 		.register("command", {
 			names: ["/clear", "/new"],
 			isAvailable: (context) => typeof context.reset === "function",
-			run: async ({ trimmed, state }, context) => {
+			run: async ({ trimmed, state, command }, context) => {
 				const path = trimmed.replace(/^\S+\s*/, "").trim();
+				if (command === "/new" && (await context.newConversation?.(path))) {
+					return;
+				}
 				if (path) {
 					// A conversation in another folder, hosted by the hub: no VS
 					// Code window needed. The folder change ends the old binding.

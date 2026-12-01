@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { basename, isAbsolute, resolve } from "node:path";
 import type {
 	ChatRunTurnRequest,
 	ChatStartSessionRequest,
@@ -31,6 +31,19 @@ import {
 	type PendingConnectorQuestion,
 } from "./connector-questions";
 import { authorizeConnectorEvent, dispatchConnectorHook } from "./hooks";
+import {
+	attachNewCardMessage,
+	CONNECTOR_NEW_ACTION,
+	createNewCardDraft,
+	currentNewCard,
+	describeNewChoices,
+	NEW_CARD_START_TOKEN,
+	type NewChoices,
+	pressNewCard,
+	renderNewCard,
+	takeNewCardDraft,
+	toolsOf,
+} from "./new-card";
 import {
 	createConnectorRuntimeTurnStream,
 	formatConnectorApprovalPrompt,
@@ -70,8 +83,10 @@ import {
 	attachWindowTurn,
 	findWindowHost,
 	listWindowSessions,
+	listWindows,
 	mergeListedSessions,
 	sendToWindow,
+	startInWindow,
 	WINDOW_CLOSED_TEXT,
 	WINDOW_MOVED_TEXT,
 	watchWindow,
@@ -519,7 +534,9 @@ export async function handleConnectorUserTurn<
 	if (!resolvedInput) {
 		return;
 	}
-	const runtimeInput = input.runtimeText?.trim() || resolvedInput;
+	let runtimeInput = input.runtimeText?.trim() || resolvedInput;
+	/** Set by `/new <message>`: after the command, the turn runs with it. */
+	let commandPrompt: string | undefined;
 
 	const initialState = await loadThreadState(
 		input.thread,
@@ -999,6 +1016,143 @@ export async function handleConnectorUserTurn<
 			...(input.listProfiles && input.startRequestForProfile
 				? { listProfiles: input.listProfiles }
 				: {}),
+			async newConversation(args: string): Promise<boolean> {
+				const current = await loadThreadState(
+					input.thread,
+					input.bindingsPath,
+					input.baseStartRequest,
+				);
+				const state = await this.getState();
+				const hubFolder = state.cwd;
+				const defaults: NewChoices = current.newDefaults ?? {
+					where: { kind: "hub" },
+					...(state.profile ? { profile: state.profile } : {}),
+					tools: toolsOf(state),
+				};
+				const start = async (
+					choices: NewChoices,
+					prompt: string | undefined,
+					card: { message?: { edit(message: unknown): Promise<unknown> } },
+				) => {
+					const said = (text: string) =>
+						card.message
+							? settleCardMessage(
+									card.message as SentMessage,
+									input.transport,
+									text,
+								)
+							: postConnectorText(input.thread, input.transport, text);
+					if (choices.where.kind === "window") {
+						const label = choices.where.label;
+						const open = (await listWindows(input.client)).some(
+							(entry) => entry.label === label,
+						);
+						if (!open) {
+							await said(
+								`${label} is not open any more (or Cerebriline's hub link there is down). /new picks another place.`,
+							);
+							return;
+						}
+						await this.reset?.();
+						const fresh = await loadThreadState(
+							input.thread,
+							input.bindingsPath,
+							input.baseStartRequest,
+						);
+						await persistMergedThreadState(
+							input.thread,
+							input.bindingsPath,
+							{
+								...fresh,
+								sessionId: undefined,
+								hostedBy: undefined,
+								pendingWindow: label,
+								newDefaults: choices,
+							} as TState,
+							input.errorLabel,
+						);
+						await said(
+							prompt
+								? `Starting a new conversation in ${label}.`
+								: `New conversation in ${label}: your next message starts it there, in its panel.`,
+						);
+						commandPrompt = prompt;
+						return;
+					}
+					await this.setState({
+						...state,
+						profile: choices.profile,
+						enableTools: choices.tools !== "off",
+						autoApproveTools: choices.tools === "auto",
+					});
+					await this.reset?.();
+					const fresh = await loadThreadState(
+						input.thread,
+						input.bindingsPath,
+						input.baseStartRequest,
+					);
+					await persistMergedThreadState(
+						input.thread,
+						input.bindingsPath,
+						{
+							...fresh,
+							hostedBy: undefined,
+							pendingWindow: undefined,
+							newDefaults: choices,
+						} as TState,
+						input.errorLabel,
+					);
+					await said(
+						`${prompt ? "Started" : "New conversation ready"}:\n${describeNewChoices(choices, hubFolder)}${prompt ? "" : "\nYour next message begins it."}`,
+					);
+					commandPrompt = prompt;
+				};
+				if (args === NEW_CARD_START_TOKEN) {
+					const draft = takeNewCardDraft(input.thread.id);
+					if (!draft) {
+						await postConnectorText(
+							input.thread,
+							input.transport,
+							"That card is no longer open. /new opens a new one.",
+						);
+						return true;
+					}
+					await start(draft.choices, undefined, draft);
+					return true;
+				}
+				if (args) {
+					// A folder keeps the plain command's meaning: a conversation there.
+					const looksLikePath =
+						!/\s/.test(args) &&
+						(/[\\/]/.test(args) || /^[.~]/.test(args) || isAbsolute(args));
+					const isDirectory = (() => {
+						try {
+							return statSync(resolve(hubFolder, args)).isDirectory();
+						} catch {
+							return false;
+						}
+					})();
+					if (isDirectory || looksLikePath) {
+						return false;
+					}
+					await start(defaults, args, {});
+					return true;
+				}
+				if (!NEW_CARD_TRANSPORTS.has(input.transport)) {
+					return false;
+				}
+				const draft = createNewCardDraft(input.thread.id, {
+					choices: defaults,
+					windows: (await listWindows(input.client)).map(
+						(entry) => entry.label,
+					),
+					profiles: input.listProfiles ? await input.listProfiles() : [],
+					hubFolder,
+				});
+				const message = await input.thread.post(renderNewCard(draft) as never);
+				if (message) attachNewCardMessage(input.thread.id, message);
+				return true;
+			},
 			describe: async () => {
 				const current = await loadThreadState(
 					input.thread,
@@ -1270,7 +1424,11 @@ export async function handleConnectorUserTurn<
 			},
 		})
 	) {
-		return;
+		if (commandPrompt === undefined) {
+			return;
+		}
+		// `/new <message>`: the conversation is set up; the message starts it.
+		runtimeInput = commandPrompt;
 	}
 
 	const currentState = await loadThreadState(
@@ -1278,6 +1436,16 @@ export async function handleConnectorUserTurn<
 		input.bindingsPath,
 		input.baseStartRequest,
 	);
+	if (currentState.pendingWindow) {
+		await runFreshWindowTurn({
+			input,
+			runtimeInput,
+			turnKey,
+			currentState,
+			label: currentState.pendingWindow,
+		});
+		return;
+	}
 	if (currentState.hostedBy === "vscode" && currentState.sessionId?.trim()) {
 		await runWindowTurn({
 			input,
@@ -1493,6 +1661,106 @@ async function runConnectorRuntimeTurnWithRecovery<
  * which runs it as if typed in its chat. While a turn of it runs, the window
  * queues the message, as its chat does.
  */
+/**
+ * The first message of a conversation the /new card put in a VS Code
+ * window: the window begins it in its panel, the chat is bound to it, and
+ * the turn is reported here as any window turn is.
+ */
+async function runFreshWindowTurn<TState extends ConnectorThreadState>(params: {
+	input: ConnectorUserTurnInput<TState>;
+	runtimeInput: string;
+	turnKey: string;
+	currentState: TState;
+	label: string;
+}): Promise<void> {
+	const { input, runtimeInput, turnKey, currentState, label } = params;
+	const window = (await listWindows(input.client)).find(
+		(entry) => entry.label === label,
+	);
+	const unbind = () =>
+		persistMergedThreadState(
+			input.thread,
+			input.bindingsPath,
+			{ ...currentState, pendingWindow: undefined } as TState,
+			input.errorLabel,
+		);
+	if (!window) {
+		await unbind();
+		await postConnectorText(
+			input.thread,
+			input.transport,
+			`${label} is not open any more. Your message was not sent; /new picks another place.`,
+		);
+		return;
+	}
+	let started: Awaited<ReturnType<typeof startInWindow>>;
+	try {
+		started = await startInWindow(input.client, {
+			sessionId: `new-${currentState.sessionId ?? "conversation"}`,
+			hostClientId: window.clientId,
+			prompt: runtimeInput,
+			requesterClientId: input.clientId,
+			fresh: true,
+		});
+	} catch (error) {
+		await postConnectorText(
+			input.thread,
+			input.transport,
+			`Not started in ${label}: ${error instanceof Error ? error.message : String(error)}`,
+		);
+		return;
+	}
+	const sessionId = started.sessionId;
+	const turnId = started.turnId;
+	if (!sessionId || !turnId) {
+		await postConnectorText(
+			input.thread,
+			input.transport,
+			`Not started in ${label}: the window did not say which conversation it began.`,
+		);
+		return;
+	}
+	const bound = {
+		...currentState,
+		sessionId,
+		hostedBy: "vscode",
+		pendingWindow: undefined,
+	} as TState;
+	await persistMergedThreadState(
+		input.thread,
+		input.bindingsPath,
+		bound,
+		input.errorLabel,
+	);
+	input.logger.core.log(
+		"Connector started a conversation in a VS Code window",
+		{
+			transport: input.transport,
+			threadId: input.thread.id,
+			sessionId,
+			hostClientId: window.clientId,
+		},
+	);
+	followWindowConversation(input, sessionId, turnKey);
+	await runConnectorRuntimeTurn({
+		input,
+		sessionId,
+		request: {
+			config: input.baseStartRequest,
+			prompt: runtimeInput,
+		} as ChatRunTurnRequest,
+		currentState: bound,
+		turnKey,
+		hostClientId: window.clientId,
+		runTurn: () =>
+			attachWindowTurn(input.client, {
+				sessionId,
+				hostClientId: window.clientId,
+				turnId,
+			}),
+	});
+}
+
 async function runWindowTurn<TState extends ConnectorThreadState>(params: {
 	input: ConnectorUserTurnInput<TState>;
 	runtimeInput: string;
@@ -1877,6 +2145,83 @@ async function settleConnectorPrompt<TState extends ConnectorThreadState>(
 		return;
 	}
 	await postConnectorText(thread, transport, outcome);
+}
+
+/** A card made plain text: through the transport's settler, else an edit. */
+async function settleCardMessage(
+	message: SentMessage,
+	transport: string,
+	text: string,
+): Promise<void> {
+	const settle = connectorCardSettlers.get(transport);
+	try {
+		if (settle) {
+			await settle(message, text);
+		} else {
+			await editConnectorText(message, transport, text);
+		}
+	} catch {
+		await message
+			.edit(connectorTextPayload(transport, text))
+			.catch(() => undefined);
+	}
+}
+
+/** The chats where /new opens its card; elsewhere it stays a plain command. */
+const NEW_CARD_TRANSPORTS = new Set(["telegram", "discord"]);
+
+export { CONNECTOR_NEW_ACTION };
+
+/**
+ * A press on the /new card. Start runs `/new` with the card's token through
+ * the chat's own turn path (`start`), so it is set up as a typed command is.
+ */
+export async function handleConnectorNewCardAction<
+	TState extends ConnectorThreadState,
+>(input: {
+	thread: Thread<TState>;
+	value?: string;
+	authorized: boolean;
+	transport: string;
+	start: () => Promise<void>;
+}): Promise<void> {
+	if (!input.authorized) {
+		await postConnectorText(
+			input.thread,
+			input.transport,
+			"You are not authorized to start conversations here.",
+		);
+		return;
+	}
+	const press = pressNewCard(input.thread.id, input.value);
+	switch (press.kind) {
+		case "stale":
+			await postConnectorText(
+				input.thread,
+				input.transport,
+				"That card is no longer open. /new opens a new one.",
+			);
+			return;
+		case "redraw": {
+			const current = currentNewCard(input.thread.id);
+			if (current?.message) {
+				await current.message.edit(current.card).catch(() => undefined);
+			}
+			return;
+		}
+		case "cancel":
+			if (press.message) {
+				await settleCardMessage(
+					press.message as SentMessage,
+					input.transport,
+					"New conversation cancelled.",
+				);
+			}
+			return;
+		case "start":
+			await input.start();
+			return;
+	}
 }
 
 /**

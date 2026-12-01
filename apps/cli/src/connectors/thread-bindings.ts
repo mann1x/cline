@@ -24,6 +24,13 @@ export type ConnectorThreadState = {
 	welcomeSentAt?: string;
 	/** Set when `sessionId` is a conversation open in a VS Code window. */
 	hostedBy?: "vscode";
+	/**
+	 * Set by the /new card: the next message starts a new conversation in
+	 * the VS Code window with this label.
+	 */
+	pendingWindow?: string;
+	/** What this chat's last /new started with, the card's defaults. */
+	newDefaults?: import("./new-card").NewChoices;
 };
 
 export type ConnectorThreadBinding<TState extends ConnectorThreadState> = {

@@ -33,6 +33,34 @@ function windowLabel(client: HubClientRecord): string {
 	return client.displayName?.trim() || "VS Code";
 }
 
+/** The VS Code windows with Cerebriline that can take a conversation, by label. */
+export async function listWindows(
+	client: WindowSessionClient,
+): Promise<Array<{ clientId: string; label: string }>> {
+	let clients: HubClientRecord[];
+	try {
+		clients = await client.listClients();
+	} catch {
+		return [];
+	}
+	const seen = new Set<string>();
+	return clients
+		.filter(
+			(entry) =>
+				entry.clientType === SESSION_HOST_CLIENT_TYPE &&
+				entry.capabilities?.some(
+					(capability) => capability.name === SESSION_HOST_CAPABILITY,
+				) !== false,
+		)
+		.map((entry) => ({ clientId: entry.clientId, label: windowLabel(entry) }))
+		.filter((entry) => {
+			// Two windows on one folder in one app share a label: the first is used.
+			if (seen.has(entry.label)) return false;
+			seen.add(entry.label);
+			return true;
+		});
+}
+
 /** The conversations open in VS Code windows, as `/sessions` lists them. */
 export async function listWindowSessions(
 	client: WindowSessionClient,
