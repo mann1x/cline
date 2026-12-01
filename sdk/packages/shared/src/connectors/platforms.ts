@@ -65,6 +65,12 @@ export interface ConnectorFieldDef {
 	 * the vault. Set only where the connector does (Telegram so far).
 	 */
 	secret?: boolean;
+	/**
+	 * Left empty, a Save keeps the value the saved connection's arguments
+	 * carry (the workspace a CLI-made bot was started in) instead of
+	 * dropping it; the settings list it from there.
+	 */
+	keepWhenEmpty?: boolean;
 }
 
 export type ConnectorFieldCondition = {
@@ -303,11 +309,19 @@ export function mergeConnectorConnectArgs(
 	configuredArgs: string[],
 	options: { replaceSecurityArgs: boolean },
 ): string[] {
+	const configuredFlags = new Set(
+		configuredArgs.filter((arg) => arg.startsWith("-")),
+	);
 	const managedFlags = new Set([
-		...platform.fields.flatMap((field) => [
-			field.flag,
-			...(field.aliases ?? []),
-		]),
+		...platform.fields
+			.filter(
+				(field) =>
+					!field.keepWhenEmpty ||
+					[field.flag, ...(field.aliases ?? [])].some((flag) =>
+						configuredFlags.has(flag),
+					),
+			)
+			.flatMap((field) => [field.flag, ...(field.aliases ?? [])]),
 		...(platform.derivedReconnectFlags ?? []),
 	]);
 	if (options.replaceSecurityArgs) {
@@ -394,6 +408,22 @@ function validateSlackUserId(value: string): string | undefined {
 		: "Slack member ID must start with U or W and contain uppercase letters or digits only";
 }
 
+/**
+ * The folder a bot's agent works in. Left empty, the Messaging tab starts
+ * the bot in the window's first workspace folder (or the home folder); a
+ * bot started without one used to inherit VS Code's own install folder.
+ */
+const WORKSPACE_FIELD: ConnectorFieldDef = {
+	flag: "--cwd",
+	label: "Workspace folder",
+	placeholder: "empty: this window's first folder",
+	keepWhenEmpty: true,
+	help: [
+		"The folder the bot's agent works in: it reads and changes files there",
+		"Empty: this VS Code window's first workspace folder, or your home folder",
+	],
+};
+
 export const CONNECTOR_PLATFORMS: ConnectorPlatformDef[] = [
 	{
 		id: "telegram",
@@ -416,6 +446,7 @@ export const CONNECTOR_PLATFORMS: ConnectorPlatformDef[] = [
 					"It looks like 7123456789:AAHxxx...",
 				],
 			},
+			WORKSPACE_FIELD,
 		],
 		security: {
 			prompt:
@@ -550,6 +581,7 @@ export const CONNECTOR_PLATFORMS: ConnectorPlatformDef[] = [
 					"OAuth2 > URL Generator: scopes bot + applications.commands, then open the URL to add the bot to your server",
 				],
 			},
+			WORKSPACE_FIELD,
 		],
 		security: {
 			prompt:

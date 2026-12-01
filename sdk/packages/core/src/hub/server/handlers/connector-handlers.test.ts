@@ -223,7 +223,8 @@ describe("connector hub handlers", () => {
 				id: "telegram",
 				instanceId: "cline_bot",
 				enabled: true,
-				values: {},
+				// The workspace it runs in shows, so it can be seen and changed.
+				values: { "--cwd": "/work" },
 				security: { enabled: true, values: { userId: "1,2" } },
 				secretsSet: [],
 			}),
@@ -453,9 +454,9 @@ describe("connector hub handlers", () => {
 				"--signing-secret": "stale-signing-secret",
 			},
 		});
+		// An empty base URL (socket mode) is not stored; missing reads the same.
 		expect(readPersistedConnectorValues("slack")).toEqual({
 			"--bot-token": "xoxb-token",
-			"--base-url": "",
 			"--app-token": "xapp-token",
 		});
 

@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process"
+import { homedir } from "node:os"
 import { buildConnectorConnectArgs, CONNECTOR_PLATFORMS, type ConnectorChannelsResponse } from "@cline/shared"
 import { connectorSecretKey, readConnectorSecret, resolveClineDataDir } from "@cline/shared/storage"
 import { String as ProtoString, type StringRequest } from "@shared/proto/cline/common"
+import { HostProvider } from "@/hosts/host-provider"
 import { ExtensionRegistryInfo } from "@/registry"
 import { provisionMessagingCli, systemTarExtract } from "@/services/messaging/messaging-cli"
 import {
@@ -110,18 +112,34 @@ async function startChannel(cli: string, channels: ConnectorChannelsResponse, ch
 		throw new Error(`Save the ${platform?.name ?? channel} settings first.`)
 	}
 	const args = buildConnectorConnectArgs(platform, saved.values ?? {}, saved.security)
+	// Always a workspace: without one the bot took this process's folder,
+	// VS Code's install folder (pandorum, 2026-12-01), and kept it.
+	const firstFolder = await HostProvider.workspace
+		.getWorkspacePaths({})
+		.then((response) => response.paths[0])
+		.catch(() => undefined)
+	const cwd = saved.values?.["--cwd"]?.trim() || firstFolder || homedir()
+	if (!saved.values?.["--cwd"]?.trim()) {
+		args.push("--cwd", cwd)
+	}
 	const env: Record<string, string | undefined> = { ...process.env }
 	for (const field of platform.fields) {
 		if (!field.secret) continue
 		const name = SECRET_ENV[channel]?.[field.flag]
-		const value = readConnectorSecret(channel, connectorSecretKey.field(field.flag))
+		// The settings' copy, or the one a running bot of this channel keeps.
+		const value =
+			readConnectorSecret(channel, connectorSecretKey.field(field.flag)) ??
+			channels.connections
+				?.filter((connection) => connection.id === channel && connection.instanceId)
+				.map((connection) => readConnectorSecret(channel, connectorSecretKey.instance(connection.instanceId ?? "")))
+				.find((found) => found !== undefined)
 		if (!value || !name) {
 			throw new Error(`${field.label} is not set.`)
 		}
 		env[name] = value
 	}
 	return await new Promise((resolve, reject) => {
-		const child = spawn(cli, ["connect", channel, ...args], { env, windowsHide: true })
+		const child = spawn(cli, ["connect", channel, ...args], { cwd, env, windowsHide: true })
 		let output = ""
 		child.stdout.on("data", (chunk) => {
 			output += chunk

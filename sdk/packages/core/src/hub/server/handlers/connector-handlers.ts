@@ -105,6 +105,25 @@ function listConfiguredConnectors(): ConfiguredConnectorRecord[] {
 					([flag]) => !secretFields.some((field) => field.flag === flag),
 				),
 			);
+			const connections = withConnectorStore((store) =>
+				store.listConnections(entry.channel),
+			);
+			// What a Save keeps when such a field is left empty, shown as what
+			// it is: the bot's workspace from its saved arguments.
+			const only = connections.length === 1 ? connections[0] : undefined;
+			const fromConnection: Record<string, string> =
+				only && platform
+					? connectorSettingsFromArgs(platform, only.connectArgs).values
+					: {};
+			for (const field of platform?.fields ?? []) {
+				if (
+					field.keepWhenEmpty &&
+					!values[field.flag]?.trim() &&
+					fromConnection[field.flag]
+				) {
+					values[field.flag] = fromConnection[field.flag] ?? "";
+				}
+			}
 			if (legacy.length > 0) {
 				withConnectorStore((store) =>
 					store.upsertConfig({
@@ -118,9 +137,9 @@ function listConfiguredConnectors(): ConfiguredConnectorRecord[] {
 			}
 			// Set when the vault holds it for the settings, or for a running bot
 			// of this channel (where `cline connect` keeps a token).
-			const instanceIds = withConnectorStore((store) =>
-				store.listConnections(entry.channel),
-			).map((connection) => connection.instanceId);
+			const instanceIds = connections.map(
+				(connection) => connection.instanceId,
+			);
 			const secretsSet = secretFields
 				.filter(
 					(field) =>
@@ -285,9 +304,11 @@ function configureConnector(payload: unknown): ConnectorChannelsResponse {
 		values[field.flag] = kept ?? "";
 	}
 	const fieldValues = buildActiveConnectorFieldValues(platform, values);
+	// Empty and missing mean the same; only what was given is kept.
 	const storedValues = Object.fromEntries(
 		Object.entries(fieldValues).filter(
-			([flag]) =>
+			([flag, value]) =>
+				value.trim() &&
 				!platform.fields.some((field) => field.secret && field.flag === flag),
 		),
 	);
