@@ -289,4 +289,27 @@ describe("describeApprovalAsk", () => {
 		)
 		expect(h.newTask).not.toHaveBeenCalled()
 	})
+
+	it("joins a turn already running at the desk when the chat starts watching, with its pending approval", async () => {
+		const h = harness()
+		h.bridge.start()
+		h.snapshot.messages.push({ ts: 2, type: "say", say: "user_feedback", text: "read instructions.txt" } as ClineMessage)
+		h.snapshot.messages.push({ ts: 3, type: "ask", ask: "command", text: "python rc_oracle.py run quick" } as ClineMessage)
+		h.snapshot.phase = "awaiting_approval"
+		h.snapshot.anchorTs = 3
+		h.request("w1", { action: "watch" })
+		await vi.waitFor(() => expect(h.replyTo("w1")).toBeDefined())
+		const joined = h.replyTo("w1")?.payload as Record<string, unknown>
+		expect(joined).toEqual(expect.objectContaining({ started: true, joined: true, prompt: "read instructions.txt" }))
+		h.request("a1", { action: "attach", turnId: joined.turnId })
+		await vi.waitFor(() => expect(h.of("approval.request")).toHaveLength(1))
+		expect(h.of("approval.request")[0]?.payload).toEqual(expect.objectContaining({ toolName: "run_commands" }))
+	})
+
+	it("lists a real time for the conversation's last change", async () => {
+		const h = harness()
+		h.snapshot.messages[0] = { ...h.snapshot.messages[0], ts: 42 } as ClineMessage
+		const before = Date.now()
+		expect(h.bridge.hostedSessions()[0]?.updatedAt).toBeGreaterThanOrEqual(before - 1000)
+	})
 })

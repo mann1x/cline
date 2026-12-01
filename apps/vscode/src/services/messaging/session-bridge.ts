@@ -189,6 +189,8 @@ export class SessionBridge {
 	/** The ask (by ts) whose approval or question is out with the chat. */
 	private readonly forwarded = new Map<number, { kind: "approval" | "question"; toolCallId?: string; approvalId?: string }>()
 	private lastPublished = ""
+	/** When the conversation last changed, for the listing's age. */
+	private lastActivity = Date.now()
 
 	constructor(
 		private readonly panel: BridgePanel,
@@ -294,7 +296,9 @@ export class SessionBridge {
 				status: WAITING_PHASES.has(snapshot.phase) ? "waiting" : snapshot.phase === "streaming" ? "running" : "idle",
 				...(conversationTitle(snapshot.messages) ? { title: conversationTitle(snapshot.messages) } : {}),
 				...(snapshot.workspaceRoot ? { workspaceRoot: snapshot.workspaceRoot } : {}),
-				updatedAt: snapshot.messages.at(-1)?.ts ?? Date.now(),
+				// A message's ts is not always epoch milliseconds (the SDK panel
+				// numbers some); the listing shows its age, so take a real time.
+				updatedAt: this.lastActivity,
 				mode: snapshot.mode,
 			},
 		]
@@ -374,6 +378,8 @@ export class SessionBridge {
 				return await new Promise<Record<string, unknown>>((resolve) => {
 					this.watcher?.resolve({ replaced: true })
 					this.watcher = { sessionId, resolve, ...(requesterClientId ? { requesterClientId } : {}) }
+					// A turn already under way when the chat binds: it gets that one now.
+					this.joinRunningTurn()
 				})
 			case "attach":
 				return await this.attach(requestId, typeof request.turnId === "string" ? request.turnId : "")
@@ -483,6 +489,7 @@ export class SessionBridge {
 	}
 
 	private onPhase(state: TurnState): void {
+		this.lastActivity = Date.now()
 		void this.publish()
 		this.withdrawAnswered(state)
 		this.checkWatcher()
@@ -523,7 +530,37 @@ export class SessionBridge {
 		}
 	}
 
-	private startWatchedTurn(): ActiveTurn | undefined {
+	/**
+	 * Hands the watcher a turn that is already running: one begun at the desk
+	 * before the chat bound (its output from now on, and the approval or
+	 * question it waits on), or one a previous watcher never attached to.
+	 */
+	private joinRunningTurn(): void {
+		const watcher = this.watcher
+		if (!watcher) return
+		const snapshot = this.panel.snapshot()
+		if (snapshot.sessionId !== watcher.sessionId) return
+		const existing = this.turn
+		if (existing) {
+			if (existing.requestId || existing.done) return
+			this.watcher = undefined
+			watcher.resolve({
+				started: true,
+				sessionId: existing.sessionId,
+				turnId: existing.turnId,
+				prompt: lastUserText(snapshot.messages),
+				joined: true,
+			})
+			return
+		}
+		if (!TURN_PHASES.has(snapshot.phase) && !WAITING_PHASES.has(snapshot.phase)) return
+		const turn = this.startWatchedTurn({ joined: true })
+		if (turn && WAITING_PHASES.has(snapshot.phase)) {
+			turn.deferred = { phase: snapshot.phase, anchorTs: snapshot.anchorTs, seq: 0 } as TurnState
+		}
+	}
+
+	private startWatchedTurn(extra: Record<string, unknown> = {}): ActiveTurn | undefined {
 		const watcher = this.watcher
 		const snapshot = this.panel.snapshot()
 		if (!watcher || !snapshot.sessionId || snapshot.sessionId !== watcher.sessionId) return undefined
@@ -536,6 +573,7 @@ export class SessionBridge {
 			sessionId: turn.sessionId,
 			turnId: turn.turnId,
 			prompt: lastUserText(snapshot.messages),
+			...extra,
 		})
 		return turn
 	}

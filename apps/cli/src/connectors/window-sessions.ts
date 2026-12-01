@@ -185,6 +185,8 @@ export async function watchWindow(
 	input: { sessionId: string; hostClientId: string; requesterClientId: string },
 ): Promise<{
 	started?: boolean;
+	/** The turn was already running when the chat bound: followed from now on. */
+	joined?: boolean;
 	turnId?: string;
 	prompt?: string;
 	closed?: boolean;
@@ -199,6 +201,7 @@ export async function watchWindow(
 	});
 	return {
 		...(reply.started === true ? { started: true } : {}),
+		...(reply.joined === true ? { joined: true } : {}),
 		...(typeof reply.turnId === "string" ? { turnId: reply.turnId } : {}),
 		...(typeof reply.prompt === "string" ? { prompt: reply.prompt } : {}),
 		...(reply.closed === true ? { closed: true } : {}),

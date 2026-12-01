@@ -1636,17 +1636,21 @@ async function followWindowLoop<TState extends ConnectorThreadState>(
 		}
 		const turnId = reply.turnId;
 		const prompt = reply.prompt?.trim() ?? "";
+		const quoted = prompt.length > 600 ? `${prompt.slice(0, 599)}…` : prompt;
 		input.logger.core.log("Following a turn begun in the VS Code window", {
 			transport: input.transport,
 			threadId: input.thread.id,
 			sessionId,
+			joined: reply.joined === true,
 		});
 		await postConnectorText(
 			input.thread,
 			input.transport,
-			prompt
-				? `🖥 At the desk: ${prompt.length > 600 ? `${prompt.slice(0, 599)}…` : prompt}`
-				: "🖥 A task started at the desk.",
+			reply.joined
+				? `🖥 A task is running at the desk${quoted ? ` (last message: ${quoted})` : ""}. Following it from here.`
+				: quoted
+					? `🖥 At the desk: ${quoted}`
+					: "🖥 A task started at the desk.",
 		);
 		await runConnectorRuntimeTurn({
 			input,
