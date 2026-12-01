@@ -164,6 +164,7 @@ export async function getStateToPostToWebview(controller: {
 	const toolResultFormat = stateManager.getGlobalSettingsKey("toolResultFormat")
 	const terminalReuseEnabled = stateManager.getGlobalStateKey("terminalReuseEnabled")
 	const maxTerminals = stateManager.getGlobalSettingsKey("maxTerminals")
+	const powershellNoProfile = stateManager.getGlobalSettingsKey("powershellNoProfile")
 	const vscodeTerminalExecutionMode = stateManager.getGlobalStateKey("vscodeTerminalExecutionMode")
 	const defaultTerminalProfile = stateManager.getGlobalSettingsKey("defaultTerminalProfile")
 	const isNewUser = stateManager.getGlobalStateKey("isNewUser")
@@ -352,6 +353,7 @@ export async function getStateToPostToWebview(controller: {
 		toolResultFormat,
 		terminalReuseEnabled,
 		maxTerminals,
+		powershellNoProfile,
 		vscodeTerminalExecutionMode,
 		defaultTerminalProfile,
 		isNewUser,

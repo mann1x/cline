@@ -288,6 +288,10 @@ export async function updateSettings(controller: Controller, request: UpdateSett
 		}
 
 		// Zero is a value here ("no limit"), so this tests presence, not truth.
+		if (request.powershellNoProfile !== undefined) {
+			controller.stateManager.setGlobalState("powershellNoProfile", request.powershellNoProfile)
+			controller.terminalManager?.setPowershellNoProfile(!!request.powershellNoProfile)
+		}
 		if (request.maxTerminals !== undefined) {
 			const maxTerminals = normalizeMaxTerminals(request.maxTerminals)
 			controller.stateManager.setGlobalState("maxTerminals", maxTerminals)

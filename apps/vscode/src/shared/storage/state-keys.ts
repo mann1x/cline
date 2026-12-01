@@ -405,6 +405,9 @@ const USER_SETTINGS_FIELDS = {
 	// limit an idle one is closed for the new one, and a command that finds
 	// them all busy runs without a terminal (mann1x/cline#56).
 	maxTerminals: { default: 5 as number },
+	// Start Cerebriline's PowerShell terminals with -NoProfile (VS Code's shell
+	// integration is loaded by hand). See hosts/vscode/terminal/powershell-profile.ts.
+	powershellNoProfile: { default: false as boolean },
 	// 0 means "unset": the SDK's own DEFAULT_MAX_TOOL_RESULT_CHARS applies.
 	maxToolResultChars: { default: 0 as number },
 	// How a tool's result is written into the request: `json`, as it always

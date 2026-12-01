@@ -17,6 +17,7 @@ const TerminalSettingsSection: React.FC<TerminalSettingsSectionProps> = ({ rende
 		shellIntegrationTimeout,
 		terminalReuseEnabled,
 		maxTerminals,
+		powershellNoProfile,
 		defaultTerminalProfile,
 		availableTerminalProfiles,
 		vscodeTerminalExecutionMode,
@@ -86,6 +87,14 @@ const TerminalSettingsSection: React.FC<TerminalSettingsSectionProps> = ({ rende
 		const target = event.target as HTMLInputElement
 		const checked = target.checked
 		updateSetting("terminalReuseEnabled", checked)
+	}
+
+	const handlePowershellNoProfileChange = (event: Event) => {
+		const checked = (event.target as HTMLInputElement).checked
+		// The toolkit checkbox also fires when its value is set from state.
+		if (checked !== (powershellNoProfile ?? false)) {
+			updateSetting("powershellNoProfile", checked)
+		}
 	}
 
 	const handleExecutionModeChange = (event: Event) => {
@@ -165,6 +174,22 @@ const TerminalSettingsSection: React.FC<TerminalSettingsSectionProps> = ({ rende
 									When enabled, Cerebriline will reuse existing terminal windows that aren't in the current
 									working directory. Disable this if you experience issues with task lockout after a terminal
 									command.
+								</p>
+							</div>
+
+							<div className="mb-4">
+								<div className="flex items-center mb-2">
+									<VSCodeCheckbox
+										checked={powershellNoProfile ?? false}
+										onChange={(event) => handlePowershellNoProfileChange(event as Event)}>
+										Start PowerShell without the profile
+									</VSCodeCheckbox>
+								</div>
+								<p className="text-xs text-(--vscode-descriptionForeground)">
+									Cerebriline's PowerShell terminals skip your PowerShell profile (-NoProfile), so a slow or
+									broken profile cannot delay or stall commands. Anything the profile sets up (conda, aliases,
+									PATH changes, the prompt theme) is missing in these terminals; your own terminals are not
+									affected. Applies to terminals Cerebriline opens from now on. No effect on other shells.
 								</p>
 							</div>
 

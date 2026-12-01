@@ -519,6 +519,11 @@ export class VscodeTerminalManager {
 		this.terminalReuseEnabled = enabled
 	}
 
+	/** Applies to terminals opened from now on; an open one keeps its shell. */
+	setPowershellNoProfile(enabled: boolean): void {
+		TerminalRegistry.powershellNoProfile = enabled
+	}
+
 	/** `0` means no limit. */
 	setMaxTerminals(maxTerminals: number): void {
 		this.maxTerminals = normalizeMaxTerminals(maxTerminals)

@@ -196,6 +196,7 @@ export interface ExtensionState {
 	terminalReuseEnabled?: boolean
 	/** How many Cerebriline terminals a window may hold; 0 means no limit. */
 	maxTerminals?: number
+	powershellNoProfile?: boolean
 	defaultTerminalProfile?: string
 	vscodeTerminalExecutionMode: string
 	backgroundCommandRunning?: boolean

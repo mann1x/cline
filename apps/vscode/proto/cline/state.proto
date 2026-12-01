@@ -384,6 +384,7 @@ message Settings {
   optional bool remote_terminals_enabled = 258;
   optional string remote_terminals = 259;
   optional string start_skills = 260;
+  optional bool powershell_no_profile = 261;
 }
 
 message State {
@@ -503,6 +504,7 @@ message UpdateSettingsRequest {
   optional int32 shell_integration_timeout = 8;
   optional bool terminal_reuse_enabled = 9;
   optional int32 max_terminals = 121;
+  optional bool powershell_no_profile = 127;
   optional bool pipelines_enabled = 122;
   optional bool mcp_responses_collapsed = 10;
   optional McpDisplayMode mcp_display_mode = 11;

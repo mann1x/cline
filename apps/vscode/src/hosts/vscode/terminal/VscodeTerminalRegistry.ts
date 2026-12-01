@@ -1,5 +1,7 @@
+import { getShell } from "@utils/shell"
 import * as vscode from "vscode"
 import { Logger } from "@/shared/services/Logger"
+import { powershellNoProfileLaunch } from "./powershell-profile"
 
 export interface TerminalInfo {
 	terminal: vscode.Terminal
@@ -48,6 +50,8 @@ export class TerminalRegistry {
 	private static nextTerminalId = 1
 	/** Identifies this extension host for the life of the process. */
 	private static readonly hostSessionId = `${process.pid}-${Date.now()}`
+	/** The Terminal tab's "Start PowerShell without the profile"; read when a terminal opens. */
+	static powershellNoProfile = false
 
 	static createTerminal(cwd?: string | vscode.Uri | undefined, shellPath?: string): TerminalInfo {
 		const terminalOptions: vscode.TerminalOptions = {
@@ -74,6 +78,18 @@ export class TerminalRegistry {
 		// If a specific shell path is provided, use it
 		if (shellPath) {
 			terminalOptions.shellPath = shellPath
+		}
+
+		if (TerminalRegistry.powershellNoProfile) {
+			const launch = powershellNoProfileLaunch(shellPath ?? getShell(), vscode.env.appRoot)
+			if (launch) {
+				terminalOptions.shellPath = launch.shellPath
+				terminalOptions.shellArgs = launch.shellArgs
+			} else {
+				Logger.log(
+					"[TerminalRegistry] PowerShell without profile: not PowerShell, or no VS Code integration script; starting the shell as usual",
+				)
+			}
 		}
 
 		const terminal = vscode.window.createTerminal(terminalOptions)

@@ -3133,6 +3133,9 @@ export class Controller {
 			terminalManager.setMaxTerminals(normalizeMaxTerminals(maxTerminals))
 		}
 
+		const powershellNoProfile = this.stateManager.getGlobalSettingsKey("powershellNoProfile")
+		terminalManager.setPowershellNoProfile(!!powershellNoProfile)
+
 		const defaultTerminalProfile = this.stateManager.getGlobalSettingsKey("defaultTerminalProfile")
 		if (defaultTerminalProfile !== undefined && defaultTerminalProfile !== "") {
 			terminalManager.setDefaultTerminalProfile(String(defaultTerminalProfile))
@@ -3141,7 +3144,7 @@ export class Controller {
 		Logger.log(
 			`[SdkController] Applied terminal settings: profile=${defaultTerminalProfile ?? "default"}, ` +
 				`timeout=${shellIntegrationTimeout ?? 4000}, reuse=${terminalReuseEnabled ?? true}, ` +
-				`maxTerminals=${maxTerminals ?? DEFAULT_MAX_TERMINALS}`,
+				`maxTerminals=${maxTerminals ?? DEFAULT_MAX_TERMINALS}, powershellNoProfile=${!!powershellNoProfile}`,
 		)
 	}
 
