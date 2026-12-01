@@ -158,6 +158,34 @@ export function resolveGrammarPath(
 }
 
 /**
+ * tree-sitter's own runtime wasm, where a build put it beside the grammars or
+ * where the package installed it; `undefined` leaves web-tree-sitter to look
+ * for it the way it always has.
+ */
+export function resolveRuntimeWasm(
+	grammarDir?: string,
+	besideDir: string = moduleDirectory(),
+): string | undefined {
+	const candidates = [
+		...(grammarDir ? [join(grammarDir, "tree-sitter.wasm")] : []),
+		join(besideDir, "grammars", "tree-sitter.wasm"),
+		join(besideDir, "tree-sitter.wasm"),
+	];
+	for (const candidate of candidates) {
+		if (existsSync(candidate)) {
+			return candidate;
+		}
+	}
+	try {
+		const require = createRequire(import.meta.url);
+		const resolved = require.resolve("web-tree-sitter/tree-sitter.wasm");
+		return existsSync(resolved) ? resolved : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * The directory this module was loaded from.
  *
  * In the extension that is the bundle's directory, because esbuild rewrites
@@ -201,18 +229,30 @@ export async function parserForGrammar(
 	options: { grammarDir?: string } = {},
 ): Promise<ParserLike | undefined> {
 	try {
+		// The grammar first: without one there is nothing to start tree-sitter
+		// for. The compiled CLI has none, and starting it there aborted the whole
+		// process: its runtime wasm is not in the binary, and emscripten's abort
+		// escapes this catch as an unhandled rejection (live test, 2026-12-01).
+		const path = languages.has(grammar)
+			? undefined
+			: resolveGrammarPath(grammar, options.grammarDir);
+		if (!languages.has(grammar) && !path) {
+			return undefined;
+		}
 		const treeSitter = (await import("web-tree-sitter")) as unknown as {
 			Parser: {
-				init(): Promise<void>;
+				init(options?: { locateFile?: () => string }): Promise<void>;
 				new (): ParserLike;
 			};
 			Language: { load(path: string): Promise<unknown> };
 		};
-		initialised ??= treeSitter.Parser.init();
+		const runtime = resolveRuntimeWasm(options.grammarDir);
+		initialised ??= runtime
+			? treeSitter.Parser.init({ locateFile: () => runtime })
+			: treeSitter.Parser.init();
 		await initialised;
 		let language = languages.get(grammar);
 		if (!language) {
-			const path = resolveGrammarPath(grammar, options.grammarDir);
 			if (!path) {
 				return undefined;
 			}

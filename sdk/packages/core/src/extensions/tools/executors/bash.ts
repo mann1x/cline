@@ -1065,7 +1065,7 @@ function spawnAndCollect(
 		const timedOut = (message: string, ms: number) =>
 			new TimeoutError(message, ms, printedSoFar());
 
-		let timeout: NodeJS.Timeout;
+		let timeout: NodeJS.Timeout | undefined;
 		// The tool layer's timeout aborts with a TimeoutError as the reason, so
 		// the tree is stopped here: it used to report "timed out" and leave the
 		// command running and writing (readers 9).
@@ -1093,16 +1093,22 @@ function spawnAndCollect(
 			void killProcessTree().finally(() => settle(() => reject(error)));
 		};
 
-		timeout = setTimeout(
-			() =>
-				killAndReject(
-					timedOut(
-						`Command timed out after ${timeoutMs}ms and was stopped`,
-						timeoutMs,
+		// A command whose caller tracks it (it offered input, running-commands.ts)
+		// is stopped by that caller: by its timeout until the call returns, then
+		// by nobody reading it. This timer would kill it the moment it was handed
+		// back as still running (live test, 2026-12-01: spin.py at 30 s).
+		if (!config.onInput) {
+			timeout = setTimeout(
+				() =>
+					killAndReject(
+						timedOut(
+							`Command timed out after ${timeoutMs}ms and was stopped`,
+							timeoutMs,
+						),
 					),
-				),
-			timeoutMs,
-		);
+				timeoutMs,
+			);
+		}
 
 		if (context.signal) {
 			context.signal.addEventListener("abort", abortHandler, { once: true });

@@ -161,6 +161,23 @@ describe.runIf(posix)("a command that outlives its call", () => {
 		expect(rest.result).toContain("The command has finished");
 	}, 60_000);
 
+	it("is not killed by the executor's own timeout once handed back", async () => {
+		// Live test 2026-12-01: spin.py came back as still running at 29.8 s and
+		// the executor's 30 s timer killed it before the model's Ctrl+C.
+		const t = createShellTool(
+			createShellExecutor({ shell: "/bin/bash", timeoutMs: 3_000 }),
+			{ cwd: dir, bashTimeoutMs: 60_000, shell: "/bin/bash" },
+		);
+		const first = await call(t, {
+			commands: ["sleep 6; echo late"],
+			wait_seconds: 1,
+		});
+		const id = /Still running as (cmd-\d+)/.exec(first.result as string)?.[1];
+		const rest = await call(t, { input: { id, wait_seconds: 15 } });
+		expect(rest.success).toBe(true);
+		expect(rest.result).toContain("late");
+	}, 60_000);
+
 	it("does not run a command the shell cannot parse", async () => {
 		const t = tool();
 		const refused = await call(t, { commands: ['echo "unclosed'] });
