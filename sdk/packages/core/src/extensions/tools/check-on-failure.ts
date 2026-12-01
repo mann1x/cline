@@ -97,7 +97,7 @@ function notACodeFailure(result: ToolOperationResult): boolean {
 	return (
 		text.includes("[Still running as ") ||
 		(result.error ?? "").trimStart().startsWith("[Not run:") ||
-		text.includes("[Stopped.]") ||
+		/\[Stopped[.:]/.test(text) ||
 		/Stopped: nothing read or sent for/.test(text)
 	);
 }

@@ -573,7 +573,7 @@ async function continueRunningCommand(
 		.join(" + ");
 	const label = `${query}${sent ? `: ${sent}` : input.stop === true ? ": stop" : ": read"} (${entry.query})`;
 
-	const finishWith = (prefix: string): ToolOperationResult => {
+	const finishWith = (prefix: string, stopped = false): ToolOperationResult => {
 		const outcome = entry.outcome as ToolOperationResult;
 		const unread = running.takeUnread(entry);
 		const tail = redact(
@@ -584,6 +584,16 @@ async function continueRunningCommand(
 			),
 		).trimEnd();
 		running.forget(entry);
+		// Stopped on request is the outcome asked for, not a failure: it read
+		// as "[Stopped.] ... Command failed: Command execution aborted"
+		// (oracle run, 2026-12-01).
+		if (stopped) {
+			return {
+				query: label,
+				result: `${tail ? `${tail}\n` : ""}[Stopped: the command has ended.]`,
+				success: true,
+			};
+		}
 		const ending = outcome.success
 			? "[The command has finished.]"
 			: `[The command has finished: ${outcome.error ?? "it failed"}]`;
@@ -608,7 +618,7 @@ async function continueRunningCommand(
 			minMs: 0,
 		});
 		if (entry.done) {
-			return finishWith("[Stopped.]\n");
+			return finishWith("", true);
 		}
 		const unread = redact(running.takeUnread(entry)).trimEnd();
 		running.forget(entry);

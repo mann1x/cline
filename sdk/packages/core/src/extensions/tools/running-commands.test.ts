@@ -151,7 +151,10 @@ describe.runIf(posix)("a command that outlives its call", () => {
 		const second = await call(t, { commands: ["sleep 30"], wait_seconds: 1 });
 		const id2 = /Still running as (cmd-\d+)/.exec(second.result as string)?.[1];
 		const stopped = await call(t, { input: { id: id2, stop: true } });
-		expect(stopped.result).toContain("Stopped.");
+		expect(stopped.result).toContain("[Stopped: the command has ended.]");
+		expect(stopped.success).toBe(true);
+		expect(stopped.error).toBeUndefined();
+		expect(stopped.result).not.toMatch(/failed|aborted/i);
 	}, 60_000);
 
 	it("gives the rest of the output when a command ends after a partial return", async () => {
