@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, it } from "mocha"
 import * as sinon from "sinon"
 import * as vscode from "vscode"
 import { setVscodeHostProviderMock } from "@/test/host-provider-test-utils"
+import { POWERSHELL_EXIT_CODE_REPORTER } from "./powershell-profile"
 import { TerminalLimitReachedError } from "./terminal-limit"
 import { VscodeTerminalManager } from "./VscodeTerminalManager"
 import { CLINE_TERMINAL_NAME, TerminalInfo, TerminalRegistry } from "./VscodeTerminalRegistry"
@@ -344,6 +345,47 @@ describe("VscodeTerminalManager", () => {
 			TerminalRegistry.removeTerminal(second.id)
 		}
 	})
+
+	for (const ready of [true, false]) {
+		it(`sends the PowerShell exit-code reporter with the first command only (${ready ? "integration ready" : "new terminal, integration arrives later"})`, async () => {
+			const sent: string[] = []
+			let integration: unknown = ready
+				? {
+						executeCommand: (c: string) => {
+							sent.push(c)
+							return { read: () => createNeverEndingStream() }
+						},
+					}
+				: undefined
+			const terminalInfo: TerminalInfo = {
+				id: 77,
+				busy: true,
+				lastCommand: "",
+				lastActive: Date.now(),
+				shellPath: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+				terminal: {
+					get shellIntegration() {
+						return integration
+					},
+					show: sandbox.stub(),
+				} as unknown as vscode.Terminal,
+			}
+			void manager.runCommand(terminalInfo as unknown as Parameters<VscodeTerminalManager["runCommand"]>[0], "python a.py")
+			if (!ready) {
+				integration = {
+					executeCommand: (c: string) => {
+						sent.push(c)
+						return { read: () => createNeverEndingStream() }
+					},
+				}
+			}
+			await sandbox.clock.tickAsync(500)
+			assert.equal(sent.length, 1)
+			assert.ok(sent[0].startsWith(POWERSHELL_EXIT_CODE_REPORTER), sent[0])
+			assert.ok(sent[0].endsWith("; python a.py"))
+			assert.equal(VscodeTerminalManager.withExitCodeReporter(terminalInfo, "python b.py"), "python b.py")
+		})
+	}
 
 	it("rejects the command and releases the terminal when process startup fails", async () => {
 		const terminalInfo: TerminalInfo = {

@@ -307,7 +307,10 @@ export class VscodeTerminalManager {
 					const existingProcess = this.processes.get(vscodeTerminalInfo.id)
 					if (existingProcess && existingProcess.waitForShellIntegration) {
 						existingProcess.waitForShellIntegration = false
-						this.runTerminalProcess(existingProcess, vscodeTerminalInfo.terminal, command)
+						// The command as sent, reporter included: a new terminal's
+						// first command comes this way (pandorum, 2026-12-01: the
+						// reporter was marked installed and never sent).
+						this.runTerminalProcess(existingProcess, vscodeTerminalInfo.terminal, sent)
 					}
 				})
 		}

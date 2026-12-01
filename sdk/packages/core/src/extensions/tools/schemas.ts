@@ -628,7 +628,7 @@ export const RunCommandsToolInputSchema = RunCommandsInputSchema.extend({
 				.array(z.string())
 				.optional()
 				.describe(
-					"Keys to press after the text: enter, tab, escape, up, down, left, right, backspace, space, ctrl-c, ctrl-d.",
+					"Keys to press after the text: enter, tab, escape, up, down, left, right, backspace, space, ctrl-c, ctrl-d. ctrl-d ends the input; in a Windows terminal it is sent as Ctrl+Z then Enter, the console's end of input, and shows as ^Z.",
 				),
 			wait_seconds: z
 				.number()
