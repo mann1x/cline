@@ -557,7 +557,9 @@ export async function clearSession<TState extends ConnectorThreadState>(input: {
 		input.baseStartRequest,
 	);
 	const sessionId = threadState.sessionId?.trim();
-	if (sessionId) {
+	// A VS Code window's conversation is the window's: the chat only lets go
+	// of it. Deleting it would take it from the window's history.
+	if (sessionId && threadState.hostedBy !== "vscode") {
 		try {
 			await input.client.stopRuntimeSession(sessionId);
 		} catch {}
@@ -571,6 +573,7 @@ export async function clearSession<TState extends ConnectorThreadState>(input: {
 		{
 			...threadState,
 			sessionId: undefined,
+			hostedBy: undefined,
 		},
 		input.errorLabel,
 	);
