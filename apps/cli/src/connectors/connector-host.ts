@@ -464,6 +464,11 @@ type ConnectorUserTurnInput<TState extends ConnectorThreadState> = {
 	) => Record<string, unknown>;
 	firstContactMessage?: string | ((currentState: TState) => string | undefined);
 	chatCommandHost?: ChatCommandHost;
+	/**
+	 * How to ping the person this chat serves (Discord's <@id>), for the
+	 * approval bell; absent where every bot message notifies anyway.
+	 */
+	mentionFor?: (state: TState) => string | undefined;
 	userInstructionService?: UserInstructionConfigService;
 	resolveMuteTarget?: (input: {
 		target: string;
@@ -1016,6 +1021,94 @@ export async function handleConnectorUserTurn<
 			...(input.listProfiles && input.startRequestForProfile
 				? { listProfiles: input.listProfiles }
 				: {}),
+			autoApprove: async (args: string) => {
+				const current = await loadThreadState(
+					input.thread,
+					input.bindingsPath,
+					input.baseStartRequest,
+				);
+				const rules = { ...(current.autoApprove ?? {}) };
+				const save = async (next: Record<string, number>) => {
+					await persistMergedThreadState(
+						input.thread,
+						input.bindingsPath,
+						{
+							...current,
+							autoApprove: Object.keys(next).length > 0 ? next : undefined,
+						} as TState,
+						input.errorLabel,
+					);
+				};
+				const [first = "", ...rest] = args.split(/\s+/).filter(Boolean);
+				if (first.toLowerCase() === "off") {
+					const tool = rest.join(" ");
+					if (!tool) {
+						await save({});
+						return "No tool is auto-approved in this chat any more.";
+					}
+					if (!(tool in rules)) {
+						return `"${tool}" was not auto-approved here.`;
+					}
+					delete rules[tool];
+					await save(rules);
+					return `"${tool}" asks for approval again.`;
+				}
+				if (first) {
+					const seconds = parseAutoDelay(rest.join(" ") || "0");
+					if (seconds === undefined) {
+						return "Usage: /autoapprove <tool> [delay], the delay as 0, 30s, 5m or 1h (at most 1h).";
+					}
+					rules[first] = seconds;
+					await save(rules);
+					return `"${first}" is approved ${seconds === 0 ? "without asking" : `after ${describeAutoDelay(seconds)}, unless you deny it,`} in this chat.`;
+				}
+				const listed = Object.entries(rules);
+				if (listed.length === 0) {
+					return "No tool is auto-approved in this chat. The Auto-approve… button on an approval adds one; /yolo approves everything.";
+				}
+				return [
+					"Approved without asking in this chat:",
+					...listed.map(
+						([tool, seconds]) =>
+							`• ${tool}: ${seconds === 0 ? "at once" : `after ${describeAutoDelay(seconds)}`}`,
+					),
+					"/autoapprove off [tool] stops it; /autoapprove <tool> <delay> changes it.",
+				].join("\n");
+			},
+			bell: async (args: string) => {
+				const current = await loadThreadState(
+					input.thread,
+					input.bindingsPath,
+					input.baseStartRequest,
+				);
+				const word = args.toLowerCase();
+				const next =
+					word === "on"
+						? true
+						: word === "off"
+							? false
+							: word === "toggle"
+								? !current.bell
+								: undefined;
+				if (args && next === undefined) {
+					return "Usage: /bell [on|off|toggle]";
+				}
+				if (next !== undefined) {
+					await persistMergedThreadState(
+						input.thread,
+						input.bindingsPath,
+						{ ...current, bell: next || undefined } as TState,
+						input.errorLabel,
+					);
+				}
+				const on = next ?? current.bell === true;
+				if (!on) {
+					return "The approval bell is off.";
+				}
+				return input.mentionFor
+					? "The approval bell is on: an approval that needs your answer mentions you, so it notifies you. Auto-approved tools do not ring."
+					: "The approval bell is on. Here every message from the bot already notifies you, so it adds nothing.";
+			},
 			async newConversation(args: string): Promise<boolean> {
 				const current = await loadThreadState(
 					input.thread,
@@ -1074,7 +1167,7 @@ export async function handleConnectorUserTurn<
 						await said(
 							prompt
 								? `Starting a new conversation in ${label}.`
-								: `New conversation in ${label}: your next message starts it there, in its panel.`,
+								: `Ready for ${label}. Nothing is open there yet: send your first message here and it starts a new conversation in that window's panel, followed from this chat.`,
 						);
 						commandPrompt = prompt;
 						return;
@@ -1998,12 +2091,7 @@ async function runConnectorRuntimeTurn<
 					);
 				},
 				onApprovalRequested: async (approval) => {
-					input.pendingApprovals.set(input.thread.id, approval);
-					await postConnectorApprovalPrompt(
-						input.thread,
-						input.transport,
-						approval,
-					);
+					await requestConnectorApproval(input, approval);
 				},
 				...(input.pendingQuestions
 					? {
@@ -2061,6 +2149,8 @@ async function runConnectorRuntimeTurn<
 				).catch(() => undefined);
 			}
 		}
+		const leftApproval = input.pendingApprovals.get(input.thread.id);
+		if (leftApproval) clearAutoApproveTimer(leftApproval.approvalId);
 		input.pendingApprovals.delete(input.thread.id);
 		input.pendingQuestions?.delete(input.thread.id);
 		if (input.activeTurns?.get(turnKey) === activeTurn) {
@@ -2224,9 +2314,123 @@ export async function handleConnectorNewCardAction<
 	}
 }
 
+/** The delays an auto-approval can wait, in seconds; 0 approves at once. */
+export const AUTO_APPROVE_DELAYS = [0, 5, 15, 30, 60, 300, 900, 1800, 3600];
+export const CONNECTOR_AUTO_ACTION = "cl_auto";
+
+/** "30s", "5m", "1h", "90" (seconds), "now": seconds, at most an hour. */
+export function parseAutoDelay(text: string): number | undefined {
+	const match = /^(now|\d+(?:\.\d+)?)\s*(s|sec|m|min|h)?$/i.exec(text.trim());
+	if (!match) return undefined;
+	if (match[1]?.toLowerCase() === "now") return 0;
+	const unit = (match[2] ?? "s").toLowerCase();
+	const seconds = Math.round(
+		Number(match[1]) *
+			(unit.startsWith("h") ? 3600 : unit.startsWith("m") ? 60 : 1),
+	);
+	return seconds >= 0 && seconds <= 3600 ? seconds : undefined;
+}
+
+export function describeAutoDelay(seconds: number): string {
+	if (seconds <= 0) return "at once";
+	return seconds < 60 || seconds % 60 !== 0
+		? `${seconds} s`
+		: `${seconds / 60} min`;
+}
+
+/** Delayed auto-approvals waiting to fire, by approval id. */
+const autoApproveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function clearAutoApproveTimer(approvalId: string): void {
+	const timer = autoApproveTimers.get(approvalId);
+	if (timer) {
+		clearTimeout(timer);
+		autoApproveTimers.delete(approvalId);
+	}
+}
+
+function approvalCardButtons(
+	approval: PendingConnectorApproval,
+	autoInSeconds: number | undefined,
+) {
+	const tag = connectorApprovalTag(approval.approvalId);
+	return Actions([
+		Button({
+			id: CONNECTOR_APPROVE_ACTION,
+			label: autoInSeconds !== undefined ? "Approve now" : "Approve",
+			style: "primary",
+			value: tag,
+		}),
+		Button({
+			id: CONNECTOR_DENY_ACTION,
+			label: "Deny",
+			style: "danger",
+			value: tag,
+		}),
+		autoInSeconds !== undefined
+			? Button({
+					id: CONNECTOR_AUTO_ACTION,
+					label: "Stop auto-approving",
+					value: `${tag}:stop`,
+				})
+			: Button({
+					id: CONNECTOR_AUTO_ACTION,
+					label: "Auto-approve…",
+					value: tag,
+				}),
+	]);
+}
+
+function approvalCard(
+	approval: PendingConnectorApproval,
+	autoInSeconds?: number,
+) {
+	const prompt = formatConnectorApprovalPrompt(approval);
+	const text =
+		autoInSeconds !== undefined
+			? `${prompt}\nAuto-approving in ${describeAutoDelay(autoInSeconds)} unless you deny it.`
+			: prompt;
+	return Card({
+		children: [
+			CardText(escapeCardText(text)),
+			approvalCardButtons(approval, autoInSeconds),
+		],
+	});
+}
+
+/** The approval card with its delay choices, after "Auto-approve…". */
+function approvalDelayCard(approval: PendingConnectorApproval) {
+	const tag = connectorApprovalTag(approval.approvalId);
+	const choices = AUTO_APPROVE_DELAYS.map((seconds) =>
+		Button({
+			id: CONNECTOR_AUTO_ACTION,
+			label: seconds === 0 ? "At once" : describeAutoDelay(seconds),
+			...(seconds === 0 ? { style: "primary" as const } : {}),
+			value: `${tag}:d:${seconds}`,
+		}),
+	);
+	const back = Button({
+		id: CONNECTOR_AUTO_ACTION,
+		label: "Back",
+		value: `${tag}:back`,
+	});
+	return Card({
+		children: [
+			CardText(
+				escapeCardText(
+					`${formatConnectorApprovalPrompt(approval).split("\n").slice(0, -1).join("\n")}\nApprove this call, and from now on approve "${approval.toolName}" in this chat: at once, or after a delay in which you can still deny it.`,
+				),
+			),
+			Actions(choices.slice(0, 5)),
+			Actions([...choices.slice(5), back]),
+		],
+	});
+}
+
 /**
- * The approval prompt: Approve and Deny buttons where the platform has them,
- * the text prompt (reply Y or N) everywhere and as the fallback.
+ * The approval prompt: Approve, Deny and Auto-approve buttons where the
+ * platform has them, the text prompt (reply Y or N) everywhere and as the
+ * fallback. `autoInSeconds`: the tool is auto-approved after that delay.
  */
 export async function postConnectorApprovalPrompt<
 	TState extends ConnectorThreadState,
@@ -2234,31 +2438,13 @@ export async function postConnectorApprovalPrompt<
 	thread: Thread<TState>,
 	transport: string,
 	approval: PendingConnectorApproval,
+	options: { autoInSeconds?: number } = {},
 ): Promise<void> {
 	const prompt = formatConnectorApprovalPrompt(approval);
 	if (BUTTON_TRANSPORTS.has(transport)) {
-		const tag = connectorApprovalTag(approval.approvalId);
 		try {
 			const message = await thread.post(
-				Card({
-					children: [
-						CardText(escapeCardText(prompt)),
-						Actions([
-							Button({
-								id: CONNECTOR_APPROVE_ACTION,
-								label: "Approve",
-								style: "primary",
-								value: tag,
-							}),
-							Button({
-								id: CONNECTOR_DENY_ACTION,
-								label: "Deny",
-								style: "danger",
-								value: tag,
-							}),
-						]),
-					],
-				}),
+				approvalCard(approval, options.autoInSeconds),
 			);
 			if (message) {
 				connectorCards.set(approval, { message, prompt });
@@ -2268,7 +2454,192 @@ export async function postConnectorApprovalPrompt<
 			// The text prompt below still works.
 		}
 	}
-	await postConnectorText(thread, transport, prompt);
+	await postConnectorText(
+		thread,
+		transport,
+		options.autoInSeconds !== undefined
+			? `${prompt}\nAuto-approving in ${describeAutoDelay(options.autoInSeconds)} unless you reply "N".`
+			: prompt,
+	);
+}
+
+/** Answers a pending approval and shows how on its card. */
+async function answerConnectorApproval<TState extends ConnectorThreadState>(
+	input: {
+		thread: Thread<TState>;
+		client: HubSessionClient;
+		clientId: string;
+		pendingApprovals: Map<string, PendingConnectorApproval>;
+		transport: string;
+	},
+	pending: PendingConnectorApproval,
+	approved: boolean,
+	outcome: string,
+	reason?: string,
+): Promise<void> {
+	input.pendingApprovals.delete(input.thread.id);
+	clearAutoApproveTimer(pending.approvalId);
+	rememberAnsweredApproval(connectorApprovalTag(pending.approvalId));
+	await input.client.respondToolApproval({
+		approvalId: pending.approvalId,
+		approved,
+		reason: approved ? undefined : (reason ?? "Denied from the chat"),
+		responderClientId: input.clientId,
+	});
+	await settleConnectorPrompt(input.thread, input.transport, pending, outcome);
+}
+
+/**
+ * Asks for an approval in the chat, or answers it from the chat's rules:
+ * a tool auto-approved at once is approved without a prompt; one with a
+ * delay gets a prompt that approves itself when the delay ends unless it
+ * was denied; any other one is asked, with a ping when the bell is on.
+ */
+async function requestConnectorApproval<TState extends ConnectorThreadState>(
+	input: ConnectorUserTurnInput<TState>,
+	approval: PendingConnectorApproval,
+): Promise<void> {
+	const state = await loadThreadState(
+		input.thread,
+		input.bindingsPath,
+		input.baseStartRequest,
+	);
+	const delay = state.autoApprove?.[approval.toolName];
+	if (delay !== undefined && delay <= 0) {
+		input.logger.core.log("Connector auto-approved a tool call", {
+			transport: input.transport,
+			threadId: input.thread.id,
+			toolName: approval.toolName,
+		});
+		await input.client.respondToolApproval({
+			approvalId: approval.approvalId,
+			approved: true,
+			responderClientId: input.clientId,
+		});
+		return;
+	}
+	input.pendingApprovals.set(input.thread.id, approval);
+	if (delay !== undefined) {
+		await postConnectorApprovalPrompt(input.thread, input.transport, approval, {
+			autoInSeconds: delay,
+		});
+		autoApproveTimers.set(
+			approval.approvalId,
+			setTimeout(() => {
+				autoApproveTimers.delete(approval.approvalId);
+				if (input.pendingApprovals.get(input.thread.id) !== approval) return;
+				void answerConnectorApproval(
+					input,
+					approval,
+					true,
+					`✅ Auto-approved "${approval.toolName}" after ${describeAutoDelay(delay)}`,
+				).catch(() => undefined);
+			}, delay * 1000),
+		);
+		return;
+	}
+	if (state.bell) {
+		const mention = input.mentionFor?.(state);
+		if (mention) {
+			await postConnectorText(
+				input.thread,
+				input.transport,
+				`🔔 ${mention} "${approval.toolName}" is waiting for your approval.`,
+			).catch(() => undefined);
+		}
+	}
+	await postConnectorApprovalPrompt(input.thread, input.transport, approval);
+}
+
+/**
+ * A press of an approval card's Auto-approve button or one of its delays:
+ * the delay picker, Back, a delay chosen (this call approved, the tool
+ * auto-approved from now on in this chat), or Stop on a counting card.
+ */
+export async function handleConnectorAutoApproveAction<
+	TState extends ConnectorThreadState,
+>(input: {
+	thread: Thread<TState>;
+	value?: string;
+	authorized: boolean;
+	client: HubSessionClient;
+	clientId: string;
+	pendingApprovals: Map<string, PendingConnectorApproval>;
+	transport: string;
+	bindingsPath: string;
+	baseStartRequest: ChatStartSessionRequest;
+	errorLabel: string;
+}): Promise<void> {
+	const [tag = "", op = "", arg = ""] = (input.value ?? "").split(":");
+	const pending = input.pendingApprovals.get(input.thread.id);
+	if (!pending || connectorApprovalTag(pending.approvalId) !== tag) {
+		if (answeredApprovalTags.has(tag)) return;
+		await postConnectorText(
+			input.thread,
+			input.transport,
+			"That approval is no longer pending.",
+		);
+		return;
+	}
+	if (!input.authorized) {
+		await postConnectorText(
+			input.thread,
+			input.transport,
+			"You are not authorized to answer this approval.",
+		);
+		return;
+	}
+	const card = connectorCards.get(pending);
+	const redraw = async (next: unknown) => {
+		await card?.message.edit(next as never).catch(() => undefined);
+	};
+	const rules = async (
+		change: (current: Record<string, number>) => Record<string, number>,
+	) => {
+		const state = await loadThreadState(
+			input.thread,
+			input.bindingsPath,
+			input.baseStartRequest,
+		);
+		const next = change({ ...(state.autoApprove ?? {}) });
+		await persistMergedThreadState(
+			input.thread,
+			input.bindingsPath,
+			{
+				...state,
+				autoApprove: Object.keys(next).length > 0 ? next : undefined,
+			} as TState,
+			input.errorLabel,
+		);
+	};
+	if (!op) {
+		await redraw(approvalDelayCard(pending));
+		return;
+	}
+	if (op === "back") {
+		await redraw(approvalCard(pending));
+		return;
+	}
+	if (op === "stop") {
+		clearAutoApproveTimer(pending.approvalId);
+		await rules((current) => {
+			delete current[pending.toolName];
+			return current;
+		});
+		await redraw(approvalCard(pending));
+		return;
+	}
+	if (op === "d") {
+		const seconds = Number(arg);
+		if (!AUTO_APPROVE_DELAYS.includes(seconds)) return;
+		await rules((current) => ({ ...current, [pending.toolName]: seconds }));
+		await answerConnectorApproval(
+			input,
+			pending,
+			true,
+			`✅ Approved "${pending.toolName}"; later calls are approved ${seconds === 0 ? "without asking" : `after ${describeAutoDelay(seconds)}`} in this chat (/autoapprove changes it).`,
+		);
+	}
 }
 
 /**
@@ -2313,6 +2684,7 @@ export async function handleConnectorApprovalAction<
 		return;
 	}
 	input.pendingApprovals.delete(input.thread.id);
+	clearAutoApproveTimer(pending.approvalId);
 	rememberAnsweredApproval(connectorApprovalTag(pending.approvalId));
 	await input.client.respondToolApproval({
 		approvalId: pending.approvalId,
@@ -2371,6 +2743,7 @@ export async function maybeHandleConnectorApprovalReply<
 		return true;
 	}
 	input.pendingApprovals.delete(input.thread.id);
+	clearAutoApproveTimer(pending.approvalId);
 	rememberAnsweredApproval(connectorApprovalTag(pending.approvalId));
 	await input.client.respondToolApproval({
 		approvalId: pending.approvalId,

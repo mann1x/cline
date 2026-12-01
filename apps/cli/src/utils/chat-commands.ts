@@ -63,6 +63,10 @@ export type ChatCommandContext = {
 	 * or a message to start with). False leaves it to the plain command.
 	 */
 	newConversation?: (args: string) => Promise<boolean> | boolean;
+	/** The tools this chat approves without asking: list, set, or stop. */
+	autoApprove?: (args: string) => Promise<string> | string;
+	/** The approval bell: on, off, toggle, or its state. */
+	bell?: (args: string) => Promise<string> | string;
 
 	fork?: () =>
 		| Promise<ForkSessionResult | undefined>
@@ -331,6 +335,16 @@ export const CONNECTOR_MENU_COMMANDS: ReadonlyArray<{
 		description: "Allow file and shell tools",
 	},
 	{
+		command: "autoapprove",
+		usage: "[off [tool]|tool delay]",
+		description: "Tools approved without asking, at once or after a delay",
+	},
+	{
+		command: "bell",
+		usage: "[on|off]",
+		description: "Ping me when an approval needs an answer",
+	},
+	{
 		command: "yolo",
 		usage: "[on|off|toggle]",
 		description: "Approve tool calls without asking",
@@ -482,6 +496,20 @@ function createDefaultChatCommandHost(): ChatCommandHost {
 					return;
 				}
 				await context.reply(await context.useSession!(reference));
+			},
+		})
+		.register("command", {
+			names: ["/autoapprove"],
+			isAvailable: (context) => typeof context.autoApprove === "function",
+			run: async ({ args }, context) => {
+				await context.reply(await context.autoApprove!(args.join(" ").trim()));
+			},
+		})
+		.register("command", {
+			names: ["/bell"],
+			isAvailable: (context) => typeof context.bell === "function",
+			run: async ({ args }, context) => {
+				await context.reply(await context.bell!(args.join(" ").trim()));
 			},
 		})
 		.register("command", {

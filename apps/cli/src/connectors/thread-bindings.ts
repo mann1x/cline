@@ -29,6 +29,13 @@ export type ConnectorThreadState = {
 	 * the VS Code window with this label.
 	 */
 	pendingWindow?: string;
+	/**
+	 * Tools this chat approves without asking, by name: seconds to wait
+	 * before approving (0: at once), so a delayed one can still be denied.
+	 */
+	autoApprove?: Record<string, number>;
+	/** Approvals that need an answer ping the person (a mention). */
+	bell?: boolean;
 	/** What this chat's last /new started with, the card's defaults. */
 	newDefaults?: import("./new-card").NewChoices;
 };

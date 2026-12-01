@@ -8,13 +8,16 @@ import {
 	CONNECTOR_APPROVE_ACTION,
 	CONNECTOR_DENY_ACTION,
 	connectorApprovalTag,
+	describeAutoDelay,
 	escapeCardText,
 	handleConnectorAnswerAction,
 	handleConnectorApprovalAction,
+	handleConnectorAutoApproveAction,
 	handleConnectorNewCardAction,
 	handleConnectorUserTurn,
 	maybeHandleConnectorApprovalReply,
 	maybeHandleConnectorQuestionReply,
+	parseAutoDelay,
 	postConnectorApprovalPrompt,
 	postConnectorQuestion,
 	setConnectorCardSettler,
@@ -2668,5 +2671,88 @@ describe("the /new card", () => {
 		expect(
 			requestCapability.mock.calls.map((call) => call[0].payload?.action),
 		).toContain("attach");
+	});
+});
+
+describe("auto-approve on an approval card", () => {
+	const tempDirs: string[] = [];
+	afterEach(() => {
+		for (const dir of tempDirs.splice(0)) {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("offers delays, approves the call and remembers the tool, and stops on request", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "connector-auto-"));
+		tempDirs.push(dir);
+		const bindingsPath = join(dir, "threads.json");
+		const { thread, posts, getState } = createThread(
+			{ cwd: dir, workspaceRoot: dir },
+			true,
+		);
+		const approval = {
+			approvalId: "approval-0123456789abcdef-AUTO",
+			sessionId: "session-1",
+			toolCallId: "call-1",
+			toolName: "run_commands",
+		};
+		const pendingApprovals = new Map([["thread-1", { ...approval }]]);
+		const respondToolApproval = vi.fn(async () => undefined);
+		const tag = connectorApprovalTag(approval.approvalId);
+		await postConnectorApprovalPrompt(
+			thread as never,
+			"discord",
+			pendingApprovals.get("thread-1") as never,
+		);
+		const press = (value: string) =>
+			handleConnectorAutoApproveAction({
+				thread: thread as never,
+				value,
+				authorized: true,
+				client: { respondToolApproval } as never,
+				clientId: "client-1",
+				pendingApprovals: pendingApprovals as never,
+				transport: "telegram",
+				bindingsPath,
+				baseStartRequest: baseStartRequest({
+					cwd: dir,
+					workspaceRoot: dir,
+				}) as never,
+				errorLabel: "Discord",
+			});
+		expect(JSON.stringify(posts[0])).toContain("Auto-approve…");
+		await press(tag);
+		expect(JSON.stringify(posts.at(-1))).toContain(`${tag}:d:300`);
+		await press(`${tag}:back`);
+		expect(JSON.stringify(posts.at(-1))).toContain("Auto-approve…");
+		await press(`${tag}:d:30`);
+		expect(respondToolApproval).toHaveBeenCalledWith(
+			expect.objectContaining({
+				approvalId: approval.approvalId,
+				approved: true,
+			}),
+		);
+		expect((getState() as Record<string, unknown>).autoApprove).toEqual({
+			run_commands: 30,
+		});
+		expect(messageText(posts.at(-1))).toContain(
+			"later calls are approved after 30 s",
+		);
+		expect(pendingApprovals.size).toBe(0);
+		// A later press on the same card does nothing.
+		await press(`${tag}:d:0`);
+		expect(respondToolApproval).toHaveBeenCalledTimes(1);
+	});
+
+	it("reads delays as people write them", () => {
+		expect(parseAutoDelay("0")).toBe(0);
+		expect(parseAutoDelay("now")).toBe(0);
+		expect(parseAutoDelay("30s")).toBe(30);
+		expect(parseAutoDelay("5m")).toBe(300);
+		expect(parseAutoDelay("1h")).toBe(3600);
+		expect(parseAutoDelay("2h")).toBeUndefined();
+		expect(parseAutoDelay("soon")).toBeUndefined();
+		expect(describeAutoDelay(90)).toBe("90 s");
+		expect(describeAutoDelay(900)).toBe("15 min");
 	});
 });

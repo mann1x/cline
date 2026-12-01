@@ -26,10 +26,12 @@ import { CONNECT_ALREADY_RUNNING_EXIT_CODE, isProcessRunning } from "../common";
 import {
 	type ActiveConnectorTurn,
 	CONNECTOR_APPROVE_ACTION,
+	CONNECTOR_AUTO_ACTION,
 	CONNECTOR_DENY_ACTION,
 	CONNECTOR_NEW_ACTION,
 	handleConnectorAnswerAction,
 	handleConnectorApprovalAction,
+	handleConnectorAutoApproveAction,
 	handleConnectorNewCardAction,
 	handleConnectorUserTurn,
 	maybeHandleConnectorApprovalReply,
@@ -1342,6 +1344,26 @@ class TelegramConnector extends ConnectorBase<
 				});
 			},
 		);
+
+		// Auto-approve on an approval card: its delay choices, Back, Stop.
+		bot.onAction(CONNECTOR_AUTO_ACTION, async (event) => {
+			const thread = event.thread as Thread<TelegramThreadState> | null;
+			if (!thread) {
+				return;
+			}
+			await handleConnectorAutoApproveAction({
+				thread,
+				value: event.value,
+				authorized: await isAuthorizedActor(thread, event.user.userId),
+				client,
+				clientId,
+				pendingApprovals,
+				transport: "telegram",
+				bindingsPath,
+				baseStartRequest: startRequest,
+				errorLabel: "Telegram",
+			});
+		});
 
 		// The /new card's buttons.
 		bot.onAction(CONNECTOR_NEW_ACTION, async (event) => {
