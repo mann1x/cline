@@ -130,6 +130,42 @@ async function editConnectorText(
 	return await message.edit(connectorTextPayload(transport, text));
 }
 
+/**
+ * Turns a posted card into plain text, its buttons gone. A transport whose
+ * chat adapter cannot do that with an edit registers its own: Discord's edit
+ * of a card message changes its text and keeps the card and its buttons, so
+ * an answered approval still offered Approve and Deny.
+ */
+type ConnectorCardSettler = (
+	message: SentMessage,
+	text: string,
+) => Promise<void>;
+const connectorCardSettlers = new Map<string, ConnectorCardSettler>();
+
+export function setConnectorCardSettler(
+	transport: string,
+	settle: ConnectorCardSettler | undefined,
+): void {
+	if (settle) connectorCardSettlers.set(transport, settle);
+	else connectorCardSettlers.delete(transport);
+}
+
+/**
+ * Approval buttons already answered, by tag: a second press (a double click,
+ * or a press before the card's edit arrived) is ignored instead of answered
+ * with "no longer pending".
+ */
+const answeredApprovalTags = new Set<string>();
+const ANSWERED_TAGS_KEPT = 200;
+
+function rememberAnsweredApproval(tag: string): void {
+	answeredApprovalTags.add(tag);
+	if (answeredApprovalTags.size > ANSWERED_TAGS_KEPT) {
+		const oldest = answeredApprovalTags.values().next().value;
+		if (oldest !== undefined) answeredApprovalTags.delete(oldest);
+	}
+}
+
 function buildAttachments(input: {
 	userImages: string[];
 	userFiles: string[];
@@ -1683,7 +1719,16 @@ async function settleConnectorPrompt<TState extends ConnectorThreadState>(
 	if (card) {
 		const kept = card.prompt.split("\n").slice(0, -1).join("\n").trimEnd();
 		try {
-			await editConnectorText(card.message, transport, `${kept}\n\n${outcome}`);
+			const settle = connectorCardSettlers.get(transport);
+			if (settle) {
+				await settle(card.message, `${kept}\n\n${outcome}`);
+			} else {
+				await editConnectorText(
+					card.message,
+					transport,
+					`${kept}\n\n${outcome}`,
+				);
+			}
 			return;
 		} catch {
 			// Posted below instead.
@@ -1765,6 +1810,9 @@ export async function handleConnectorApprovalAction<
 	}
 	const pending = input.pendingApprovals.get(input.thread.id);
 	if (!pending || connectorApprovalTag(pending.approvalId) !== input.value) {
+		if (input.value && answeredApprovalTags.has(input.value)) {
+			return;
+		}
 		await postConnectorText(
 			input.thread,
 			input.transport,
@@ -1781,6 +1829,7 @@ export async function handleConnectorApprovalAction<
 		return;
 	}
 	input.pendingApprovals.delete(input.thread.id);
+	rememberAnsweredApproval(connectorApprovalTag(pending.approvalId));
 	await input.client.respondToolApproval({
 		approvalId: pending.approvalId,
 		approved,
@@ -1838,6 +1887,7 @@ export async function maybeHandleConnectorApprovalReply<
 		return true;
 	}
 	input.pendingApprovals.delete(input.thread.id);
+	rememberAnsweredApproval(connectorApprovalTag(pending.approvalId));
 	await input.client.respondToolApproval({
 		approvalId: pending.approvalId,
 		approved: decision.approved,

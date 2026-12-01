@@ -11,7 +11,7 @@ import {
 import type { Thread } from "chat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readBindings, writeBindings } from "../thread-bindings";
-import { __test__, discordConnector } from "./discord";
+import { __test__, discordConnector, settleDiscordCard } from "./discord";
 
 const parseDiscordArgsExactly = (rawArgs: string[]): ConnectDiscordOptions =>
 	(
@@ -818,5 +818,44 @@ describe("Discord slash commands", () => {
 				async () => new Response("bad", { status: 400 }),
 			),
 		).rejects.toThrow("HTTP 400");
+	});
+});
+
+describe("settleDiscordCard", () => {
+	it("patches the message in its thread with the text, no embed and no buttons", async () => {
+		const calls: Array<[string, RequestInit | undefined]> = [];
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async (url, init) => {
+				calls.push([String(url), init]);
+				return new Response("{}", { status: 200 });
+			});
+		try {
+			await settleDiscordCard(
+				"tok",
+				{ id: "99", threadId: "discord:1:2:3" },
+				'✅ Approved "run_commands"',
+			);
+			await settleDiscordCard(
+				"tok",
+				{ id: "98", threadId: "discord:1:2" },
+				"x".repeat(2100),
+			);
+		} finally {
+			fetchSpy.mockRestore();
+		}
+		expect(calls[0]?.[0]).toBe(
+			"https://discord.com/api/v10/channels/3/messages/99",
+		);
+		expect(calls[0]?.[1]?.method).toBe("PATCH");
+		expect(JSON.parse(String(calls[0]?.[1]?.body))).toEqual({
+			content: '✅ Approved "run_commands"',
+			embeds: [],
+			components: [],
+		});
+		expect(calls[1]?.[0]).toBe(
+			"https://discord.com/api/v10/channels/2/messages/98",
+		);
+		expect(JSON.parse(String(calls[1]?.[1]?.body)).content.length).toBe(2000);
 	});
 });

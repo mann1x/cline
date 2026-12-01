@@ -16,6 +16,7 @@ import {
 	maybeHandleConnectorQuestionReply,
 	postConnectorApprovalPrompt,
 	postConnectorQuestion,
+	setConnectorCardSettler,
 } from "./connector-host";
 
 vi.mock("./hooks", () => ({
@@ -2215,12 +2216,11 @@ describe("approval buttons", () => {
 		);
 		expect(pendingApprovals.size).toBe(0);
 		expect(posts).toEqual([{ raw: '✅ Approved "editor"' }]);
-		// Pressed again: nothing is pending any more.
+		// Pressed again (a double click, or before the card's edit arrived):
+		// already answered, so nothing is sent and nothing is said.
 		await press(CONNECTOR_DENY_ACTION, tag);
 		expect(respondToolApproval).toHaveBeenCalledTimes(1);
-		expect(posts.at(-1)).toEqual({
-			raw: "That approval is no longer pending.",
-		});
+		expect(posts).toHaveLength(1);
 	});
 
 	it("ignores a stale button and refuses someone the connector does not serve", async () => {
@@ -2365,6 +2365,51 @@ describe("questions (ask_question)", () => {
 		expect(edit).toHaveBeenCalledWith({
 			raw: 'Approval required for "editor"\nRequest: editor\n\n⛔ Denied "editor"',
 		});
+	});
+
+	it("settles a card through the transport's own settler when it has one", async () => {
+		const edit = vi.fn(async () => ({}) as never);
+		const settled: Array<[unknown, string]> = [];
+		setConnectorCardSettler("discord", async (message, text) => {
+			settled.push([message, text]);
+		});
+		try {
+			const sent = { id: "m-1", threadId: "discord:g:c:t", edit };
+			const thread = {
+				id: "thread-d",
+				post: async () => sent as never,
+			};
+			const approval = {
+				approvalId: "approval-discord-0123456789",
+				sessionId: "session-1",
+				toolCallId: "call-1",
+				toolName: "run_commands",
+			};
+			await postConnectorApprovalPrompt(
+				thread as never,
+				"discord",
+				approval as never,
+			);
+			await handleConnectorApprovalAction({
+				thread: thread as never,
+				actionId: CONNECTOR_APPROVE_ACTION,
+				value: connectorApprovalTag(approval.approvalId),
+				authorized: true,
+				client: { respondToolApproval: vi.fn(async () => undefined) } as never,
+				clientId: "client-1",
+				pendingApprovals: new Map([["thread-d", approval]]) as never,
+				transport: "discord",
+			});
+			expect(edit).not.toHaveBeenCalled();
+			expect(settled).toEqual([
+				[
+					sent,
+					'Approval required for "run_commands"\nRequest: run_commands\n\n✅ Approved "run_commands"',
+				],
+			]);
+		} finally {
+			setConnectorCardSettler("discord", undefined);
+		}
 	});
 
 	it("refuses a stale button and an unauthorized press", async () => {

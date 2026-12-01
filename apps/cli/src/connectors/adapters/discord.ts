@@ -36,6 +36,7 @@ import {
 	handleConnectorUserTurn,
 	maybeHandleConnectorApprovalReply,
 	maybeHandleConnectorQuestionReply,
+	setConnectorCardSettler,
 } from "../connector-host";
 import {
 	CONNECTOR_ANSWER_ACTION,
@@ -517,10 +518,38 @@ async function readDiscordBotRoleIds(input: {
 	return [...new Set(roleSets.flatMap((roles) => [...roles]))];
 }
 
+/**
+ * Edits a posted card into plain text and drops its embed and buttons. The
+ * chat adapter's edit sends only the parts it builds: text alone (the card
+ * stays) or a card (its buttons stay when the new card has none).
+ */
+export async function settleDiscordCard(
+	botToken: string,
+	message: { id: string; threadId: string },
+	text: string,
+): Promise<void> {
+	// discord:<guild>:<channel>[:<thread>]; a thread's messages live in it.
+	const [, , channelId, threadId] = message.threadId.split(":");
+	const target = threadId || channelId;
+	if (!target) {
+		throw new Error(`Not a Discord thread id: ${message.threadId}`);
+	}
+	await fetchDiscordJson({
+		botToken,
+		path: `/channels/${encodeURIComponent(target)}/messages/${encodeURIComponent(message.id)}`,
+		method: "PATCH",
+		body: {
+			content: text.length > 2000 ? `${text.slice(0, 1999)}…` : text,
+			embeds: [],
+			components: [],
+		},
+	});
+}
+
 async function fetchDiscordJson(input: {
 	botToken: string;
 	path: string;
-	method?: "GET" | "POST";
+	method?: "GET" | "POST" | "PATCH";
 	body?: unknown;
 }): Promise<unknown> {
 	const response = await fetch(`https://discord.com/api/v10${input.path}`, {
@@ -1706,6 +1735,9 @@ class DiscordConnector extends ConnectorBase<
 		});
 
 		await bot.initialize();
+		setConnectorCardSettler("discord", (message, text) =>
+			settleDiscordCard(options.botToken, message, text),
+		);
 		await registerDiscordSlashCommands(
 			options.botToken,
 			options.applicationId,
