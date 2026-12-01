@@ -115,7 +115,30 @@ async function offerReload(version: string): Promise<void> {
 	}
 }
 
+/** The update being downloaded or installed: one at a time per window. */
+let updateInFlight: { version: string; done: Promise<void> } | undefined
+
+/**
+ * One update at a time: a second press of Install and reload (or the
+ * scheduled install landing during a press) used to start a second download
+ * of the same file beside the first.
+ */
 async function runUpdate(
+	context: vscode.ExtensionContext,
+	release: { version: string; notesUrl: string; asset?: { name: string; url: string; size: number; sha256?: string } },
+): Promise<void> {
+	if (updateInFlight) {
+		void vscode.window.showInformationMessage(`Cerebriline ${updateInFlight.version} is already downloading.`)
+		return await updateInFlight.done
+	}
+	const done = runUpdateNow(context, release).finally(() => {
+		updateInFlight = undefined
+	})
+	updateInFlight = { version: release.version, done }
+	return await done
+}
+
+async function runUpdateNow(
 	context: vscode.ExtensionContext,
 	release: { version: string; notesUrl: string; asset?: { name: string; url: string; size: number; sha256?: string } },
 ): Promise<void> {
