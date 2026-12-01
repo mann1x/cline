@@ -18,6 +18,7 @@ function harness() {
 	const replies = new Map<string, (payload: Record<string, unknown>) => void>()
 	const respond = vi.fn(async (_type: string, _text?: string) => {})
 	const cancel = vi.fn(async () => {})
+	const newTask = vi.fn(async (_prompt: string) => {})
 	const bridge = new SessionBridge(
 		{
 			snapshot: () => snapshot,
@@ -31,6 +32,7 @@ function harness() {
 			},
 			respond,
 			cancel,
+			newTask,
 		},
 		{
 			clientId: () => "window-1",
@@ -65,7 +67,9 @@ function harness() {
 		for (const listener of agentListeners) listener(event, "lead")
 	}
 	const of = (command: string) => commands.filter((entry) => entry.command === command)
-	return { bridge, snapshot, setPhase, request, hubEvent, agent, commands, of, replies, respond, cancel }
+	const replyTo = (requestId: string) =>
+		commands.find((entry) => entry.command === "capability.respond" && entry.payload.requestId === requestId)?.payload
+	return { bridge, snapshot, setPhase, request, hubEvent, agent, commands, of, replies, respond, cancel, newTask, replyTo }
 }
 
 describe("SessionBridge", () => {
@@ -198,5 +202,91 @@ describe("describeApprovalAsk", () => {
 		expect(describeApprovalAsk(ask("tool", '{"tool":"newFileCreated","path":"x"}'))?.toolName).toBe("newFileCreated")
 		expect(describeApprovalAsk(ask("use_mcp_server", '{"serverName":"gh","toolName":"search"}'))?.toolName).toBe("gh/search")
 		expect(describeApprovalAsk(ask("completion_result", "done"))).toBeUndefined()
+	})
+
+	it("follows a turn typed at the desk: watch, then attach, with nothing lost in between", async () => {
+		const h = harness()
+		h.bridge.start()
+		h.request("w1", { action: "watch", requesterClientId: "discord-1" })
+		await Promise.resolve()
+		expect(h.replyTo("w1")).toBeUndefined()
+		// Typed at the desk.
+		h.snapshot.messages.push({ ts: 2, type: "say", say: "user_feedback", text: "run the tests" } as ClineMessage)
+		h.setPhase("streaming")
+		await vi.waitFor(() => expect(h.replyTo("w1")).toBeDefined())
+		const started = h.replyTo("w1")?.payload as Record<string, unknown>
+		expect(started).toEqual(expect.objectContaining({ started: true, sessionId: "s1", prompt: "run the tests" }))
+		// Output before the chat attached is kept, an approval is held back.
+		h.agent({ type: "content_start", contentType: "text", text: "Running" } as AgentEventLike)
+		h.snapshot.messages.push({ ts: 3, type: "ask", ask: "command", text: "npm test" } as ClineMessage)
+		h.setPhase("awaiting_approval", 3)
+		expect(h.of("capability.progress")).toHaveLength(0)
+		expect(h.of("approval.request")).toHaveLength(0)
+		h.request("a1", { action: "attach", turnId: started.turnId })
+		await vi.waitFor(() => expect(h.of("approval.request")).toHaveLength(1))
+		expect(h.of("capability.progress")[0]?.payload).toEqual({
+			requestId: "a1",
+			payload: { event: "assistant.delta", payload: { text: "Running" } },
+		})
+		h.replies.get("approval.request")?.({ approved: true })
+		await vi.waitFor(() => expect(h.respond).toHaveBeenCalledWith("yesButtonClicked", undefined))
+		h.agent({ type: "done", text: "All green", reason: "completed", iterations: 2 } as AgentEventLike)
+		h.setPhase("completed")
+		await vi.waitFor(() => expect(h.replyTo("a1")).toBeDefined())
+		expect(h.replyTo("a1")).toEqual(
+			expect.objectContaining({
+				ok: true,
+				payload: { result: { text: "All green", finishReason: "completed", iterations: 2 } },
+			}),
+		)
+	})
+
+	it("tells a watcher when the window moved to another conversation, and a replaced one", async () => {
+		const h = harness()
+		h.bridge.start()
+		h.request("w1", { action: "watch" })
+		await Promise.resolve()
+		h.request("w2", { action: "watch" })
+		await vi.waitFor(() => expect(h.replyTo("w1")).toBeDefined())
+		expect(h.replyTo("w1")?.payload).toEqual({ replaced: true })
+		h.snapshot.sessionId = "s2"
+		h.setPhase("idle")
+		await vi.waitFor(() => expect(h.replyTo("w2")).toBeDefined())
+		expect(h.replyTo("w2")?.payload).toEqual({ closed: true, sessionId: "s2" })
+	})
+
+	it("starts a fresh conversation in the window and replies with its id", async () => {
+		const h = harness()
+		h.bridge.start()
+		h.newTask.mockImplementation(async () => {
+			h.snapshot.sessionId = undefined
+			setTimeout(() => {
+				h.snapshot.sessionId = "s9"
+				h.setPhase("streaming")
+			}, 20)
+		})
+		h.request("f1", { action: "start", fresh: true, prompt: "hello", requesterClientId: "discord-1" }, "new")
+		await vi.waitFor(() => expect(h.replyTo("f1")).toBeDefined())
+		const reply = h.replyTo("f1")?.payload as Record<string, unknown>
+		expect(h.newTask).toHaveBeenCalledWith("hello")
+		expect(reply.sessionId).toBe("s9")
+		// Attaching follows it to its end.
+		h.request("a1", { action: "attach", turnId: reply.turnId }, "s9")
+		h.agent({ type: "done", text: "Hi", reason: "completed", iterations: 1 } as AgentEventLike)
+		h.setPhase("completed")
+		await vi.waitFor(() => expect(h.replyTo("a1")).toBeDefined())
+		expect((h.replyTo("a1")?.payload as { result: { text: string } }).result.text).toBe("Hi")
+	})
+
+	it("refuses a fresh conversation while a task runs in the window", async () => {
+		const h = harness()
+		h.bridge.start()
+		h.snapshot.phase = "streaming"
+		h.request("f1", { action: "start", fresh: true, prompt: "hello" }, "new")
+		await vi.waitFor(() => expect(h.replyTo("f1")).toBeDefined())
+		expect(h.replyTo("f1")).toEqual(
+			expect.objectContaining({ ok: false, error: expect.stringContaining("A task is running") }),
+		)
+		expect(h.newTask).not.toHaveBeenCalled()
 	})
 })

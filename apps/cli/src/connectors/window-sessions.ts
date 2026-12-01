@@ -28,9 +28,9 @@ export interface WindowSessionClient {
 	}): Promise<Record<string, unknown>>;
 }
 
+/** The window as the listing names it: its app and folder ("VSCodium · repo"). */
 function windowLabel(client: HubClientRecord): string {
-	const name = client.displayName?.trim();
-	return name?.startsWith("VS Code") ? name : "VS Code";
+	return client.displayName?.trim() || "VS Code";
 }
 
 /** The conversations open in VS Code windows, as `/sessions` lists them. */
@@ -118,6 +118,97 @@ export async function sendToWindow(
 		...(reply.queued === true ? { queued: true } : {}),
 	};
 }
+
+/**
+ * Begins a turn in a window and resolves once it has begun (`queued` when a
+ * turn already ran there): `fresh` begins a new conversation, and `sessionId`
+ * is then only the request's label.
+ */
+export async function startInWindow(
+	client: WindowSessionClient,
+	input: {
+		sessionId: string;
+		hostClientId: string;
+		prompt: string;
+		requesterClientId: string;
+		fresh?: boolean;
+	},
+): Promise<{ sessionId?: string; turnId?: string; queued?: boolean }> {
+	const reply = await client.requestCapability({
+		sessionId: input.sessionId,
+		capabilityName: SESSION_HOST_CAPABILITY,
+		targetClientId: input.hostClientId,
+		payload: {
+			action: "start",
+			prompt: input.prompt,
+			requesterClientId: input.requesterClientId,
+			...(input.fresh ? { fresh: true } : {}),
+		},
+		timeoutMs: 120_000,
+	});
+	return {
+		...(typeof reply.sessionId === "string"
+			? { sessionId: reply.sessionId }
+			: {}),
+		...(typeof reply.turnId === "string" ? { turnId: reply.turnId } : {}),
+		...(reply.queued === true ? { queued: true } : {}),
+	};
+}
+
+/** Follows a started turn from its start; resolves at its end, as `sendToWindow`. */
+export async function attachWindowTurn(
+	client: WindowSessionClient,
+	input: { sessionId: string; hostClientId: string; turnId: string },
+): Promise<{
+	result?: { text?: string; finishReason?: string; iterations?: number };
+}> {
+	const reply = await client.requestCapability({
+		sessionId: input.sessionId,
+		capabilityName: SESSION_HOST_CAPABILITY,
+		targetClientId: input.hostClientId,
+		payload: { action: "attach", turnId: input.turnId },
+		timeoutMs: null,
+	});
+	const result = reply.result;
+	return result && typeof result === "object" && !Array.isArray(result)
+		? { result: result as { text?: string } }
+		: {};
+}
+
+/**
+ * Waits for a turn begun at the desk in the window hosting a conversation.
+ * Resolves `started` (with the turn's id and prompt), `closed` (the window
+ * moved to another conversation) or `replaced` (another chat follows it now).
+ */
+export async function watchWindow(
+	client: WindowSessionClient,
+	input: { sessionId: string; hostClientId: string; requesterClientId: string },
+): Promise<{
+	started?: boolean;
+	turnId?: string;
+	prompt?: string;
+	closed?: boolean;
+	replaced?: boolean;
+}> {
+	const reply = await client.requestCapability({
+		sessionId: input.sessionId,
+		capabilityName: SESSION_HOST_CAPABILITY,
+		targetClientId: input.hostClientId,
+		payload: { action: "watch", requesterClientId: input.requesterClientId },
+		timeoutMs: null,
+	});
+	return {
+		...(reply.started === true ? { started: true } : {}),
+		...(typeof reply.turnId === "string" ? { turnId: reply.turnId } : {}),
+		...(typeof reply.prompt === "string" ? { prompt: reply.prompt } : {}),
+		...(reply.closed === true ? { closed: true } : {}),
+		...(reply.replaced === true ? { replaced: true } : {}),
+	};
+}
+
+/** What a chat following a window is told when the window moved on. */
+export const WINDOW_MOVED_TEXT =
+	"The VS Code window switched to another conversation, so this chat no longer follows it. /sessions lists the open ones.";
 
 /** The window's Cancel, for `/abort`. */
 export async function abortWindowTurn(

@@ -10,6 +10,7 @@ import { type HubCommandName, SESSION_HOST_CAPABILITY, SESSION_HOST_CLIENT_TYPE 
 import type { Controller } from "@core/controller"
 import { askResponse } from "@core/controller/task/askResponse"
 import { AskResponseRequest } from "@shared/proto/cline/task"
+import * as vscode from "vscode"
 import { Logger } from "@/shared/services/Logger"
 import { findMessagingHub } from "./messaging-hub"
 import { type BridgeHub, type BridgePanel, SessionBridge } from "./session-bridge"
@@ -30,6 +31,11 @@ function panelFor(controller: Controller): BridgePanel {
 			await askResponse(controller, AskResponseRequest.create({ responseType, text: text ?? "" }))
 		},
 		cancel: () => controller.cancelTask(),
+		newTask: async (prompt) => {
+			await controller.clearTask()
+			// Runs to the turn's end; the bridge follows it through its events.
+			void controller.initTask(prompt).catch(() => undefined)
+		},
 	}
 }
 
@@ -73,7 +79,8 @@ export function startSessionBridge(controller: Controller): { dispose(): void } 
 				url: hub.url,
 				authToken: hub.authToken,
 				clientType: SESSION_HOST_CLIENT_TYPE,
-				displayName: `VS Code${workspaceRoot ? ` · ${path.basename(workspaceRoot)}` : ""}`,
+				// The app's own name: VS Code and VSCodium can run side by side.
+				displayName: `${(vscode.env.appName || "VS Code").replace(/^Visual Studio Code/, "VS Code")}${workspaceRoot ? ` · ${path.basename(workspaceRoot)}` : ""}`,
 				capabilities: [
 					{ name: SESSION_HOST_CAPABILITY, description: "Continue this window's conversation from a chat." },
 				],

@@ -8,10 +8,13 @@ import { describe, expect, it, vi } from "vitest";
 import { formatSessionListing, pickListedSession } from "./session-directory";
 import {
 	abortWindowTurn,
+	attachWindowTurn,
 	findWindowHost,
 	listWindowSessions,
 	mergeListedSessions,
 	sendToWindow,
+	startInWindow,
+	watchWindow,
 } from "./window-sessions";
 
 function windowClient(
@@ -120,5 +123,69 @@ describe("window sessions", () => {
 		expect(hub.requestCapability).toHaveBeenLastCalledWith(
 			expect.objectContaining({ payload: { action: "abort" } }),
 		);
+	});
+});
+
+describe("following a window", () => {
+	it("starts a fresh conversation, attaches to its turn and watches for desk turns", async () => {
+		const requestCapability = vi
+			.fn()
+			.mockResolvedValueOnce({ sessionId: "s9", turnId: "turn-1" })
+			.mockResolvedValueOnce({ result: { text: "Hi" } })
+			.mockResolvedValueOnce({
+				started: true,
+				turnId: "turn-2",
+				prompt: "run the tests",
+			})
+			.mockResolvedValueOnce({ closed: true, sessionId: "s10" });
+		const hub = { listClients: vi.fn(async () => []), requestCapability };
+		expect(
+			await startInWindow(hub, {
+				sessionId: "new",
+				hostClientId: "w1",
+				prompt: "hello",
+				requesterClientId: "discord-1",
+				fresh: true,
+			}),
+		).toEqual({ sessionId: "s9", turnId: "turn-1" });
+		expect(
+			await attachWindowTurn(hub, {
+				sessionId: "s9",
+				hostClientId: "w1",
+				turnId: "turn-1",
+			}),
+		).toEqual({ result: { text: "Hi" } });
+		const watch = {
+			sessionId: "s9",
+			hostClientId: "w1",
+			requesterClientId: "discord-1",
+		};
+		expect(await watchWindow(hub, watch)).toEqual({
+			started: true,
+			turnId: "turn-2",
+			prompt: "run the tests",
+		});
+		expect(await watchWindow(hub, watch)).toEqual({ closed: true });
+		expect(requestCapability.mock.calls.map((call) => call[0])).toEqual([
+			expect.objectContaining({
+				sessionId: "new",
+				targetClientId: "w1",
+				payload: {
+					action: "start",
+					prompt: "hello",
+					requesterClientId: "discord-1",
+					fresh: true,
+				},
+			}),
+			expect.objectContaining({
+				payload: { action: "attach", turnId: "turn-1" },
+				timeoutMs: null,
+			}),
+			expect.objectContaining({
+				payload: { action: "watch", requesterClientId: "discord-1" },
+				timeoutMs: null,
+			}),
+			expect.anything(),
+		]);
 	});
 });

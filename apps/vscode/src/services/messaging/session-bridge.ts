@@ -14,6 +14,14 @@
  *   message (`ask_question`). Whichever side answers first wins: an approval
  *   answered in the panel withdraws the chat's.
  * - `abort`: the panel's Cancel.
+ * - `start`: like `send`, but replies as soon as the turn has begun, with its
+ *   id; `fresh` begins a new conversation in the window. `attach` then
+ *   reports the turn, from its start (what happened before the attach was
+ *   kept), and replies at its end.
+ * - `watch`: waits for a turn begun in the panel itself (typed at the desk)
+ *   and replies when one begins, with its prompt; the chat then `attach`es.
+ *   This is how a chat bound to the conversation follows it while the user
+ *   is away from the desk. One watcher per window; a newer one replaces it.
  *
  * It runs only while a hub runs; the window never starts one for it.
  */
@@ -23,6 +31,7 @@ import {
 	type HostedSession,
 	type HubEventEnvelope,
 	SESSION_HOST_CAPABILITY,
+	type SessionHostProgress,
 	type SessionHostSendResult,
 	sessionHostProgressFor,
 } from "@cline/shared"
@@ -49,6 +58,8 @@ export interface BridgePanel {
 	/** The panel's answer path: a message, or an approval's buttons. */
 	respond(response: "messageResponse" | "yesButtonClicked" | "noButtonClicked", text?: string): Promise<void>
 	cancel(): Promise<void>
+	/** Clears the open conversation and begins a new one with `prompt` (not awaited to its end). */
+	newTask(prompt: string): Promise<void>
 }
 
 /** What the bridge needs of the hub connection. */
@@ -128,19 +139,53 @@ export function describeQuestionAsk(message: ClineMessage): { question: string; 
 }
 
 interface ActiveTurn {
-	requestId: string
+	turnId: string
+	/** The request reporting the turn; unset until a chat attaches. */
+	requestId?: string
 	sessionId: string
 	requesterClientId?: string
+	/** Progress from before the attach, sent when it comes. */
+	buffered: SessionHostProgress[]
+	/** An approval or question phase reached before the attach. */
+	deferred?: TurnState
 	finalText?: string
 	finishReason?: string
 	iterations?: number
 	sawWork: boolean
+	done: boolean
+	ended: Promise<void>
 	finish: () => void
+}
+
+interface Watcher {
+	sessionId: string
+	requesterClientId?: string
+	resolve: (result: Record<string, unknown>) => void
+}
+
+/** Progress kept for a turn nobody reports yet; past it, the oldest go. */
+const MAX_BUFFERED = 2000
+/** How long a fresh conversation may take to get its id. */
+const FRESH_START_MS = 60_000
+
+/** What the user said last: a desk turn's prompt, as the chat shows it. */
+export function lastUserText(messages: readonly ClineMessage[]): string {
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index]
+		if (message?.type === "say" && (message.say === "user_feedback" || message.say === "task") && message.text?.trim()) {
+			return message.text
+		}
+	}
+	return ""
 }
 
 export class SessionBridge {
 	private readonly disposers: Array<() => void> = []
 	private turn?: ActiveTurn
+	/** The last turn that ended, for an attach that comes after its end. */
+	private lastTurn?: ActiveTurn
+	private watcher?: Watcher
+	private turnCount = 0
 	/** The ask (by ts) whose approval or question is out with the chat. */
 	private readonly forwarded = new Map<number, { kind: "approval" | "question"; toolCallId?: string; approvalId?: string }>()
 	private lastPublished = ""
@@ -165,9 +210,7 @@ export class SessionBridge {
 				}
 				for (const progress of sessionHostProgressFor(event, teamRole)) {
 					turn.sawWork = true
-					void this.hub
-						.command("capability.progress", { requestId: turn.requestId, payload: progress }, turn.sessionId)
-						.catch(() => undefined)
+					this.emit(turn, progress)
 				}
 			}),
 		)
@@ -177,6 +220,68 @@ export class SessionBridge {
 	dispose(): void {
 		for (const dispose of this.disposers.splice(0)) dispose()
 		this.turn?.finish()
+		this.watcher?.resolve({ closed: true })
+		this.watcher = undefined
+	}
+
+	private newTurn(sessionId: string, requesterClientId?: string, requestId?: string): ActiveTurn {
+		let finish!: () => void
+		const ended = new Promise<void>((resolve) => {
+			finish = resolve
+		})
+		const turn: ActiveTurn = {
+			turnId: `turn-${Date.now()}-${++this.turnCount}`,
+			sessionId,
+			buffered: [],
+			sawWork: false,
+			done: false,
+			ended,
+			finish: () => {
+				if (turn.done) return
+				turn.done = true
+				this.lastTurn = turn
+				// Nobody reports it: nothing waits for its end to clear it.
+				if (!turn.requestId && this.turn === turn) this.turn = undefined
+				finish()
+			},
+			...(requesterClientId ? { requesterClientId } : {}),
+			...(requestId ? { requestId } : {}),
+		}
+		return turn
+	}
+
+	private emit(turn: ActiveTurn, progress: SessionHostProgress): void {
+		if (!turn.requestId) {
+			if (turn.buffered.length >= MAX_BUFFERED) turn.buffered.shift()
+			turn.buffered.push(progress)
+			return
+		}
+		void this.hub
+			.command("capability.progress", { requestId: turn.requestId, payload: progress }, turn.sessionId)
+			.catch(() => undefined)
+	}
+
+	/** The turn's end, as `send` and `attach` reply with it. */
+	private turnResult(turn: ActiveTurn): Record<string, unknown> {
+		const result: SessionHostSendResult = {
+			result: {
+				text: turn.finalText ?? lastAssistantText(this.panel.snapshot().messages),
+				...(turn.finishReason ? { finishReason: turn.finishReason } : {}),
+				...(turn.iterations !== undefined ? { iterations: turn.iterations } : {}),
+			},
+		}
+		return result as Record<string, unknown>
+	}
+
+	/** A watcher whose conversation is no longer the open one is told so. */
+	private checkWatcher(): void {
+		const watcher = this.watcher
+		if (!watcher) return
+		const open = this.panel.snapshot().sessionId
+		if (open && open !== watcher.sessionId) {
+			this.watcher = undefined
+			watcher.resolve({ closed: true, sessionId: open })
+		}
 	}
 
 	/** The listing, as client metadata. */
@@ -253,17 +358,31 @@ export class SessionBridge {
 		request: Record<string, unknown>,
 	): Promise<Record<string, unknown>> {
 		const snapshot = this.panel.snapshot()
+		const requesterClientId = typeof request.requesterClientId === "string" ? request.requesterClientId : undefined
+		const prompt = typeof request.prompt === "string" ? request.prompt : ""
+		if (request.action === "start" && request.fresh === true) {
+			return await this.startFresh(prompt, requesterClientId)
+		}
 		if (!sessionId || snapshot.sessionId !== sessionId) {
 			throw new Error("That conversation is no longer open in its VS Code window.")
 		}
-		if (request.action === "abort") {
-			await this.panel.cancel()
-			return { applied: true }
+		switch (request.action) {
+			case "abort":
+				await this.panel.cancel()
+				return { applied: true }
+			case "watch":
+				return await new Promise<Record<string, unknown>>((resolve) => {
+					this.watcher?.resolve({ replaced: true })
+					this.watcher = { sessionId, resolve, ...(requesterClientId ? { requesterClientId } : {}) }
+				})
+			case "attach":
+				return await this.attach(requestId, typeof request.turnId === "string" ? request.turnId : "")
+			case "send":
+			case "start":
+				break
+			default:
+				throw new Error(`Unknown session.host action: ${String(request.action)}`)
 		}
-		if (request.action !== "send") {
-			throw new Error(`Unknown session.host action: ${String(request.action)}`)
-		}
-		const prompt = typeof request.prompt === "string" ? request.prompt : ""
 		if (!prompt.trim()) {
 			throw new Error("Nothing to send.")
 		}
@@ -272,7 +391,73 @@ export class SessionBridge {
 			await this.panel.respond("messageResponse", prompt)
 			return { queued: true } satisfies SessionHostSendResult
 		}
+		if (request.action === "start") {
+			const turn = this.newTurn(sessionId, requesterClientId)
+			this.turn = turn
+			await this.panel.respond("messageResponse", prompt)
+			return { sessionId, turnId: turn.turnId }
+		}
 		return await this.runTurn(requestId, sessionId, prompt, request)
+	}
+
+	/** A new conversation in this window, begun with `prompt`; replies with its id. */
+	private async startFresh(prompt: string, requesterClientId?: string): Promise<Record<string, unknown>> {
+		if (!prompt.trim()) {
+			throw new Error("Nothing to send.")
+		}
+		const snapshot = this.panel.snapshot()
+		if (this.turn || TURN_PHASES.has(snapshot.phase) || WAITING_PHASES.has(snapshot.phase)) {
+			throw new Error("A task is running in that VS Code window. Wait for it, or stop it there, then start again.")
+		}
+		const before = snapshot.sessionId
+		const turn = this.newTurn("", requesterClientId)
+		this.turn = turn
+		try {
+			await this.panel.newTask(prompt)
+			const deadline = Date.now() + FRESH_START_MS
+			for (;;) {
+				const open = this.panel.snapshot().sessionId
+				if (open && open !== before) {
+					turn.sessionId = open
+					break
+				}
+				if (Date.now() > deadline) {
+					throw new Error("The new conversation did not start in the VS Code window.")
+				}
+				await new Promise((resolve) => setTimeout(resolve, 100))
+			}
+		} catch (error) {
+			if (this.turn === turn) this.turn = undefined
+			throw error
+		}
+		void this.publish()
+		return { sessionId: turn.sessionId, turnId: turn.turnId }
+	}
+
+	/** Reports a started turn from its beginning; replies at its end. */
+	private async attach(requestId: string, turnId: string): Promise<Record<string, unknown>> {
+		const turn = [this.turn, this.lastTurn].find((candidate) => candidate?.turnId === turnId)
+		if (!turn) {
+			throw new Error("That turn is no longer running in the VS Code window.")
+		}
+		turn.requestId = requestId
+		for (const progress of turn.buffered.splice(0)) {
+			this.emit(turn, progress)
+		}
+		const deferred = turn.deferred
+		turn.deferred = undefined
+		const now = this.panel.snapshot()
+		// Still waiting on it: the desk may have answered in the meantime.
+		if (deferred && !turn.done && now.phase === deferred.phase && now.anchorTs === deferred.anchorTs) {
+			this.onPhase(deferred)
+		}
+		try {
+			await turn.ended
+			return this.turnResult(turn)
+		} finally {
+			if (this.turn === turn) this.turn = undefined
+			void this.publish()
+		}
 	}
 
 	private async runTurn(
@@ -281,29 +466,16 @@ export class SessionBridge {
 		prompt: string,
 		request: Record<string, unknown>,
 	): Promise<Record<string, unknown>> {
-		let finish!: () => void
-		const ended = new Promise<void>((resolve) => {
-			finish = resolve
-		})
-		const turn: ActiveTurn = {
-			requestId,
+		const turn = this.newTurn(
 			sessionId,
-			requesterClientId: typeof request.requesterClientId === "string" ? request.requesterClientId : undefined,
-			sawWork: false,
-			finish,
-		}
+			typeof request.requesterClientId === "string" ? request.requesterClientId : undefined,
+			requestId,
+		)
 		this.turn = turn
 		try {
 			await this.panel.respond("messageResponse", prompt)
-			await ended
-			const result: SessionHostSendResult = {
-				result: {
-					text: turn.finalText ?? lastAssistantText(this.panel.snapshot().messages),
-					...(turn.finishReason ? { finishReason: turn.finishReason } : {}),
-					...(turn.iterations !== undefined ? { iterations: turn.iterations } : {}),
-				},
-			}
-			return result as Record<string, unknown>
+			await turn.ended
+			return this.turnResult(turn)
 		} finally {
 			if (this.turn === turn) this.turn = undefined
 			void this.publish()
@@ -313,10 +485,20 @@ export class SessionBridge {
 	private onPhase(state: TurnState): void {
 		void this.publish()
 		this.withdrawAnswered(state)
-		const turn = this.turn
+		this.checkWatcher()
+		let turn = this.turn
+		if (!turn && state.phase === "streaming" && this.watcher) {
+			// Typed at the desk, with a chat following: it gets this turn.
+			turn = this.startWatchedTurn()
+		}
 		if (!turn) return
 		if (state.phase === "streaming") {
 			turn.sawWork = true
+			return
+		}
+		if (!turn.requestId && WAITING_PHASES.has(state.phase)) {
+			// Asked before the chat attached: asked again when it does.
+			turn.deferred = state
 			return
 		}
 		const snapshot = this.panel.snapshot()
@@ -339,6 +521,23 @@ export class SessionBridge {
 		if (ENDED_PHASES.has(state.phase) && turn.sawWork) {
 			turn.finish()
 		}
+	}
+
+	private startWatchedTurn(): ActiveTurn | undefined {
+		const watcher = this.watcher
+		const snapshot = this.panel.snapshot()
+		if (!watcher || !snapshot.sessionId || snapshot.sessionId !== watcher.sessionId) return undefined
+		this.watcher = undefined
+		const turn = this.newTurn(snapshot.sessionId, watcher.requesterClientId)
+		turn.sawWork = true
+		this.turn = turn
+		watcher.resolve({
+			started: true,
+			sessionId: turn.sessionId,
+			turnId: turn.turnId,
+			prompt: lastUserText(snapshot.messages),
+		})
+		return turn
 	}
 
 	/** An approval the panel answered while the chat still had it: taken back. */

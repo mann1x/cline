@@ -67,11 +67,14 @@ import {
 } from "./thread-bindings";
 import {
 	abortWindowTurn,
+	attachWindowTurn,
 	findWindowHost,
 	listWindowSessions,
 	mergeListedSessions,
 	sendToWindow,
 	WINDOW_CLOSED_TEXT,
+	WINDOW_MOVED_TEXT,
+	watchWindow,
 } from "./window-sessions";
 
 export type ActiveConnectorTurn = {
@@ -1084,6 +1087,8 @@ export async function handleConnectorUserTurn<
 						sessionId: picked.session.sessionId,
 						hostClientId: picked.session.hostClientId,
 					});
+					// Turns begun at the desk are reported here too.
+					followWindowConversation(input, picked.session.sessionId, turnKey);
 					return describeBinding(picked.session);
 				}
 				// Rebinding leaves the conversation this chat was in running: it
@@ -1501,6 +1506,7 @@ async function runWindowTurn<TState extends ConnectorThreadState>(params: {
 		await postConnectorText(input.thread, input.transport, WINDOW_CLOSED_TEXT);
 		return;
 	}
+	followWindowConversation(input, sessionId, turnKey);
 	const running = Array.from(input.activeTurns?.values() ?? []).some(
 		(turn) => turn.sessionId === sessionId,
 	);
@@ -1527,6 +1533,135 @@ async function runWindowTurn<TState extends ConnectorThreadState>(params: {
 		hostClientId,
 		runTurn: send,
 	});
+}
+
+/**
+ * The chats following a VS Code window's conversation, by thread: each one
+ * runs a loop that waits for a turn begun at the desk and reports it here,
+ * so a chat bound with /use shows what happens in that conversation while
+ * the user is away from the desk. A loop ends when the chat is bound to
+ * something else, when the window moves to another conversation or stays
+ * gone for two minutes, or when a newer loop takes over.
+ */
+const windowFollows = new Map<
+	string,
+	{ sessionId: string; generation: number }
+>();
+let windowFollowGeneration = 0;
+const WINDOW_FOLLOW_RETRY_MS = 10_000;
+const WINDOW_FOLLOW_MAX_MISSES = 12;
+
+function followWindowConversation<TState extends ConnectorThreadState>(
+	input: ConnectorUserTurnInput<TState>,
+	sessionId: string,
+	turnKey: string,
+): void {
+	const key = input.thread.id;
+	if (windowFollows.get(key)?.sessionId === sessionId) {
+		return;
+	}
+	const generation = ++windowFollowGeneration;
+	windowFollows.set(key, { sessionId, generation });
+	void followWindowLoop(
+		input,
+		sessionId,
+		turnKey,
+		() => windowFollows.get(key)?.generation === generation,
+	)
+		.catch((error) =>
+			input.logger.core.log("Following the VS Code window stopped", {
+				severity: "warn",
+				transport: input.transport,
+				threadId: key,
+				sessionId,
+				error: error instanceof Error ? error.message : String(error),
+			}),
+		)
+		.finally(() => {
+			if (windowFollows.get(key)?.generation === generation) {
+				windowFollows.delete(key);
+			}
+		});
+}
+
+async function followWindowLoop<TState extends ConnectorThreadState>(
+	input: ConnectorUserTurnInput<TState>,
+	sessionId: string,
+	turnKey: string,
+	alive: () => boolean,
+): Promise<void> {
+	const pause = () =>
+		new Promise((resolve) => setTimeout(resolve, WINDOW_FOLLOW_RETRY_MS));
+	let misses = 0;
+	while (alive()) {
+		const state = await loadThreadState(
+			input.thread,
+			input.bindingsPath,
+			input.baseStartRequest,
+		);
+		if (state.hostedBy !== "vscode" || state.sessionId?.trim() !== sessionId) {
+			return;
+		}
+		const hostClientId = await findWindowHost(input.client, sessionId).catch(
+			() => undefined,
+		);
+		if (!hostClientId) {
+			// Closed, or reloading: a reloaded window rejoins under a new id.
+			if (++misses > WINDOW_FOLLOW_MAX_MISSES) return;
+			await pause();
+			continue;
+		}
+		misses = 0;
+		let reply: Awaited<ReturnType<typeof watchWindow>>;
+		try {
+			reply = await watchWindow(input.client, {
+				sessionId,
+				hostClientId,
+				requesterClientId: input.clientId,
+			});
+		} catch {
+			// The window went away while waiting; look for it again.
+			await pause();
+			continue;
+		}
+		if (!alive() || reply.replaced) {
+			return;
+		}
+		if (reply.closed) {
+			await postConnectorText(input.thread, input.transport, WINDOW_MOVED_TEXT);
+			return;
+		}
+		if (!reply.started || !reply.turnId) {
+			continue;
+		}
+		const turnId = reply.turnId;
+		const prompt = reply.prompt?.trim() ?? "";
+		input.logger.core.log("Following a turn begun in the VS Code window", {
+			transport: input.transport,
+			threadId: input.thread.id,
+			sessionId,
+		});
+		await postConnectorText(
+			input.thread,
+			input.transport,
+			prompt
+				? `🖥 At the desk: ${prompt.length > 600 ? `${prompt.slice(0, 599)}…` : prompt}`
+				: "🖥 A task started at the desk.",
+		);
+		await runConnectorRuntimeTurn({
+			input,
+			sessionId,
+			request: {
+				config: input.baseStartRequest,
+				prompt,
+			} as ChatRunTurnRequest,
+			currentState: state,
+			turnKey,
+			hostClientId,
+			runTurn: () =>
+				attachWindowTurn(input.client, { sessionId, hostClientId, turnId }),
+		});
+	}
 }
 
 async function runConnectorRuntimeTurn<

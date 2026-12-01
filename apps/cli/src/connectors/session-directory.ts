@@ -166,7 +166,7 @@ export function describeBinding(session: ListedSession): string {
 	const folder = text(session.cwd) ?? text(session.workspaceRoot);
 	const finished = FINISHED.has(session.status?.toLowerCase() ?? "");
 	if (session.host) {
-		return `Now in "${sessionTitle(session)}", open in ${session.host}. Your messages go there, as if typed in its chat.`;
+		return `Now in "${sessionTitle(session)}", open in ${session.host}. Your messages go there, as if typed in its chat, and what is typed at the desk shows here.`;
 	}
 	return [
 		`Now in "${sessionTitle(session)}"${folder ? ` (${folder})` : ""}.`,

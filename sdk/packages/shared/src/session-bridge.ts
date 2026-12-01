@@ -39,6 +39,24 @@ export type SessionHostRequest =
 			/** The connector client that sent it: its chat answers the questions. */
 			requesterClientId?: string;
 	  }
+	/**
+	 * Like `send`, but the reply comes once the turn has begun: `{ sessionId,
+	 * turnId }`. `fresh` begins a new conversation in the window.
+	 */
+	| {
+			action: "start";
+			prompt: string;
+			fresh?: boolean;
+			requesterClientId?: string;
+	  }
+	/** Reports a started turn from its start; the reply is its end. */
+	| { action: "attach"; turnId: string }
+	/**
+	 * Waits for a turn begun in the window itself; the reply is `{ started,
+	 * sessionId, turnId, prompt }`, `{ closed }` when the window moved to
+	 * another conversation, or `{ replaced }` when another watcher took over.
+	 */
+	| { action: "watch"; requesterClientId?: string }
 	| { action: "abort" };
 
 /** The window's answer to a `send`. */
