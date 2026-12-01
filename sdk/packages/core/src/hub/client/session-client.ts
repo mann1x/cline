@@ -243,6 +243,12 @@ function mapHubEvent(event: HubEventEnvelope): HubStreamEvent | undefined {
 				eventType: "runtime.chat.media",
 				payload,
 			};
+		case "reasoning.delta":
+			return {
+				sessionId,
+				eventType: "runtime.chat.reasoning_delta",
+				payload,
+			};
 		case "usage.updated":
 			return {
 				sessionId,

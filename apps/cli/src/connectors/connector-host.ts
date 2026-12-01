@@ -2056,6 +2056,7 @@ async function followWindowLoop<TState extends ConnectorThreadState>(
 	const pause = () =>
 		new Promise((resolve) => setTimeout(resolve, WINDOW_FOLLOW_RETRY_MS));
 	let misses = 0;
+	let quickTurns = 0;
 	while (alive()) {
 		const state = await loadThreadState(
 			input.thread,
@@ -2095,6 +2096,7 @@ async function followWindowLoop<TState extends ConnectorThreadState>(
 			return;
 		}
 		if (!reply.started || !reply.turnId) {
+			await pause();
 			continue;
 		}
 		const turnId = reply.turnId;
@@ -2115,6 +2117,7 @@ async function followWindowLoop<TState extends ConnectorThreadState>(
 					? `🖥 At the desk: ${quoted}`
 					: "🖥 A task started at the desk.",
 		);
+		const began = Date.now();
 		await runConnectorRuntimeTurn({
 			input,
 			sessionId,
@@ -2128,6 +2131,24 @@ async function followWindowLoop<TState extends ConnectorThreadState>(
 			runTurn: () =>
 				attachWindowTurn(input.client, { sessionId, hostClientId, turnId }),
 		});
+		// A turn over at once is a window with nothing to follow: never a loop.
+		if (Date.now() - began < WINDOW_FOLLOW_RETRY_MS) {
+			if (++quickTurns >= 3) {
+				input.logger.core.log(
+					"Stopped following: the window's turns end at once",
+					{
+						severity: "warn",
+						transport: input.transport,
+						threadId: input.thread.id,
+						sessionId,
+					},
+				);
+				return;
+			}
+			await pause();
+		} else {
+			quickTurns = 0;
+		}
 	}
 }
 

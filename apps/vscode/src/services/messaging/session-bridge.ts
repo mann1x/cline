@@ -185,6 +185,8 @@ export class SessionBridge {
 	/** The last turn that ended, for an attach that comes after its end. */
 	private lastTurn?: ActiveTurn
 	private watcher?: Watcher
+	/** The waiting ask a watcher was last handed: never handed twice. */
+	private joinedAnchor?: number
 	private turnCount = 0
 	/** The ask (by ts) whose approval or question is out with the chat. */
 	private readonly forwarded = new Map<number, { kind: "approval" | "question"; toolCallId?: string; approvalId?: string }>()
@@ -554,6 +556,19 @@ export class SessionBridge {
 			return
 		}
 		if (!TURN_PHASES.has(snapshot.phase) && !WAITING_PHASES.has(snapshot.phase)) return
+		if (WAITING_PHASES.has(snapshot.phase)) {
+			// Only an ask a chat can answer, and only once: the end-of-task
+			// question was joined, ended at once and joined again (pandorum,
+			// 2026-12-01: the last reply posted every 1.5 s).
+			if (snapshot.anchorTs === undefined || snapshot.anchorTs === this.joinedAnchor) return
+			const anchor = snapshot.messages.find((message) => message.ts === snapshot.anchorTs)
+			const answerable =
+				snapshot.phase === "awaiting_approval"
+					? anchor !== undefined
+					: anchor !== undefined && !!describeQuestionAsk(anchor)
+			if (!answerable) return
+			this.joinedAnchor = snapshot.anchorTs
+		}
 		const turn = this.startWatchedTurn({ joined: true })
 		if (turn && WAITING_PHASES.has(snapshot.phase)) {
 			turn.deferred = { phase: snapshot.phase, anchorTs: snapshot.anchorTs, seq: 0 } as TurnState

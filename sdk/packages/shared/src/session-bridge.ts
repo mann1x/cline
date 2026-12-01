@@ -74,6 +74,7 @@ export interface SessionHostSendResult {
 export const SESSION_HOST_PROGRESS_EVENTS: ReadonlySet<string> = new Set([
 	"iteration.started",
 	"assistant.delta",
+	"reasoning.delta",
 	"tool.started",
 	"tool.finished",
 	"assistant.media",
@@ -151,6 +152,21 @@ export function sessionHostProgressFor(
 				event.text.length > 0
 			) {
 				return [{ event: "assistant.delta", payload: { text: event.text } }];
+			}
+			if (
+				event.contentType === "reasoning" &&
+				typeof event.reasoning === "string" &&
+				event.reasoning.length > 0
+			) {
+				return [
+					{
+						event: "reasoning.delta",
+						payload: {
+							text: event.reasoning,
+							redacted: event.redacted === true,
+						},
+					},
+				];
 			}
 			if (event.contentType === "tool") {
 				return [

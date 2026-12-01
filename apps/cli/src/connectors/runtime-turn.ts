@@ -155,6 +155,10 @@ export function createConnectorRuntimeTurnStream(input: {
 	transport: string;
 	conversationId: string;
 	onToolStatus?: (message: string) => Promise<void>;
+	/** The model's thinking as it streams (a reasoning delta). */
+	onReasoning?: (text: string) => void;
+	/** Thinking is over for now: text or a tool call began, or the turn ended. */
+	onThinkingEnd?: () => void;
 	onApprovalRequested?: (approval: PendingConnectorApproval) => Promise<void>;
 	/** An ask_question call for this client; without it the call is refused. */
 	onQuestionRequested?: (question: PendingConnectorQuestion) => Promise<void>;
@@ -275,7 +279,15 @@ export function createConnectorRuntimeTurnStream(input: {
 							segmentBreakPending = true;
 							return;
 						}
+						if (event.eventType === "runtime.chat.reasoning_delta") {
+							const text = event.payload.text;
+							if (typeof text === "string" && text) {
+								input.onReasoning?.(text);
+							}
+							return;
+						}
 						if (event.eventType === "runtime.chat.tool_call_start") {
+							input.onThinkingEnd?.();
 							segmentBreakPending = true;
 							void postStatus(
 								formatConnectorToolStatus({
@@ -321,6 +333,7 @@ export function createConnectorRuntimeTurnStream(input: {
 							}
 							return;
 						}
+						input.onThinkingEnd?.();
 						const resolved = resolveTextDelta(event.payload, streamedText);
 						streamedText = resolved.nextText;
 						if (resolved.newSegment) {
