@@ -33,6 +33,7 @@ import {
 	CONNECTOR_AUTO_ACTION,
 	CONNECTOR_DENY_ACTION,
 	CONNECTOR_NEW_ACTION,
+	CONNECTOR_THINK_ACTION,
 	handleConnectorAnswerAction,
 	handleConnectorApprovalAction,
 	handleConnectorAutoApproveAction,
@@ -40,6 +41,7 @@ import {
 	handleConnectorUserTurn,
 	maybeHandleConnectorApprovalReply,
 	maybeHandleConnectorQuestionReply,
+	pressThinking,
 	setConnectorCardSettler,
 	WINDOW_FOLLOW_RESUME,
 	windowBoundThreads,
@@ -1750,6 +1752,15 @@ class DiscordConnector extends ConnectorBase<
 				baseStartRequest: startRequest,
 				errorLabel: "Discord",
 			});
+		});
+
+		// Show or Hide thinking: whoever can see the chat may read it.
+		bot.onAction(CONNECTOR_THINK_ACTION, async (event) => {
+			if (!(await pressThinking(event.value))) {
+				await event.thread
+					?.post("That thinking is no longer kept; newer turns show theirs.")
+					.catch(() => undefined);
+			}
 		});
 
 		// The /new card's buttons.

@@ -65,6 +65,12 @@ import {
 	resolveConnectorSystemPrompt,
 } from "./session-runtime";
 import {
+	CONNECTOR_THINK_ACTION,
+	createThinkingView,
+	pressThinking,
+	type ThinkingView,
+} from "./thinking-view";
+import {
 	type ConnectorMuteTarget,
 	type ConnectorThreadState,
 	findMutedParticipantsForThread,
@@ -2180,6 +2186,17 @@ async function runConnectorRuntimeTurn<
 	input.activeTurns?.set(turnKey, activeTurn);
 	await input.thread.startTyping();
 	let toolStatusMessage: SentMessage | undefined;
+	// The model's thinking: one message, streamed only when someone opens it.
+	let thinkingView: ThinkingView | undefined;
+	const thinking = () => {
+		if (!THINKING_TRANSPORTS.has(input.transport)) return undefined;
+		thinkingView ??= createThinkingView({
+			post: async (card) => await input.thread.post(card as never),
+			escape: escapeCardText,
+			minEditMs: input.transport === "telegram" ? 2500 : 1500,
+		});
+		return thinkingView;
+	};
 	const postFinalReply = input.postFinalReply
 		? async (text: string) => {
 				await input.postFinalReply?.({ thread: input.thread, text });
@@ -2215,6 +2232,10 @@ async function runConnectorRuntimeTurn<
 				},
 				onApprovalRequested: async (approval) => {
 					await requestConnectorApproval(input, approval);
+				},
+				onReasoning: (text) => thinking()?.reasoning(text),
+				onThinkingEnd: () => {
+					void thinkingView?.pause();
 				},
 				...(input.pendingQuestions
 					? {
@@ -2256,6 +2277,7 @@ async function runConnectorRuntimeTurn<
 		);
 		await postConnectorGeneratedMedia(input.thread, generatedMedia);
 	} finally {
+		await thinkingView?.end().catch(() => undefined);
 		// A prompt still pending when the turn ends (/abort, a failure) can no
 		// longer be answered: its card says so, and its buttons go.
 		for (const pending of [
@@ -2379,6 +2401,11 @@ async function settleCardMessage(
 			.catch(() => undefined);
 	}
 }
+
+/** The chats that show the model's thinking behind a button. */
+const THINKING_TRANSPORTS = new Set(["telegram", "discord"]);
+
+export { CONNECTOR_THINK_ACTION, pressThinking };
 
 /** The chats where /new opens its card; elsewhere it stays a plain command. */
 const NEW_CARD_TRANSPORTS = new Set(["telegram", "discord"]);
