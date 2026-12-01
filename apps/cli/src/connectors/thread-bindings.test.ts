@@ -313,7 +313,7 @@ describe("clearBindingSessionIds", () => {
 });
 
 describe("mergeThreadState", () => {
-	it("does not freeze the start request's prompt or approvals into a chat", () => {
+	it("does not freeze the start request's prompt, approvals or folder into a chat", () => {
 		// pandorum, 2026-11-29: the binding saved at first contact kept the
 		// built-in prompt after the connector moved to the model's template.
 		const base = {
@@ -326,7 +326,10 @@ describe("mergeThreadState", () => {
 		const merged = mergeThreadState(null, undefined, base);
 		expect(merged.systemPrompt).toBeUndefined();
 		expect(merged.autoApproveTools).toBeUndefined();
-		expect(merged.cwd).toBe("/w");
+		// pandorum, 2026-12-01: a seeded folder kept known chats in the bot's
+		// old test folder after it moved to the hub sessions' folder.
+		expect(merged.cwd).toBeUndefined();
+		expect(merged.workspaceRoot).toBeUndefined();
 		const chosen = mergeThreadState(
 			{ autoApproveTools: true, systemPrompt: "own", cwd: "/other" },
 			undefined,

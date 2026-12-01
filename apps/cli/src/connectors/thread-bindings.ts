@@ -449,11 +449,12 @@ export function mergeThreadState<TState extends ConnectorThreadState>(
 		// `/yolo` sets it.
 		autoApproveTools:
 			threadState?.autoApproveTools ?? bindingState?.autoApproveTools,
-		cwd: threadState?.cwd || bindingState?.cwd || base.cwd,
-		workspaceRoot:
-			threadState?.workspaceRoot ||
-			bindingState?.workspaceRoot ||
-			base.workspaceRoot,
+		// Not seeded either: a copy saved at first contact kept every known
+		// chat in the folder the bot first ran in after the bot moved (a test
+		// folder on pandorum, 2026-12-01). Only `/cwd`, `/new <folder>` and
+		// `/use` set it; readers fall back to the start request's.
+		cwd: threadState?.cwd || bindingState?.cwd,
+		workspaceRoot: threadState?.workspaceRoot || bindingState?.workspaceRoot,
 		// Likewise never seeded: a copy of the start request's prompt saved at
 		// first contact froze the chat on it. On pandorum (2026-11-29) a chat
 		// that first met the built-in prompt kept it after the connector moved

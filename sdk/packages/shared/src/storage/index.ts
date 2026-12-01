@@ -5,6 +5,15 @@ export {
 	resolveConnectorVaultPath,
 	writeConnectorSecret,
 } from "./connector-vault";
+export {
+	defaultHubWorkspace,
+	ensureHubWorkspace,
+	HUB_WORKSPACE_DIRECTORY_NAME,
+	readHubWorkspaceSetting,
+	resolveHubSettingsPath,
+	resolveHubWorkspace,
+	writeHubWorkspace,
+} from "./hub-workspace";
 export { resolveExistingFilePath } from "./path-resolution";
 export {
 	AGENT_CONFIG_DIRECTORY_NAME,

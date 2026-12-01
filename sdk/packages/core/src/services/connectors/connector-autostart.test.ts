@@ -41,12 +41,14 @@ describe("connector autostart", () => {
 
 	it("persists connect args without interactive flags", () => {
 		useTempDataDir();
-		persistConnectorConnection(
-			"telegram",
-			"cline_bot",
-			["-k", "123:token", "-i", "--allow-user", "42", "--interactive"],
-			"/workspace",
-		);
+		persistConnectorConnection("telegram", "cline_bot", [
+			"-k",
+			"123:token",
+			"-i",
+			"--allow-user",
+			"42",
+			"--interactive",
+		]);
 
 		const record = withStore((store) =>
 			store.getConnection("telegram", "cline_bot"),
@@ -56,26 +58,14 @@ describe("connector autostart", () => {
 			"123:token",
 			"--allow-user",
 			"42",
-			"--cwd",
-			"/workspace",
 		]);
 		expect(record?.enabled).toBe(true);
 	});
 
 	it("reconnects only enabled connectors with stored connect args", async () => {
 		useTempDataDir();
-		persistConnectorConnection(
-			"telegram",
-			"cline_bot",
-			["-k", "123:token"],
-			"/telegram-workspace",
-		);
-		persistConnectorConnection(
-			"slack",
-			"workspace",
-			["--bot-token", "xoxb"],
-			"/slack-workspace",
-		);
+		persistConnectorConnection("telegram", "cline_bot", ["-k", "123:token"]);
+		persistConnectorConnection("slack", "workspace", ["--bot-token", "xoxb"]);
 		disableConnectorAutostart("slack");
 		withStore((store) =>
 			store.upsertConfig({ channel: "linear", values: { "-k": "lin" } }),
@@ -88,25 +78,7 @@ describe("connector autostart", () => {
 		expect(start).toHaveBeenCalledWith({
 			channel: "telegram",
 			instanceId: "cline_bot",
-			args: ["-k", "123:token", "--cwd", "/telegram-workspace"],
-		});
-		expect(attempts).toEqual([
-			{ channel: "telegram", instanceId: "cline_bot", ok: true },
-		]);
-	});
-
-	it("persists the originating workspace for env-only connectors", async () => {
-		useTempDataDir();
-		persistConnectorConnection("telegram", "cline_bot", [], "/workspace");
-
-		const start = vi.fn().mockResolvedValue(true);
-		const attempts = await reconnectPersistedConnectors({ start });
-
-		expect(start).toHaveBeenCalledTimes(1);
-		expect(start).toHaveBeenCalledWith({
-			channel: "telegram",
-			instanceId: "cline_bot",
-			args: ["--cwd", "/workspace"],
+			args: ["-k", "123:token"],
 		});
 		expect(attempts).toEqual([
 			{ channel: "telegram", instanceId: "cline_bot", ok: true },
@@ -128,20 +100,21 @@ describe("connector autostart", () => {
 		expect(attempts).toEqual([]);
 	});
 
-	it("preserves an explicitly configured workspace", () => {
+	it("keeps no folder: a bot's sessions use the hub's", () => {
 		useTempDataDir();
-		persistConnectorConnection(
-			"telegram",
-			"cline_bot",
-			["-k", "123:token", "--cwd=/explicit"],
-			"/ignored",
-		);
+		persistConnectorConnection("telegram", "cline_bot", [
+			"-k",
+			"123:token",
+			"--cwd=/explicit",
+			"--cwd",
+			"C:\\Program Files\\Microsoft VS Code",
+		]);
 
 		expect(
 			withStore(
 				(store) => store.getConnection("telegram", "cline_bot")?.connectArgs,
 			),
-		).toEqual(["-k", "123:token", "--cwd=/explicit"]);
+		).toEqual(["-k", "123:token"]);
 	});
 
 	it("reports failed reconnect attempts", async () => {

@@ -1,9 +1,14 @@
 import { spawn } from "node:child_process"
-import { homedir } from "node:os"
 import { buildConnectorConnectArgs, CONNECTOR_PLATFORMS, type ConnectorChannelsResponse } from "@cline/shared"
-import { connectorSecretKey, readConnectorSecret, resolveClineDataDir } from "@cline/shared/storage"
+import {
+	connectorSecretKey,
+	ensureHubWorkspace,
+	readConnectorSecret,
+	resolveClineDataDir,
+	resolveHubWorkspace,
+	writeHubWorkspace,
+} from "@cline/shared/storage"
 import { String as ProtoString, type StringRequest } from "@shared/proto/cline/common"
-import { HostProvider } from "@/hosts/host-provider"
 import { ExtensionRegistryInfo } from "@/registry"
 import { provisionMessagingCli, systemTarExtract } from "@/services/messaging/messaging-cli"
 import {
@@ -27,6 +32,8 @@ import type { Controller } from ".."
  * - `{op:"start", channel}`: starts the channel's bot from its settings.
  * - `{op:"stop"|"restart", channel, instanceId}`: through the hub. A stop
  *   stops the bot now and leaves whether it starts with the hub alone.
+ * - `{op:"hub-folder", folder}`: the folder hub sessions work in (empty:
+ *   back to ~/Cerebriline).
  * - `{op:"autostart", channel, instanceId, enabled}`: whether the saved bot
  *   starts with the hub (the card's "Start with the hub").
  * - `{op:"service", verb}`: `install`, `install-auto`, `uninstall`, `start`,
@@ -56,6 +63,8 @@ interface MessagingStatus {
 	service?: Record<string, unknown>
 	/** Where the service is offered, for the tab's wording. */
 	platform?: NodeJS.Platform
+	/** The folder hub sessions work in: every bot's, unless a chat moved. */
+	hubFolder?: string
 }
 
 async function getCli(download: boolean): Promise<{ executable?: string; error?: string }> {
@@ -88,6 +97,7 @@ async function status(cli: string | undefined, hub: HubEndpoint | undefined): Pr
 		out.supervised = supervised?.supervised ?? []
 	}
 	out.platform = process.platform
+	out.hubFolder = resolveHubWorkspace()
 	if (cli && SERVICE_PLATFORMS.has(process.platform)) {
 		const service = await runMessagingCli(cli, ["hub", "service", "status", "--json"])
 		try {
@@ -112,16 +122,9 @@ async function startChannel(cli: string, channels: ConnectorChannelsResponse, ch
 		throw new Error(`Save the ${platform?.name ?? channel} settings first.`)
 	}
 	const args = buildConnectorConnectArgs(platform, saved.values ?? {}, saved.security)
-	// Always a workspace: without one the bot took this process's folder,
-	// VS Code's install folder (pandorum, 2026-12-01), and kept it.
-	const firstFolder = await HostProvider.workspace
-		.getWorkspacePaths({})
-		.then((response) => response.paths[0])
-		.catch(() => undefined)
-	const cwd = saved.values?.["--cwd"]?.trim() || firstFolder || homedir()
-	if (!saved.values?.["--cwd"]?.trim()) {
-		args.push("--cwd", cwd)
-	}
+	// Never this process's folder: a bot started from here took VS Code's
+	// install folder (pandorum, 2026-12-01). Its sessions use the hub's.
+	const cwd = ensureHubWorkspace()
 	const env: Record<string, string | undefined> = { ...process.env }
 	for (const field of platform.fields) {
 		if (!field.secret) continue
@@ -212,6 +215,14 @@ export async function messagingAction(_controller: Controller, request: StringRe
 		const hub = await ensureMessagingHub(cli.executable)
 		if (op === "enable") {
 			return answer({ ok: true, ...(await status(cli.executable, hub)) })
+		}
+		if (op === "hub-folder") {
+			const folder = writeHubWorkspace(typeof action.folder === "string" ? action.folder : "")
+			return answer({
+				ok: true,
+				message: `Hub sessions now work in ${folder}. A running bot moves there when it restarts.`,
+				...(await status(cli.executable, hub)),
+			})
 		}
 		if (op === "configure") {
 			await messagingHubCommand(hub, "connector.configure", {

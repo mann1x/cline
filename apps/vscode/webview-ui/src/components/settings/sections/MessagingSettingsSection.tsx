@@ -113,6 +113,8 @@ interface Status {
 	supervised?: Supervised[]
 	service?: ServiceInfo
 	platform?: string
+	/** The folder hub sessions work in. */
+	hubFolder?: string
 }
 
 /** The service's words on each system: what it is, and what each switch does there. */
@@ -457,6 +459,57 @@ const ChannelCard = ({
 }
 
 /** The hub: its light, Start/Stop/Restart, and the two service switches. */
+/**
+ * The folder every hub session works in (each bot's chats, unless a chat
+ * moved with /new <folder> or /cwd). A draft until Save, like the bot cards:
+ * the 10 s refresh must not undo what is being typed.
+ */
+const HubFolder = ({
+	folder,
+	busy,
+	run,
+}: {
+	folder?: string
+	busy: boolean
+	run: (action: Record<string, unknown>) => Promise<boolean>
+}) => {
+	const [draft, setDraft] = useState(folder ?? "")
+	const [edited, setEdited] = useState(false)
+	useEffect(() => {
+		if (!edited) setDraft(folder ?? "")
+	}, [folder, edited])
+	return (
+		<div className="flex flex-col gap-1">
+			<VSCodeTextField
+				disabled={busy}
+				onInput={(event) => {
+					const next = (event.target as HTMLInputElement).value
+					if (next === draft) return
+					setDraft(next)
+					setEdited(true)
+				}}
+				placeholder="empty: ~/Cerebriline"
+				value={draft}>
+				Folder for hub sessions
+			</VSCodeTextField>
+			<span className="text-xs text-[var(--vscode-descriptionForeground)]">
+				Where the conversations the bots start read and change files. A chat can move with /new &lt;folder&gt; or /cwd.
+				Sessions in VS Code keep their window's folder.
+			</span>
+			<div className="flex gap-2">
+				<VSCodeButton
+					appearance="secondary"
+					disabled={busy || !edited}
+					onClick={async () => {
+						if (await run({ op: "hub-folder", folder: draft })) setEdited(false)
+					}}>
+					Save folder
+				</VSCodeButton>
+			</div>
+		</div>
+	)
+}
+
 const HubPanel = ({
 	status,
 	busy,
@@ -479,6 +532,7 @@ const HubPanel = ({
 			<p className="text-xs text-[var(--vscode-descriptionForeground)] m-0">
 				The hub runs the bots and the conversations they start. Stopping it lets running turns finish first.
 			</p>
+			<HubFolder busy={busy} folder={status.hubFolder} run={run} />
 			<div className="flex gap-2 flex-wrap">
 				{up ? (
 					<>

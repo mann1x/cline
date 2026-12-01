@@ -8,7 +8,11 @@ import {
 	SqliteSessionStore,
 } from "@cline/core";
 import { CLINE_DEFAULT_MODEL_ID, isOllamaNativeProvider } from "@cline/shared";
-import { resolveClineDataDir } from "@cline/shared/storage";
+import {
+	ensureHubWorkspace,
+	resolveClineDataDir,
+	resolveHubWorkspace,
+} from "@cline/shared/storage";
 import type { Thread } from "chat";
 import {
 	ensureOAuthProviderApiKey,
@@ -138,6 +142,10 @@ export async function buildConnectorStartRequest(input: {
 	}
 
 	const cwd = input.options.cwd;
+	// The hub sessions' folder is created when a bot first needs it.
+	if (cwd === resolveHubWorkspace()) {
+		ensureHubWorkspace();
+	}
 	const workspaceRoot = resolveWorkspaceRoot(cwd);
 	// Providers without a bundled catalog (e.g. a local Ollama server that has
 	// not been queried yet) expose a "default" placeholder instead of a model.

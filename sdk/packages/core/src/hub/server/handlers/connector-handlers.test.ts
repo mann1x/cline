@@ -223,8 +223,7 @@ describe("connector hub handlers", () => {
 				id: "telegram",
 				instanceId: "cline_bot",
 				enabled: true,
-				// The workspace it runs in shows, so it can be seen and changed.
-				values: { "--cwd": "/work" },
+				values: {},
 				security: { enabled: true, values: { userId: "1,2" } },
 				secretsSet: [],
 			}),

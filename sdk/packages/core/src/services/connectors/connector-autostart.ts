@@ -2,16 +2,7 @@ import {
 	type ConnectorConnectionRecord,
 	withConnectorStore,
 } from "@cline/shared/db";
-
-const INTERACTIVE_FLAGS = new Set(["-i", "--interactive"]);
-
-function normalizeReconnectArgs(args: string[], cwd: string): string[] {
-	const normalized = args.filter((arg) => !INTERACTIVE_FLAGS.has(arg));
-	const hasExplicitCwd = normalized.some(
-		(arg) => arg === "--cwd" || arg.startsWith("--cwd="),
-	);
-	return hasExplicitCwd ? normalized : [...normalized, "--cwd", cwd];
-}
+import { normalizeReconnectArgs } from "./connector-args";
 
 /**
  * Record a successful connector start so the connector can be reconnected
@@ -21,10 +12,9 @@ export function persistConnectorConnection(
 	channel: string,
 	instanceId: string,
 	rawArgs: string[],
-	cwd = process.cwd(),
 ): void {
 	try {
-		const reconnectArgs = normalizeReconnectArgs(rawArgs, cwd);
+		const reconnectArgs = normalizeReconnectArgs(rawArgs);
 		withConnectorStore((store) =>
 			store.recordConnected(channel, instanceId, reconnectArgs),
 		);

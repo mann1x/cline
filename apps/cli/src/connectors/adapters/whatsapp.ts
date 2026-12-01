@@ -8,6 +8,7 @@ import type {
 	ConnectWhatsAppOptions,
 	WhatsAppConnectorState,
 } from "@cline/shared";
+import { resolveHubWorkspace } from "@cline/shared/storage";
 import { Chat, ConsoleLogger, type Thread } from "chat";
 import type { Command } from "commander";
 import type { CliLoggerAdapter } from "../../logging/adapter";
@@ -288,7 +289,10 @@ class WhatsAppConnector extends ConnectorBase<
 				.option("--model <id>", "Model override")
 				.option("--api-key <key>", "Provider API key override")
 				.option("--system <prompt>", "System prompt override")
-				.option("--cwd <path>", "Workspace / cwd for runtime")
+				.option(
+					"--cwd <path>",
+					"Folder for this run's sessions (default: the hub sessions' folder, ~/Cerebriline)",
+				)
 				.option("--mode <act|plan>", "Agent mode", "act")
 				.option("-i, --interactive", "Keep connector in foreground")
 				.option("--no-tools", "Disable tools for WhatsApp sessions")
@@ -365,7 +369,8 @@ class WhatsAppConnector extends ConnectorBase<
 			verifyToken:
 				opts.verifyToken?.trim() || process.env.WHATSAPP_VERIFY_TOKEN?.trim(),
 			apiVersion: opts.apiVersion?.trim() || "v21.0",
-			cwd: opts.cwd || process.cwd(),
+			// Not this process's folder: the hub sessions' one (resolveHubWorkspace).
+			cwd: opts.cwd || resolveHubWorkspace(),
 			model: opts.model,
 			provider: opts.provider,
 			apiKey: opts.apiKey,

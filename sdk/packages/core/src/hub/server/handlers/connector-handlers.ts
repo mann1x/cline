@@ -108,22 +108,6 @@ function listConfiguredConnectors(): ConfiguredConnectorRecord[] {
 			const connections = withConnectorStore((store) =>
 				store.listConnections(entry.channel),
 			);
-			// What a Save keeps when such a field is left empty, shown as what
-			// it is: the bot's workspace from its saved arguments.
-			const only = connections.length === 1 ? connections[0] : undefined;
-			const fromConnection: Record<string, string> =
-				only && platform
-					? connectorSettingsFromArgs(platform, only.connectArgs).values
-					: {};
-			for (const field of platform?.fields ?? []) {
-				if (
-					field.keepWhenEmpty &&
-					!values[field.flag]?.trim() &&
-					fromConnection[field.flag]
-				) {
-					values[field.flag] = fromConnection[field.flag] ?? "";
-				}
-			}
 			if (legacy.length > 0) {
 				withConnectorStore((store) =>
 					store.upsertConfig({

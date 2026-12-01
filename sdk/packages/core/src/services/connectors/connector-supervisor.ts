@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { openSync } from "node:fs";
+import { existsSync, openSync } from "node:fs";
 import {
 	CLINE_CONNECTOR_SUPERVISED_ENV,
 	type ConnectorCliLaunchSpec,
@@ -13,8 +13,10 @@ import {
 import {
 	ensureParentDir,
 	resolveConnectorLogPath,
+	resolveHubWorkspace,
 } from "@cline/shared/storage";
 import { listActiveConnectors } from "./active-connectors";
+import { normalizeReconnectArgs } from "./connector-args";
 import {
 	disableConnectorAutostart,
 	getPersistedConnectorConnection,
@@ -412,9 +414,18 @@ export class ConnectorSupervisor {
 		try {
 			const child = this.spawnProcess(
 				spec.launcher,
-				[...spec.connectArgsPrefix, entry.channel, ...entry.args],
+				// No --cwd, even one an earlier build saved: a bot's sessions run in
+				// the hub's folder.
+				[
+					...spec.connectArgsPrefix,
+					entry.channel,
+					...normalizeReconnectArgs(entry.args),
+				],
 				{
-					cwd: spec.cwd,
+					// The hub sessions' folder once it exists (the bot creates it).
+					cwd: existsSync(resolveHubWorkspace())
+						? resolveHubWorkspace()
+						: spec.cwd,
 					env: {
 						...buildConnectorChildEnv(),
 						// Tells the connector to run in this process rather than asking
