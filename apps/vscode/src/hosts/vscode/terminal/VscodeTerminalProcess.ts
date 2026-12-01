@@ -24,6 +24,7 @@ import type {
 import type { MarkerlessCompletionCause } from "@/services/telemetry/TelemetryService"
 import { Logger } from "@/shared/services/Logger"
 import { Osc633EventType, Osc633Parser } from "./osc633Parser"
+import { POWERSHELL_EXIT_CODE_PROPERTY } from "./powershell-profile"
 import { classifyShellPrompt, getLastLine, isPowerShellContinuationPrompt, isWindowsShellPrompt } from "./shellPromptHeuristics"
 import { shouldFallBackToTerminalSnapshot, terminalSnapshotFallbackMessage } from "./terminal-output-fallback"
 
@@ -86,6 +87,8 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 	isHot = false
 	private hotTimer: NodeJS.Timeout | null = null
 	private exitCode: number | null | undefined = undefined
+	/** The real exit code a PowerShell terminal reported (powershell-profile.ts). */
+	private reportedExitCode: number | undefined = undefined
 	private signal: NodeJS.Signals | null = null
 	private terminalClosedMidCommand = false
 	private unobservedCommand: UnobservedTerminalCommand | undefined
@@ -96,6 +99,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 
 	async run(terminal: vscode.Terminal, command: string) {
 		this.exitCode = undefined
+		this.reportedExitCode = undefined
 		this.signal = null
 		this.unobservedCommand = undefined
 
@@ -368,6 +372,15 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 							didSeeCommandExecuted = true
 							inCommandOutput = true
 							preCommandBuffer = "" // discard pre-C text (was prompt/echo)
+						} else if (
+							seg.event.type === Osc633EventType.Property &&
+							seg.event.key === POWERSHELL_EXIT_CODE_PROPERTY &&
+							didSeeCommandExecuted
+						) {
+							const reported = Number.parseInt(seg.event.value, 10)
+							if (!Number.isNaN(reported)) {
+								this.reportedExitCode = reported
+							}
 						} else if (seg.event.type === Osc633EventType.CommandFinished) {
 							didSeeCommandFinished = true
 							inCommandOutput = false
@@ -505,6 +518,12 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 			// fire in time.
 			if (eventExitCode !== undefined) {
 				this.exitCode = eventExitCode
+			}
+			// VS Code's PowerShell integration says only 0 or 1: it decides
+			// whether the command failed. The terminal's own report says which
+			// code a failing program returned; 0 there means a cmdlet failed.
+			if (this.exitCode !== 0 && this.reportedExitCode !== undefined && this.reportedExitCode !== 0) {
+				this.exitCode = this.reportedExitCode
 			}
 
 			// If we never saw the CommandExecuted (C) marker (e.g. ssh/nested

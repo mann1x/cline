@@ -8,6 +8,7 @@ import {
 	type TerminalProcessResultPromise as ITerminalProcessResultPromise,
 } from "@/integrations/terminal/types"
 import { Logger } from "@/shared/services/Logger"
+import { isPowerShell, POWERSHELL_EXIT_CODE_REPORTER } from "./powershell-profile"
 import { DEFAULT_MAX_TERMINALS, normalizeMaxTerminals, TerminalLimitReachedError } from "./terminal-limit"
 import { mergePromise, VscodeTerminalProcess } from "./VscodeTerminalProcess"
 import { TerminalInfo, TerminalRegistry } from "./VscodeTerminalRegistry"
@@ -92,6 +93,19 @@ export class VscodeTerminalManager {
 	 */
 	private static effectiveShellPath(shellPath: string | undefined): string {
 		return shellPath ?? getShell()
+	}
+
+	/**
+	 * The command as sent: the first one in a PowerShell terminal carries the
+	 * real-exit-code reporter in front (powershell-profile.ts), once per
+	 * terminal. One line, so the command keeps its own line in the history.
+	 */
+	static withExitCodeReporter(terminalInfo: TerminalInfo, command: string): string {
+		if (terminalInfo.exitCodeReporter || !isPowerShell(VscodeTerminalManager.effectiveShellPath(terminalInfo.shellPath))) {
+			return command
+		}
+		terminalInfo.exitCodeReporter = true
+		return `${POWERSHELL_EXIT_CODE_REPORTER}; ${command}`
 	}
 
 	constructor() {
@@ -222,6 +236,7 @@ export class VscodeTerminalManager {
 		vscodeTerminalInfo.lastActive = Date.now()
 		const process = new VscodeTerminalProcess()
 		this.processes.set(vscodeTerminalInfo.id, process)
+		const sent = VscodeTerminalManager.withExitCodeReporter(vscodeTerminalInfo, command)
 
 		process.once("completed", () => {
 			Logger.log(`[TerminalManager] Terminal ${vscodeTerminalInfo.id} completed, setting busy to false`)
@@ -268,7 +283,7 @@ export class VscodeTerminalManager {
 		// if shell integration is already active, run the command immediately
 		if (vscodeTerminalInfo.terminal.shellIntegration) {
 			process.waitForShellIntegration = false
-			this.runTerminalProcess(process, vscodeTerminalInfo.terminal, command)
+			this.runTerminalProcess(process, vscodeTerminalInfo.terminal, sent)
 		} else {
 			// docs recommend waiting 3s for shell integration to activate
 			Logger.log(
@@ -580,6 +595,23 @@ export class VscodeTerminalManager {
 		// and existing terminals with a different effective shell are simply
 		// skipped during reuse matching.
 		this.defaultTerminalProfile = profileId
+	}
+
+	/**
+	 * Close the terminal of a command that was told to stop and did not.
+	 *
+	 * Ctrl+C is all VS Code offers, and a program that ignores it (one reading
+	 * raw keys, where Ctrl+C is a key) kept its terminal busy with nothing
+	 * tracking it: pandorum, 2026-12-01, a stray terminal per such command
+	 * until the terminal limit was reached. Closing the terminal ends the
+	 * program with it.
+	 */
+	closeStoppedTerminal(terminalInfo: ITerminalInfo): void {
+		const vscodeTerminalInfo = terminalInfo as unknown as TerminalInfo
+		Logger.log(`[TerminalManager] Terminal ${vscodeTerminalInfo.id}: the command ignored Ctrl+C; closing the terminal`)
+		this.evictTerminal(vscodeTerminalInfo)
+		TerminalRegistry.queueTerminalForCleanup(vscodeTerminalInfo, "stopped")
+		TerminalRegistry.disposeTerminalsPendingCleanup("stopped")
 	}
 
 	private evictTerminal(terminalInfo: TerminalInfo): void {

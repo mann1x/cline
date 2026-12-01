@@ -10,6 +10,8 @@ export interface TerminalInfo {
 	id: number
 	shellPath?: string
 	lastActive: number
+	/** The real-exit-code reporter is installed (powershell-profile.ts). */
+	exitCodeReporter?: boolean
 	pendingCwdChange?: string
 	cwdResolved?: {
 		resolve: () => void
@@ -28,7 +30,7 @@ export interface TerminalInfo {
  * track of. `over-limit` is an idle terminal closed to make room for a new one
  * under the "Maximum terminals" setting.
  */
-export type TerminalCleanupReason = "abandoned-during-preparation" | "unobserved-command" | "over-limit"
+export type TerminalCleanupReason = "abandoned-during-preparation" | "unobserved-command" | "over-limit" | "stopped"
 
 /** The terminal name every Cline-created terminal carries. */
 export const CLINE_TERMINAL_NAME = "Cerebriline"
@@ -101,6 +103,8 @@ export class TerminalRegistry {
 			id: TerminalRegistry.nextTerminalId,
 			shellPath,
 			lastActive: Date.now(),
+			// The no-profile launch installs it in its own arguments.
+			exitCodeReporter: terminalOptions.shellArgs !== undefined,
 		}
 		TerminalRegistry.terminals.push(newInfo)
 		return newInfo

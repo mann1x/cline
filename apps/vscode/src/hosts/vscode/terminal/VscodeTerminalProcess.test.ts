@@ -315,6 +315,37 @@ describe("TerminalProcess (Integration Tests)", () => {
 			process.getCompletionDetails().exitCode?.should.equal(1)
 		})
 
+		for (const [reported, expected, what] of [
+			[9, 9, "takes a failing program's real exit code from the PowerShell terminal's own report"],
+			[0, 1, "keeps VS Code's failure when the terminal reports 0 (a failing cmdlet)"],
+		] as const) {
+			it(what, async () => {
+				const terminal = TerminalRegistry.createTerminal().terminal
+				createdTerminals.push(terminal)
+				const reportedMarker = `\x1b]633;P;ClineExitCode=${reported}\x07`
+				const mockExecution = {
+					read: () => createMockStream(["python x.py", OSC633_C, "failing", reportedMarker, OSC633_D]),
+				}
+				const mockExecuteCommand = sandbox.stub().returns(mockExecution)
+				sandbox.stub(terminal, "shellIntegration").get(() => ({ executeCommand: mockExecuteCommand }))
+				let endListener: ((e: vscode.TerminalShellExecutionEndEvent) => unknown) | undefined
+				sandbox.stub(vscode.window, "onDidEndTerminalShellExecution").callsFake((listener) => {
+					endListener = listener
+					return { dispose: () => {} }
+				})
+				const runPromise = process.run(terminal, "python x.py")
+				// VS Code's PowerShell integration: 1 for any failure.
+				endListener?.({
+					terminal,
+					execution: mockExecution,
+					exitCode: 1,
+				} as unknown as vscode.TerminalShellExecutionEndEvent)
+				await sandbox.clock.tickAsync(3000)
+				await runPromise
+				process.getCompletionDetails().exitCode?.should.equal(expected)
+			})
+		}
+
 		it("completes when the shell execution ends while the read stream remains open", async () => {
 			const terminal = TerminalRegistry.createTerminal().terminal
 			createdTerminals.push(terminal)

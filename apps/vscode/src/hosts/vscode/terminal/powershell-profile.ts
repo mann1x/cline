@@ -16,6 +16,39 @@ import { basename, join } from "node:path"
  * VS Code's own `shellIntegration.ps1`, the way VS Code's manual setup does.
  */
 
+/**
+ * The property a PowerShell terminal reports its real exit code under.
+ *
+ * VS Code's PowerShell integration reports only `[int]!$?`: 0, or 1 for any
+ * failure. On pandorum (2026-12-01) a program exiting 9 came back as "exit
+ * code 1" every time, the one fact about a failure the model is given.
+ */
+export const POWERSHELL_EXIT_CODE_PROPERTY = "ClineExitCode"
+
+/**
+ * One statement that makes a PowerShell terminal report a program's real
+ * exit code.
+ *
+ * VS Code's prompt function writes its 0/1 and then calls the user's original
+ * prompt, kept in `$Global:__VSCodeState.OriginalPrompt`. This wraps that
+ * original prompt to write `OSC 633 ; P ; ClineExitCode=<$LASTEXITCODE>`,
+ * which lands before VS Code's command-finished marker, inside the command's
+ * output. VS Code's 0/1 still decides whether the command failed; this only
+ * says which code a failing program returned. `$LASTEXITCODE` is reset after
+ * each command, so a failing cmdlet after a failing program is not reported
+ * with the program's old code. `$?` is put back before the user's prompt
+ * runs, so a prompt that shows failures still does. Idempotent, and does
+ * nothing where VS Code's integration is not loaded.
+ */
+export const POWERSHELL_EXIT_CODE_REPORTER =
+	"if ($Global:__VSCodeState -and -not $Global:__ClineExitPrompt) { " +
+	"$Global:__ClineExitPrompt = $Global:__VSCodeState.OriginalPrompt; " +
+	"$Global:__VSCodeState.OriginalPrompt = { $ok = $?; " +
+	"$c = [int]$Global:LASTEXITCODE; $Global:LASTEXITCODE = 0; " +
+	`[Console]::Write("$([char]27)]633;P;${POWERSHELL_EXIT_CODE_PROPERTY}=$c$([char]7)"); ` +
+	"if (-not $ok) { Write-Error 'failure' -ea Ignore }; " +
+	"$Global:__ClineExitPrompt.Invoke() } }"
+
 /** Where VS Code keeps its PowerShell integration script, under `vscode.env.appRoot`. */
 export function powershellIntegrationScript(appRoot: string): string {
 	return join(appRoot, "out", "vs", "workbench", "contrib", "terminal", "common", "scripts", "shellIntegration.ps1")
@@ -50,6 +83,12 @@ export function powershellNoProfileLaunch(
 	const quoted = script.replace(/'/g, "''")
 	return {
 		shellPath,
-		shellArgs: ["-NoLogo", "-NoProfile", "-NoExit", "-Command", `try { . '${quoted}' } catch {}`],
+		shellArgs: [
+			"-NoLogo",
+			"-NoProfile",
+			"-NoExit",
+			"-Command",
+			`try { . '${quoted}' } catch {}; ${POWERSHELL_EXIT_CODE_REPORTER}`,
+		],
 	}
 }

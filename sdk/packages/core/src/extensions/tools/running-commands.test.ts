@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createShellTool } from "./definitions";
 import { createShellExecutor } from "./executors/bash";
-import { keySequence, normalizeKeyName } from "./running-commands";
+import {
+	collapseCarriageReturns,
+	keySequence,
+	normalizeKeyName,
+} from "./running-commands";
 import { checkShellSyntax, describeSyntaxRefusal } from "./shell-syntax-check";
 import type { ToolOperationResult } from "./types";
 
@@ -210,6 +214,49 @@ describe.runIf(posix)("the still-running line", () => {
 		expect(second).toContain(`Still running as ${id}`);
 		expect(second).not.toContain("If it is waiting for input");
 		expect(second.length).toBeLessThan(260);
+		await run({ input: { id, stop: true } });
+	}, 30_000);
+});
+
+describe("carriage-return redraws", () => {
+	it("keeps only the last state of a redrawn line", () => {
+		expect(
+			collapseCarriageReturns("start\n\rdl  0%\rdl 50%\rdl100%\nInstall? "),
+		).toBe("start\ndl100%\nInstall? ");
+		expect(collapseCarriageReturns("a\r\nb\r\n")).toBe("a\nb\n");
+		expect(collapseCarriageReturns("done 100%\r")).toBe("done 100%");
+		expect(collapseCarriageReturns("plain")).toBe("plain");
+	});
+});
+
+describe.runIf(posix)("the list form", () => {
+	it("lists running commands with their last line, and says when none is", async () => {
+		const t = createShellTool(createShellExecutor({ shell: "/bin/bash" }), {
+			cwd: tmpdir(),
+			bashTimeoutMs: 60_000,
+			shell: "/bin/bash",
+		});
+		const run = async (input: unknown) =>
+			(
+				(await t.execute(
+					input as never,
+					context as never,
+				)) as ToolOperationResult[]
+			)[0];
+		const empty = await run({ input: { list: true } });
+		expect(empty.success).toBe(true);
+		expect(empty.result).toContain("No command is running");
+		const started = await run({
+			commands: ["echo ready to go; sleep 20"],
+			wait_seconds: 1,
+		});
+		const id = /Still running as (cmd-\d+)/.exec(started.result as string)?.[1];
+		const listed = (await run({ input: { list: true } })).result as string;
+		expect(listed).toContain(`${id}: echo ready to go; sleep 20`);
+		expect(listed).toContain("last line: ready to go");
+		expect(listed).toMatch(/running \d+\.\d s, quiet for/);
+		const unknown = await run({ input: { id: "cmd-99", keys: ["enter"] } });
+		expect(unknown.error).toContain('{"input": {"list": true}}');
 		await run({ input: { id, stop: true } });
 	}, 30_000);
 });

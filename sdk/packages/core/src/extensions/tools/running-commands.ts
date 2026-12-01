@@ -112,6 +112,8 @@ export interface RunningCommand {
 	/** Everything streamed so far, to tell what of the final result is new. */
 	seen: string;
 	seenOverflow: boolean;
+	/** The last few hundred characters printed, for the list form. */
+	tail: string;
 	writer?: CommandInputWriter;
 	stop: AbortController;
 	outcome?: ToolOperationResult;
@@ -149,6 +151,7 @@ export class RunningCommands {
 			droppedChars: 0,
 			seen: "",
 			seenOverflow: false,
+			tail: "",
 			stop,
 			done: false,
 			wake: new Set(),
@@ -170,6 +173,7 @@ export class RunningCommands {
 		if (!text) return;
 		command.lastOutputAt = Date.now();
 		command.unread += text;
+		command.tail = (command.tail + text).slice(-400);
 		if (command.unread.length > MAX_UNREAD_CHARS) {
 			const cut = command.unread.length - MAX_UNREAD_CHARS;
 			command.droppedChars += cut;
@@ -222,7 +226,7 @@ export class RunningCommands {
 			command.droppedChars > 0
 				? `[${command.droppedChars} earlier characters of output were dropped]\n`
 				: "";
-		const text = dropped + command.unread;
+		const text = dropped + collapseCarriageReturns(command.unread);
 		command.unread = "";
 		command.droppedChars = 0;
 		return text;
@@ -274,6 +278,61 @@ export class RunningCommands {
 }
 
 /**
+ * Output as a terminal would show it: a line redrawn with carriage returns
+ * (a progress bar) keeps only its last state. Unchanged, the oracle run of
+ * 2026-12-01 got twenty redraws of one bar run together on one line.
+ */
+export function collapseCarriageReturns(text: string): string {
+	if (!text.includes("\r")) return text;
+	return text
+		.replace(/\r\n/g, "\n")
+		.split("\n")
+		.map((line) => {
+			if (!line.includes("\r")) return line;
+			const states = line.split("\r").filter((state) => state !== "");
+			return states[states.length - 1] ?? "";
+		})
+		.join("\n");
+}
+
+/** The last line a command printed, for the list form. */
+function lastLine(command: RunningCommand): string {
+	const lines = collapseCarriageReturns(command.tail)
+		.split("\n")
+		.map((line) => line.trimEnd())
+		.filter((line) => line.trim() !== "");
+	const line = lines[lines.length - 1] ?? "";
+	return line.length > 160 ? `...${line.slice(-160)}` : line;
+}
+
+/**
+ * The commands this session started that are still running, or have ended
+ * without the model being given their end: the list form of the input. A
+ * model that lost track of one (a compaction, a confusing result) has no
+ * other way to find it, and starts another terminal instead (pandorum,
+ * 2026-12-01).
+ */
+export function describeRunningCommands(running: RunningCommands): string {
+	const now = Date.now();
+	const commands = running.list();
+	if (commands.length === 0) {
+		return "[No command is running.]";
+	}
+	const rows = commands.map((command) => {
+		const state = command.done
+			? "finished, its end not read yet"
+			: `running ${seconds(now - command.startedAt)}, ${
+					command.lastOutputAt === 0
+						? "nothing printed yet"
+						: `quiet for ${seconds(now - command.lastOutputAt)}`
+				}${command.writer ? "" : ", cannot take input"}`;
+		const line = lastLine(command);
+		return `${command.id}: ${command.query}\n  ${state}${line ? `\n  last line: ${line}` : ""}`;
+	});
+	return `${rows.join("\n")}\n[Read or drive one with {"input": {"id": "<id>", ...}}; end one with {"input": {"id": "<id>", "stop": true}}.]`;
+}
+
+/**
  * The output of a command that ended after the model last read it: what it
  * had not been shown yet, then the end. The final result normally repeats the
  * whole output, which the model has partly seen.
@@ -287,7 +346,9 @@ export function finalTail(
 	if (!command.seenOverflow && command.seen) {
 		const normalizedFinal = finalResult.replace(ANSI_PATTERN, "");
 		if (normalizedFinal.startsWith(command.seen)) {
-			return `${unread}${normalizedFinal.slice(command.seen.length)}`;
+			return collapseCarriageReturns(
+				`${unread}${normalizedFinal.slice(command.seen.length)}`,
+			);
 		}
 	}
 	return unread;

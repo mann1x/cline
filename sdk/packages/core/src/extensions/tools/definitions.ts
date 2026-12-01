@@ -52,6 +52,7 @@ import {
 	COMMAND_KEY_NAMES,
 	type CommandInputWriter,
 	type CommandKey,
+	describeRunningCommands,
 	finalTail,
 	normalizeKeyName,
 	RunningCommands,
@@ -522,6 +523,13 @@ async function continueRunningCommand(
 		rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)
 			? (rawInput as Record<string, unknown>)
 			: {};
+	if (input.list === true) {
+		return {
+			query: "list running commands",
+			result: describeRunningCommands(running),
+			success: true,
+		};
+	}
 	const id = typeof input.id === "string" ? input.id : String(input.id ?? "");
 	const active = running.list().map((command) => command.id);
 	const known = active.length
@@ -533,7 +541,7 @@ async function continueRunningCommand(
 		return {
 			query,
 			result: "",
-			error: `No running command "${id}". ${known} Start one with "commands"; "input" only continues a command that a call reported as still running.`,
+			error: `No running command "${id}". ${known} Start one with "commands"; "input" only continues a command that a call reported as still running. {"input": {"list": true}} lists them.`,
 			success: false,
 		};
 	}
@@ -968,6 +976,7 @@ const RUN_COMMANDS_INTERACTION =
 	'Continue it by calling run_commands with "input" instead of "commands": {"input": {"id": "cmd-1", "wait_seconds": 30}} waits for more output; ' +
 	'{"input": {"id": "cmd-1", "text": "2", "keys": ["enter"]}} answers a prompt or picks a menu entry (text is typed as given, keys are pressed after it); ' +
 	`keys: ${COMMAND_KEY_NAMES.join(", ")}; {"input": {"id": "cmd-1", "keys": ["ctrl-c"]}} interrupts it and {"input": {"id": "cmd-1", "stop": true}} ends it. ` +
+	'{"input": {"list": true}} lists the commands still running, with their ids and last output line: use it rather than starting a new command when you have lost track of one. ' +
 	"Each command is first checked with the shell's own parser; one that cannot parse (an unclosed quote or bracket) is not run, and the entry says where the parser stopped. ";
 
 /**

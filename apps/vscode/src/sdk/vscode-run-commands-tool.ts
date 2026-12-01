@@ -53,6 +53,9 @@ export const VSCODE_FOREGROUND_RUN_COMMANDS_TIMEOUT_MS = 60 * 60 * 1000
 /** Release the agent turn if a foreground command is still running after 300 seconds. */
 export const FOREGROUND_COMMAND_AUTO_PROCEED_MS = 300 * 1000
 
+/** How long a stopped command gets to end after Ctrl+C before its terminal is closed. */
+const STOP_GRACE_MS = 3000
+
 /**
  * Cap on the "Proceed While Running" log file. A detached devserver can log
  * for days; once the cap is hit we stop appending and note the truncation.
@@ -266,6 +269,13 @@ function terminalInputWriter(
 				terminalManager.sendInterrupt(terminalInfo)
 				return
 			}
+			// A Windows console ends input with Ctrl+Z at the start of a line,
+			// then Enter; Ctrl+D is an ordinary character there (pandorum,
+			// 2026-12-01: the program echoed ^D and kept waiting).
+			if (name === "ctrl-d" && process.platform === "win32") {
+				terminalInfo.terminal.sendText("\u001a\r", false)
+				return
+			}
 			const sequence = TERMINAL_KEYS[name]
 			if (sequence === undefined) {
 				throw new Error(`no terminal sequence for "${name}"`)
@@ -456,6 +466,18 @@ export async function executeForeground(
 						}`,
 					)
 				}
+				// A program that ignores Ctrl+C would keep the terminal busy with
+				// nothing tracking it; if it has not ended shortly, close the
+				// terminal, which ends it.
+				let ended = false
+				process.once("completed", () => {
+					ended = true
+				})
+				setTimeout(() => {
+					if (!ended) {
+						terminalManager.closeStoppedTerminal(terminalInfo)
+					}
+				}, STOP_GRACE_MS).unref?.()
 				process.continue()
 			}
 

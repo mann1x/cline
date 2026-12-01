@@ -608,7 +608,16 @@ export const RunCommandsToolInputSchema = RunCommandsInputSchema.extend({
 		.object({
 			id: z
 				.string()
-				.describe("The id a result gave a running command, such as cmd-1."),
+				.optional()
+				.describe(
+					'The id a result gave a running command, such as cmd-1. Not needed with "list".',
+				),
+			list: z
+				.boolean()
+				.optional()
+				.describe(
+					"List the commands still running, with their ids and last output line.",
+				),
 			text: z
 				.string()
 				.optional()
@@ -631,7 +640,7 @@ export const RunCommandsToolInputSchema = RunCommandsInputSchema.extend({
 		})
 		.optional()
 		.describe(
-			'Continue a command a result reported as still running, instead of "commands": read more output, send it text and keys, or stop it.',
+			'Continue a command a result reported as still running, instead of "commands": read more output, send it text and keys, or stop it. {"list": true} lists the running commands.',
 		),
 });
 
