@@ -214,7 +214,8 @@ export interface HubServiceInstallInput {
 	/** The host to stage; beside the CLI when unset. */
 	hostSource?: string;
 	cwd?: string;
-	autoStart: boolean;
+	/** Unset: keep what an installed service has (a reinstall is an update). */
+	autoStart?: boolean;
 	/** Stops a hub started the ordinary way: two hubs cannot share a data dir. */
 	stopDetachedHub: () => Promise<boolean>;
 	log: (line: string) => void;
@@ -275,6 +276,12 @@ export async function installHubService(
 			`No ${HUB_SERVICE_HOST_EXE} at ${hostSource}; pass --host <path>.`,
 		);
 	}
+	// An update keeps Start at boot as the person set it: every reinstall
+	// used to make the service manual again.
+	const autoStart =
+		input.autoStart ??
+		parseScQc((await run(scPath(), ["qc", HUB_SERVICE_NAME])).stdout)
+			.startType === "auto";
 	// A running service holds the staged files open, and would restart a hub
 	// stopped under it. By name: an earlier install may have staged the host
 	// elsewhere.
@@ -304,7 +311,7 @@ export async function installHubService(
 			"install",
 			"--sid",
 			sid,
-			...(input.autoStart ? ["--auto"] : []),
+			...(autoStart ? ["--auto"] : []),
 		]),
 	);
 	if (elevated.code !== 0) {
@@ -317,7 +324,7 @@ export async function installHubService(
 	}
 	input.log(await hostCommand(paths.hostPath, "start"));
 	input.log(
-		`${HUB_SERVICE_NAME} runs ${paths.runtimePath} as ${config.user}${input.autoStart ? ", from boot" : ""}. Its log: ${join(paths.serviceDir, "service.log")}`,
+		`${HUB_SERVICE_NAME} runs ${paths.runtimePath} as ${config.user}${autoStart ? ", from boot" : ""}. Its log: ${join(paths.serviceDir, "service.log")}`,
 	);
 }
 

@@ -357,7 +357,7 @@ export function createHubCommand(
 					cliPath: spec.launcher,
 					hostSource: opts.host,
 					cwd: opts.cwd,
-					autoStart: opts.auto === true,
+					...(opts.auto === true ? { autoStart: true } : {}),
 					stopDetachedHub: () => stopHubServer(process.cwd()),
 					log: (line) => io.writeln(line),
 				});
