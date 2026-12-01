@@ -1,0 +1,108 @@
+/**
+ * Runs this window's session bridge (session-bridge.ts) against the machine's
+ * hub: joins it when one runs, rejoins after it restarts, and never starts
+ * one. Every 30 s it checks the connection and resends the listing.
+ */
+
+import path from "node:path"
+import { NodeHubClient } from "@cline/core"
+import { type HubCommandName, SESSION_HOST_CAPABILITY, SESSION_HOST_CLIENT_TYPE } from "@cline/shared"
+import type { Controller } from "@core/controller"
+import { askResponse } from "@core/controller/task/askResponse"
+import { AskResponseRequest } from "@shared/proto/cline/task"
+import { Logger } from "@/shared/services/Logger"
+import { findMessagingHub } from "./messaging-hub"
+import { type BridgeHub, type BridgePanel, SessionBridge } from "./session-bridge"
+
+const HEARTBEAT_MS = 30_000
+
+function panelFor(controller: Controller): BridgePanel {
+	return {
+		snapshot: () => controller.sessionBridgeSnapshot(),
+		onTurnPhase: (listener) => controller.onTurnPhase(listener),
+		onAgentEvent: (listener) =>
+			controller.onSessionEvent((_messages, event) => {
+				if (event.type === "agent_event") {
+					listener(event.payload.event, event.payload.teamRole)
+				}
+			}),
+		respond: async (responseType, text) => {
+			await askResponse(controller, AskResponseRequest.create({ responseType, text: text ?? "" }))
+		},
+		cancel: () => controller.cancelTask(),
+	}
+}
+
+function hubFor(client: NodeHubClient): BridgeHub {
+	return {
+		clientId: () => client.getClientId(),
+		command: async (command, payload, sessionId, options) => {
+			const reply = await client.command(command as HubCommandName, payload, sessionId, options)
+			return { payload: reply.payload }
+		},
+		subscribe: (listener) => client.subscribe(listener),
+	}
+}
+
+export function startSessionBridge(controller: Controller): { dispose(): void } {
+	let stopped = false
+	let busy = false
+	let current: { client: NodeHubClient; bridge: SessionBridge } | undefined
+	const log = (message: string) => Logger.log(`[SessionBridge] ${message}`)
+
+	const teardown = () => {
+		if (!current) return
+		current.bridge.dispose()
+		current.client.close()
+		current = undefined
+	}
+
+	const tick = async () => {
+		if (stopped || busy) return
+		busy = true
+		try {
+			if (current?.client.isConnected()) {
+				await current.bridge.publish(true)
+				return
+			}
+			teardown()
+			const hub = await findMessagingHub()
+			if (!hub || stopped) return
+			const workspaceRoot = controller.sessionBridgeSnapshot().workspaceRoot
+			const client = new NodeHubClient({
+				url: hub.url,
+				authToken: hub.authToken,
+				clientType: SESSION_HOST_CLIENT_TYPE,
+				displayName: `VS Code${workspaceRoot ? ` · ${path.basename(workspaceRoot)}` : ""}`,
+				capabilities: [
+					{ name: SESSION_HOST_CAPABILITY, description: "Continue this window's conversation from a chat." },
+				],
+				...(workspaceRoot ? { workspaceRoot, cwd: workspaceRoot } : {}),
+			})
+			await client.connect()
+			if (stopped) {
+				client.close()
+				return
+			}
+			const bridge = new SessionBridge(panelFor(controller), hubFor(client), log)
+			bridge.start()
+			current = { client, bridge }
+			log(`joined the hub at ${hub.url} as ${client.getClientId()}`)
+		} catch (error) {
+			log(`hub not joined: ${error instanceof Error ? error.message : String(error)}`)
+			teardown()
+		} finally {
+			busy = false
+		}
+	}
+
+	void tick()
+	const timer = setInterval(() => void tick(), HEARTBEAT_MS)
+	return {
+		dispose: () => {
+			stopped = true
+			clearInterval(timer)
+			teardown()
+		},
+	}
+}

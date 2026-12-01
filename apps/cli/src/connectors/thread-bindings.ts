@@ -22,6 +22,8 @@ export type ConnectorThreadState = {
 	participantKey?: string;
 	participantLabel?: string;
 	welcomeSentAt?: string;
+	/** Set when `sessionId` is a conversation open in a VS Code window. */
+	hostedBy?: "vscode";
 };
 
 export type ConnectorThreadBinding<TState extends ConnectorThreadState> = {

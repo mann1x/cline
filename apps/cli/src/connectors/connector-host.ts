@@ -65,11 +65,21 @@ import {
 	setParticipantMuted,
 	setThreadMuted,
 } from "./thread-bindings";
+import {
+	abortWindowTurn,
+	findWindowHost,
+	listWindowSessions,
+	mergeListedSessions,
+	sendToWindow,
+	WINDOW_CLOSED_TEXT,
+} from "./window-sessions";
 
 export type ActiveConnectorTurn = {
 	sessionId: string;
 	threadId?: string;
 	participantKey?: string;
+	/** The VS Code window running it, when the conversation is open in one. */
+	hostClientId?: string;
 };
 
 type ConnectorTurnQueue = (work: () => Promise<void>) => Promise<void>;
@@ -826,7 +836,14 @@ export async function handleConnectorUserTurn<
 					);
 					return;
 				}
-				await input.client.abortRuntimeSession(activeTurn.sessionId);
+				if (activeTurn.hostClientId) {
+					await abortWindowTurn(input.client, {
+						sessionId: activeTurn.sessionId,
+						hostClientId: activeTurn.hostClientId,
+					});
+				} else {
+					await input.client.abortRuntimeSession(activeTurn.sessionId);
+				}
 				await postConnectorText(
 					input.thread,
 					input.transport,
@@ -983,7 +1000,10 @@ export async function handleConnectorUserTurn<
 					input.bindingsPath,
 					input.baseStartRequest,
 				);
-				const rows = await input.client.listSessions({ limit: 100 });
+				const rows = mergeListedSessions(
+					await input.client.listSessions({ limit: 100 }),
+					await listWindowSessions(input.client),
+				);
 				return formatSessionListing(
 					rows,
 					current.sessionId?.trim(),
@@ -991,7 +1011,10 @@ export async function handleConnectorUserTurn<
 				);
 			},
 			useSession: async (reference) => {
-				const rows = await input.client.listSessions({ limit: 100 });
+				const rows = mergeListedSessions(
+					await input.client.listSessions({ limit: 100 }),
+					await listWindowSessions(input.client),
+				);
 				const picked = pickListedSession(rows, reference);
 				if ("error" in picked) {
 					return picked.error;
@@ -1001,6 +1024,26 @@ export async function handleConnectorUserTurn<
 					input.bindingsPath,
 					input.baseStartRequest,
 				);
+				if (picked.session.hostClientId) {
+					// Open in a VS Code window: the window keeps its own folder.
+					await persistMergedThreadState(
+						input.thread,
+						input.bindingsPath,
+						{
+							...current,
+							sessionId: picked.session.sessionId,
+							hostedBy: "vscode",
+						} as TState,
+						input.errorLabel,
+					);
+					input.logger.core.log("Connector thread bound to a VS Code window", {
+						transport: input.transport,
+						threadId: input.thread.id,
+						sessionId: picked.session.sessionId,
+						hostClientId: picked.session.hostClientId,
+					});
+					return describeBinding(picked.session);
+				}
 				// Rebinding leaves the conversation this chat was in running: it
 				// stays on the hub and /use takes it back.
 				const cwd =
@@ -1013,6 +1056,7 @@ export async function handleConnectorUserTurn<
 					{
 						...current,
 						sessionId: picked.session.sessionId,
+						hostedBy: undefined,
 						...(cwd ? { cwd } : {}),
 						...(picked.session.workspaceRoot?.trim()
 							? { workspaceRoot: picked.session.workspaceRoot.trim() }
@@ -1187,6 +1231,16 @@ export async function handleConnectorUserTurn<
 		input.bindingsPath,
 		input.baseStartRequest,
 	);
+	if (currentState.hostedBy === "vscode" && currentState.sessionId?.trim()) {
+		await runWindowTurn({
+			input,
+			runtimeInput,
+			turnKey,
+			currentState,
+			sessionId: currentState.sessionId.trim(),
+		});
+		return;
+	}
 	const effectiveCurrentState = applyForcedToolDisable(
 		currentState,
 		input.forceDisableTools,
@@ -1387,6 +1441,52 @@ async function runConnectorRuntimeTurnWithRecovery<
  * Runs a single connector turn against an already-resolved session and streams
  * the reply back into the thread.
  */
+/**
+ * A message for a conversation open in a VS Code window: sent to the window,
+ * which runs it as if typed in its chat. While a turn of it runs, the window
+ * queues the message, as its chat does.
+ */
+async function runWindowTurn<TState extends ConnectorThreadState>(params: {
+	input: ConnectorUserTurnInput<TState>;
+	runtimeInput: string;
+	turnKey: string;
+	currentState: TState;
+	sessionId: string;
+}): Promise<void> {
+	const { input, runtimeInput, turnKey, currentState, sessionId } = params;
+	const hostClientId = await findWindowHost(input.client, sessionId);
+	if (!hostClientId) {
+		await postConnectorText(input.thread, input.transport, WINDOW_CLOSED_TEXT);
+		return;
+	}
+	const running = Array.from(input.activeTurns?.values() ?? []).some(
+		(turn) => turn.sessionId === sessionId,
+	);
+	const send = () =>
+		sendToWindow(input.client, {
+			sessionId,
+			hostClientId,
+			prompt: runtimeInput,
+			requesterClientId: input.clientId,
+		});
+	if (running) {
+		await send();
+		return;
+	}
+	await runConnectorRuntimeTurn({
+		input,
+		sessionId,
+		request: {
+			config: input.baseStartRequest,
+			prompt: runtimeInput,
+		} as ChatRunTurnRequest,
+		currentState,
+		turnKey,
+		hostClientId,
+		runTurn: send,
+	});
+}
+
 async function runConnectorRuntimeTurn<
 	TState extends ConnectorThreadState,
 >(params: {
@@ -1395,6 +1495,9 @@ async function runConnectorRuntimeTurn<
 	request: ChatRunTurnRequest;
 	currentState: TState;
 	turnKey: string;
+	/** Set for a conversation open in a VS Code window. */
+	hostClientId?: string;
+	runTurn?: () => ReturnType<typeof sendToWindow>;
 }): Promise<void> {
 	const { input, sessionId, request, currentState, turnKey } = params;
 	const resolveFallbackText = await input.createEmptyRuntimeReplyResolver?.({
@@ -1407,6 +1510,7 @@ async function runConnectorRuntimeTurn<
 		sessionId,
 		threadId: input.thread.id,
 		participantKey: currentState.participantKey,
+		...(params.hostClientId ? { hostClientId: params.hostClientId } : {}),
 	};
 	input.activeTurns?.set(turnKey, activeTurn);
 	await input.thread.startTyping();
@@ -1428,6 +1532,7 @@ async function runConnectorRuntimeTurn<
 				logger: input.logger,
 				transport: input.transport,
 				conversationId: input.thread.id,
+				...(params.runTurn ? { runTurn: params.runTurn } : {}),
 				onToolStatus: async (message) => {
 					if (toolStatusMessage) {
 						toolStatusMessage = await editConnectorText(

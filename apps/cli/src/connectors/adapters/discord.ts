@@ -17,6 +17,7 @@ import { resolveHubWorkspace } from "@cline/shared/storage";
 import { Chat, ConsoleLogger, type Thread, ThreadImpl } from "chat";
 import { type Command, Option } from "commander";
 import { createCliLoggerAdapter } from "../../logging/adapter";
+import { CONNECTOR_MENU_COMMANDS } from "../../utils/chat-commands";
 import {
 	ensureCliHubServer,
 	parseHubEndpointOverride,
@@ -122,6 +123,74 @@ type DiscordFetch = (url: string, init?: RequestInit) => Promise<Response>;
  * heard nothing. Returns the bot's name; unreachable Discord is not an error
  * here (the listener still tries).
  */
+/** Discord's limits for a command's name and description. */
+const DISCORD_COMMAND_NAME = /^[-_\p{Ll}\p{N}]{1,32}$/u;
+
+/**
+ * The connector's commands as Discord application commands: what the `/`
+ * popup offers. A command that takes arguments gets one optional text
+ * option, whose value arrives as the command's text (`/use 2`).
+ */
+export function discordSlashCommands(
+	commands: ReadonlyArray<{
+		command: string;
+		description: string;
+		usage?: string;
+	}>,
+): Array<Record<string, unknown>> {
+	return commands
+		.filter((entry) => DISCORD_COMMAND_NAME.test(entry.command))
+		.map((entry) => ({
+			name: entry.command,
+			type: 1,
+			description: entry.description.slice(0, 100),
+			...(entry.usage
+				? {
+						options: [
+							{
+								type: 3,
+								name: "args",
+								description: entry.usage.slice(0, 100),
+								required: false,
+							},
+						],
+					}
+				: {}),
+		}));
+}
+
+/**
+ * Puts the commands in the bot's `/` popup: Discord's bulk overwrite of the
+ * application's global commands, so a command dropped from the list goes
+ * too. Runs at each start, like Telegram's menu.
+ */
+export async function registerDiscordSlashCommands(
+	botToken: string,
+	applicationId: string,
+	fetchImpl: DiscordFetch = fetch,
+): Promise<number> {
+	const commands = discordSlashCommands(CONNECTOR_MENU_COMMANDS);
+	const response = await fetchImpl(
+		`https://discord.com/api/v10/applications/${encodeURIComponent(applicationId)}/commands`,
+		{
+			method: "PUT",
+			headers: {
+				Authorization: `Bot ${botToken}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(commands),
+			signal: AbortSignal.timeout(15_000),
+		},
+	);
+	if (!response.ok) {
+		const detail = await response.text().catch(() => "");
+		throw new Error(
+			`Discord refused the command list (HTTP ${response.status})${detail ? `: ${detail.slice(0, 300)}` : ""}`,
+		);
+	}
+	return commands.length;
+}
+
 async function verifyDiscordBot(
 	botToken: string,
 	applicationId: string,
@@ -1633,6 +1702,18 @@ class DiscordConnector extends ConnectorBase<
 		});
 
 		await bot.initialize();
+		await registerDiscordSlashCommands(
+			options.botToken,
+			options.applicationId,
+		).then(
+			(count) =>
+				loggerAdapter.core.log("Discord slash commands registered", { count }),
+			(error) =>
+				loggerAdapter.core.log("Discord slash commands not registered", {
+					severity: "warn",
+					error: error instanceof Error ? error.message : String(error),
+				}),
+		);
 		const restoredSubscriptionCount = await restoreDiscordThreadSubscriptions({
 			bot,
 			bindingsPath,

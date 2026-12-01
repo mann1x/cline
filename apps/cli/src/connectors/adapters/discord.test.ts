@@ -755,3 +755,68 @@ describe("discordConnector", () => {
 		expect(logger.core.log).not.toHaveBeenCalled();
 	});
 });
+
+describe("Discord slash commands", () => {
+	it("offers every connector command, with one text option where it takes arguments", async () => {
+		const { discordSlashCommands } = await import("./discord");
+		const commands = discordSlashCommands([
+			{
+				command: "sessions",
+				description: "List the conversations on this machine",
+			},
+			{
+				command: "use",
+				usage: "<n|id>",
+				description: "Continue a listed conversation here",
+			},
+			{ command: "Bad Name", description: "dropped" },
+		]);
+		expect(commands).toEqual([
+			{
+				name: "sessions",
+				type: 1,
+				description: "List the conversations on this machine",
+			},
+			{
+				name: "use",
+				type: 1,
+				description: "Continue a listed conversation here",
+				options: [
+					{ type: 3, name: "args", description: "<n|id>", required: false },
+				],
+			},
+		]);
+	});
+
+	it("overwrites the application's global commands with the menu", async () => {
+		const { registerDiscordSlashCommands } = await import("./discord");
+		const { CONNECTOR_MENU_COMMANDS } = await import(
+			"../../utils/chat-commands"
+		);
+		const calls: Array<{ url: string; init?: RequestInit }> = [];
+		const count = await registerDiscordSlashCommands(
+			"tok",
+			"123",
+			async (url, init) => {
+				calls.push({ url, init });
+				return new Response("[]", { status: 200 });
+			},
+		);
+		expect(count).toBe(CONNECTOR_MENU_COMMANDS.length);
+		expect(calls[0]?.url).toBe(
+			"https://discord.com/api/v10/applications/123/commands",
+		);
+		expect(calls[0]?.init?.method).toBe("PUT");
+		const sent = JSON.parse(String(calls[0]?.init?.body)) as Array<{
+			name: string;
+		}>;
+		expect(sent.map((entry) => entry.name)).toContain("new");
+		await expect(
+			registerDiscordSlashCommands(
+				"tok",
+				"123",
+				async () => new Response("bad", { status: 400 }),
+			),
+		).rejects.toThrow("HTTP 400");
+	});
+});

@@ -4,8 +4,8 @@
  *
  * The hub holds the conversations that connectors and the CLI started, and
  * those `/new` starts from a chat: they run in the background, with no VS
- * Code window. Conversations open in a window join this list with the
- * session bridge (phase 2 of the messaging gateway plan).
+ * Code window. Conversations open in a window join the list through the
+ * session bridge (window-sessions.ts), marked with their window.
  */
 
 /** What `/sessions` and `/use` need from a hub session row. */
@@ -17,6 +17,10 @@ export interface ListedSession {
 	cwd?: string;
 	createdAt?: number;
 	updatedAt?: number;
+	/** Where it runs when not on the hub: `VS Code · repo`. */
+	host?: string;
+	/** The hub client id of that window. */
+	hostClientId?: string;
 }
 
 /** How many `/sessions` shows, newest first. */
@@ -76,6 +80,7 @@ function statusMark(status: string | undefined): string {
 		case "starting":
 			return "▶ running";
 		case "pending":
+		case "waiting":
 			return "⏸ waiting";
 		case "idle":
 			return "idle";
@@ -104,7 +109,8 @@ export function formatSessionListing(
 		const parts = [
 			statusMark(row.status),
 			`"${sessionTitle(row)}"`,
-			sessionFolder(row),
+			row.host,
+			row.host ? undefined : sessionFolder(row),
 			text(row.metadata?.transport) ?? text(row.metadata?.source),
 			row.updatedAt ? `${formatAge(now - row.updatedAt)} ago` : undefined,
 		].filter((part): part is string => Boolean(part));
@@ -116,7 +122,6 @@ export function formatSessionListing(
 		...lines,
 		"",
 		"/use <n> continues one here · /new [folder] starts another.",
-		"Conversations open in VS Code windows are not listed yet.",
 	].join("\n");
 }
 
@@ -160,6 +165,9 @@ export function pickListedSession(
 export function describeBinding(session: ListedSession): string {
 	const folder = text(session.cwd) ?? text(session.workspaceRoot);
 	const finished = FINISHED.has(session.status?.toLowerCase() ?? "");
+	if (session.host) {
+		return `Now in "${sessionTitle(session)}", open in ${session.host}. Your messages go there, as if typed in its chat.`;
+	}
 	return [
 		`Now in "${sessionTitle(session)}"${folder ? ` (${folder})` : ""}.`,
 		finished

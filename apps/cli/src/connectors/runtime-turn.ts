@@ -165,6 +165,13 @@ export function createConnectorRuntimeTurnStream(input: {
 		iterations?: number;
 	}) => Promise<void>;
 	onFailed?: (error: Error) => Promise<void>;
+	/**
+	 * Starts the turn; the hub's `session.send_input` when unset. A
+	 * conversation open in a VS Code window starts it there instead.
+	 */
+	runTurn?: () => Promise<{
+		result?: { text?: string; finishReason?: string; iterations?: number };
+	}>;
 }): AsyncIterable<string> {
 	let lastStatusMessage = "";
 
@@ -348,8 +355,13 @@ export function createConnectorRuntimeTurnStream(input: {
 				},
 			);
 
-			const runTurn = input.client
-				.sendRuntimeSession(input.sessionId, input.request, { timeoutMs: null })
+			const runTurn = (
+				input.runTurn
+					? input.runTurn()
+					: input.client.sendRuntimeSession(input.sessionId, input.request, {
+							timeoutMs: null,
+						})
+			)
 				.then(async (response) => {
 					if (!response.result) {
 						input.logger.core.log("Connector runtime turn queued", {

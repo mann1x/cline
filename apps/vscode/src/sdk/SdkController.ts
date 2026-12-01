@@ -47,7 +47,7 @@ import type { ChatContent } from "@shared/ChatContent"
 import { CLINE_ACCOUNT_AUTH_ERROR_MESSAGE } from "@shared/ClineAccount"
 import { mentionRegexGlobal } from "@shared/context-mentions"
 import { normalizeTags } from "@shared/conversation-tags"
-import type { ClineApiReqInfo, ClineMessage, ExtensionState } from "@shared/ExtensionMessage"
+import type { ClineApiReqInfo, ClineMessage, ExtensionState, TurnPhase, TurnState } from "@shared/ExtensionMessage"
 import type { HistoryItem } from "@shared/HistoryItem"
 import { DeleteAllTaskHistoryCount, type GetTaskHistoryRequest, TaskHistoryArray, TaskResponse } from "@shared/proto/cline/task"
 import type { Settings } from "@shared/storage/state-keys"
@@ -445,9 +445,17 @@ export class Controller {
 		// relativization (getWorkspaceRoot never rejects — it falls back internally).
 		void this.getWorkspaceRoot()
 		// Authoritative UI-mode tracker, sharing the one id/seq/epoch authority.
-		this.turnStateTracker = new TurnStateTracker(this.messageTranslatorState.getMinter(), (phase) =>
-			this.turnClock.phase(phase, this.task?.taskId),
-		)
+		this.turnStateTracker = new TurnStateTracker(this.messageTranslatorState.getMinter(), (phase) => {
+			this.turnClock.phase(phase, this.task?.taskId)
+			// The tracker calls this before it stores the phase and its anchor.
+			if (this.turnPhaseListeners.size > 0) {
+				queueMicrotask(() => {
+					for (const listener of this.turnPhaseListeners) {
+						listener(this.turnStateTracker.get())
+					}
+				})
+			}
+		})
 		this.messages = new SdkMessageCoordinator({
 			getTask: () => this.task,
 			// Stamp seq/epoch on every message flowing to the webview from the shared authority.
@@ -1602,6 +1610,36 @@ export class Controller {
 	 */
 	onSessionEvent(listener: SessionEventListener): () => void {
 		return this.messages.onSessionEvent(listener)
+	}
+
+	private readonly turnPhaseListeners = new Set<(state: TurnState) => void>()
+
+	/** Every phase the panel's turn moves to (the session bridge follows it). */
+	onTurnPhase(listener: (state: TurnState) => void): () => void {
+		this.turnPhaseListeners.add(listener)
+		return () => {
+			this.turnPhaseListeners.delete(listener)
+		}
+	}
+
+	/** The open conversation as the session bridge lists and drives it. */
+	sessionBridgeSnapshot(): {
+		sessionId?: string
+		phase: TurnPhase
+		anchorTs?: number
+		messages: ClineMessage[]
+		workspaceRoot?: string
+		mode: string
+	} {
+		const state = this.turnStateTracker.get()
+		return {
+			sessionId: this.task?.taskId || undefined,
+			phase: state.phase,
+			anchorTs: state.anchorTs,
+			messages: this.task?.messageStateHandler.getClineMessages() ?? [],
+			workspaceRoot: this.lastKnownWorkspaceRoot,
+			mode: this.stateManager.getGlobalSettingsKey("mode"),
+		}
 	}
 
 	/**

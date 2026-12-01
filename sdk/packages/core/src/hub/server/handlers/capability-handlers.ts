@@ -1,5 +1,13 @@
-import type { HubCommandEnvelope, HubReplyEnvelope } from "@cline/shared";
-import { createSessionId } from "@cline/shared";
+import type {
+	HubCommandEnvelope,
+	HubEventName,
+	HubReplyEnvelope,
+} from "@cline/shared";
+import {
+	createSessionId,
+	SESSION_HOST_CAPABILITY,
+	SESSION_HOST_PROGRESS_EVENTS,
+} from "@cline/shared";
 import { logHubMessage } from "../hub-server-logging";
 import { errorReply, type HubTransportContext, okReply } from "./context";
 
@@ -203,6 +211,9 @@ export async function handleCapabilityRequest(
 			capabilityName,
 			payload,
 			targetClientId,
+			capabilityName === SESSION_HOST_CAPABILITY
+				? (progress) => publishSessionHostProgress(ctx, sessionId, progress)
+				: undefined,
 		);
 		return okReply(envelope, response);
 	} catch (error) {
@@ -212,6 +223,36 @@ export async function handleCapabilityRequest(
 			error instanceof Error ? error.message : String(error),
 		);
 	}
+}
+
+/**
+ * A window's report of a turn it runs for a connector (the session bridge):
+ * published on that conversation as the hub's own event, so the connector
+ * following it reads the turn as it reads one the hub runs. Only the turn's
+ * content events; anything else is dropped.
+ */
+export function publishSessionHostProgress(
+	ctx: HubTransportContext,
+	sessionId: string,
+	progress: Record<string, unknown>,
+): void {
+	const event = typeof progress.event === "string" ? progress.event : "";
+	const payload = progress.payload;
+	if (
+		!SESSION_HOST_PROGRESS_EVENTS.has(event) ||
+		!payload ||
+		typeof payload !== "object" ||
+		Array.isArray(payload)
+	) {
+		return;
+	}
+	ctx.publish(
+		ctx.buildEvent(
+			event as HubEventName,
+			payload as Record<string, unknown>,
+			sessionId,
+		),
+	);
 }
 
 export function handleCapabilityRespond(

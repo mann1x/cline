@@ -47,6 +47,7 @@ import { SessionSource } from "../../types/common";
 import type { CoreSessionEvent } from "../../types/events";
 import type { HubConnectionAuthority } from "./command-transport";
 import {
+	handleApprovalRequest,
 	handleApprovalRespond,
 	pendingApprovalEvents,
 	requestToolApproval as requestToolApprovalHandler,
@@ -901,6 +902,8 @@ export class HubServerTransport implements NativeHubTransport {
 				return await handleRunProceedWhileRunning(this.ctx, envelope);
 			case "capability.request":
 				return await handleCapabilityRequest(this.ctx, envelope);
+			case "approval.request":
+				return await handleApprovalRequest(this.ctx, envelope);
 			case "approval.respond":
 				return await handleApprovalRespond(this.ctx, envelope);
 			case "capability.respond":

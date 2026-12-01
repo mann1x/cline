@@ -4,7 +4,7 @@ import type {
 	HubReplyEnvelope,
 	ToolApprovalRequest,
 } from "@cline/shared";
-import { createSessionId } from "@cline/shared";
+import { createSessionId, readHostedSessions } from "@cline/shared";
 import { errorReply, type HubTransportContext, okReply } from "./context";
 
 export async function requestToolApproval(
@@ -118,6 +118,53 @@ export function cancelPendingApprovals(
 		cancelled += 1;
 	}
 	return cancelled;
+}
+
+/**
+ * A tool approval raised by a client for a conversation it hosts (a VS Code
+ * window, through the session bridge): asked of the connectors exactly as one
+ * the hub raises for its own runs, and answered with `approval.respond`. The
+ * reply carries the decision.
+ */
+export async function handleApprovalRequest(
+	ctx: HubTransportContext,
+	envelope: HubCommandEnvelope,
+): Promise<HubReplyEnvelope> {
+	const payload = envelope.payload ?? {};
+	const text = (value: unknown) =>
+		typeof value === "string" ? value.trim() : "";
+	const sessionId = text(payload.sessionId) || text(envelope.sessionId);
+	const toolCallId = text(payload.toolCallId);
+	const toolName = text(payload.toolName);
+	if (!sessionId || !toolCallId || !toolName) {
+		return errorReply(
+			envelope,
+			"invalid_approval_request",
+			"approval.request requires sessionId, toolCallId and toolName",
+		);
+	}
+	const client = ctx.clients.get(text(envelope.clientId));
+	const hosted = readHostedSessions(
+		client?.metadata as Record<string, unknown> | undefined,
+	);
+	if (!hosted.some((session) => session.sessionId === sessionId)) {
+		return errorReply(
+			envelope,
+			"approval_not_hosted",
+			`This client does not host conversation ${sessionId}.`,
+		);
+	}
+	const result = await requestToolApproval(ctx, {
+		sessionId,
+		agentId: text(payload.agentId) || "lead",
+		conversationId: text(payload.conversationId) || sessionId,
+		iteration: typeof payload.iteration === "number" ? payload.iteration : 0,
+		toolCallId,
+		toolName,
+		input: payload.input,
+		policy: {},
+	} as Parameters<typeof requestToolApproval>[1]);
+	return okReply(envelope, result);
 }
 
 export async function handleApprovalRespond(

@@ -8,6 +8,7 @@ import type {
 	ChatStartSessionRequest,
 	ChatStartSessionResponse,
 	ChatTurnResult,
+	HubClientRecord,
 	HubCommandInput,
 	HubCommandOutput,
 	HubEventEnvelope,
@@ -342,6 +343,40 @@ export class HubSessionClient {
 			},
 			input.sessionId,
 		);
+	}
+
+	/** The clients connected to the hub (windows, connectors, the CLI). */
+	async listClients(): Promise<HubClientRecord[]> {
+		await this.client.connect();
+		const reply = await this.client.command("client.list");
+		const clients = reply.payload?.clients;
+		return Array.isArray(clients) ? (clients as HubClientRecord[]) : [];
+	}
+
+	/**
+	 * Asks another client to do something for a conversation (a capability it
+	 * registered), and waits for its answer: the reply's payload.
+	 */
+	async requestCapability(input: {
+		sessionId: string;
+		capabilityName: string;
+		targetClientId: string;
+		payload?: Record<string, unknown>;
+		timeoutMs?: number | null;
+	}): Promise<Record<string, unknown>> {
+		await this.client.connect();
+		const reply = await this.client.command(
+			"capability.request",
+			{
+				sessionId: input.sessionId,
+				capabilityName: input.capabilityName,
+				targetClientId: input.targetClientId,
+				payload: input.payload ?? {},
+			},
+			input.sessionId,
+			{ timeoutMs: input.timeoutMs },
+		);
+		return reply.payload ?? {};
 	}
 
 	private async taskCommand<TCommand extends HubTypedCommandName>(

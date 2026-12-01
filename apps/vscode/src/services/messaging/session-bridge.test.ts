@@ -1,0 +1,202 @@
+import { HOSTED_SESSIONS_METADATA_KEY, type HubEventEnvelope, SESSION_HOST_CAPABILITY } from "@cline/shared"
+import type { ClineMessage, TurnPhase, TurnState } from "@shared/ExtensionMessage"
+import { describe, expect, it, vi } from "vitest"
+import { type AgentEventLike, type BridgeSnapshot, describeApprovalAsk, SessionBridge } from "./session-bridge"
+
+function harness() {
+	const snapshot: BridgeSnapshot = {
+		sessionId: "s1",
+		phase: "completed",
+		messages: [{ ts: 1, type: "say", say: "task", text: "Fix the tests\nmore" } as ClineMessage],
+		workspaceRoot: "C:\\repo",
+		mode: "act",
+	}
+	const phaseListeners = new Set<(state: TurnState) => void>()
+	const agentListeners = new Set<(event: AgentEventLike, role?: "lead" | "teammate") => void>()
+	const hubListeners = new Set<(event: HubEventEnvelope) => void>()
+	const commands: Array<{ command: string; payload: Record<string, unknown>; sessionId?: string }> = []
+	const replies = new Map<string, (payload: Record<string, unknown>) => void>()
+	const respond = vi.fn(async (_type: string, _text?: string) => {})
+	const cancel = vi.fn(async () => {})
+	const bridge = new SessionBridge(
+		{
+			snapshot: () => snapshot,
+			onTurnPhase: (listener) => {
+				phaseListeners.add(listener)
+				return () => phaseListeners.delete(listener)
+			},
+			onAgentEvent: (listener) => {
+				agentListeners.add(listener)
+				return () => agentListeners.delete(listener)
+			},
+			respond,
+			cancel,
+		},
+		{
+			clientId: () => "window-1",
+			command: async (command, payload, sessionId) => {
+				commands.push({ command, payload, sessionId })
+				if (command === "approval.request" || command === "capability.request") {
+					return await new Promise((resolve) => replies.set(command, (p) => resolve({ payload: p })))
+				}
+				return { payload: {} }
+			},
+			subscribe: (listener) => {
+				hubListeners.add(listener)
+				return () => hubListeners.delete(listener)
+			},
+		},
+	)
+	const setPhase = (phase: TurnPhase, anchorTs?: number) => {
+		snapshot.phase = phase
+		snapshot.anchorTs = anchorTs
+		for (const listener of phaseListeners) listener({ phase, anchorTs, seq: 0 })
+	}
+	const hubEvent = (event: string, payload: Record<string, unknown>, sessionId = "s1") => {
+		for (const listener of hubListeners) listener({ version: "v1", event, payload, sessionId } as HubEventEnvelope)
+	}
+	const request = (requestId: string, payload: Record<string, unknown>, sessionId = "s1") =>
+		hubEvent(
+			"capability.requested",
+			{ requestId, capabilityName: SESSION_HOST_CAPABILITY, targetClientId: "window-1", payload },
+			sessionId,
+		)
+	const agent = (event: AgentEventLike) => {
+		for (const listener of agentListeners) listener(event, "lead")
+	}
+	const of = (command: string) => commands.filter((entry) => entry.command === command)
+	return { bridge, snapshot, setPhase, request, hubEvent, agent, commands, of, replies, respond, cancel }
+}
+
+describe("SessionBridge", () => {
+	it("lists the open conversation in the client metadata", async () => {
+		const h = harness()
+		h.bridge.start()
+		await vi.waitFor(() => expect(h.of("client.update")).toHaveLength(1))
+		const listed = h.of("client.update")[0]?.payload.metadata as Record<string, unknown>
+		expect(listed[HOSTED_SESSIONS_METADATA_KEY]).toEqual([
+			expect.objectContaining({ sessionId: "s1", title: "Fix the tests", status: "idle", workspaceRoot: "C:\\repo" }),
+		])
+	})
+
+	it("runs a chat message as a panel turn and reports it in hub event names", async () => {
+		const h = harness()
+		h.bridge.start()
+		h.request("req-1", { action: "send", prompt: "run the tests", requesterClientId: "tg" })
+		await vi.waitFor(() => expect(h.respond).toHaveBeenCalledWith("messageResponse", "run the tests"))
+		h.setPhase("streaming")
+		h.agent({ type: "content_start", contentType: "text", text: "Running" })
+		h.agent({ type: "content_start", contentType: "text", text: "Sub", parentAgentId: "lead" })
+		h.agent({ type: "done", reason: "completed", text: "All 12 pass.", iterations: 3 })
+		h.setPhase("completed")
+		await vi.waitFor(() => expect(h.of("capability.respond")).toHaveLength(1))
+		expect(h.of("capability.progress").map((entry) => entry.payload)).toEqual([
+			{ requestId: "req-1", payload: { event: "assistant.delta", payload: { text: "Running" } } },
+		])
+		expect(h.of("capability.respond")[0]?.payload).toEqual({
+			requestId: "req-1",
+			ok: true,
+			payload: { result: { text: "All 12 pass.", finishReason: "completed", iterations: 3 } },
+		})
+	})
+
+	it("queues a message sent while a turn runs, and refuses another conversation", async () => {
+		const h = harness()
+		h.bridge.start()
+		h.snapshot.phase = "streaming"
+		h.request("req-1", { action: "send", prompt: "also lint" })
+		h.request("req-2", { action: "send", prompt: "x" }, "s9")
+		await vi.waitFor(() => expect(h.of("capability.respond")).toHaveLength(2))
+		const replies = h.of("capability.respond").map((entry) => entry.payload)
+		const queued = replies.find((reply) => reply.requestId === "req-1")
+		const refused = replies.find((reply) => reply.requestId === "req-2")
+		expect(queued).toEqual({ requestId: "req-1", ok: true, payload: { queued: true } })
+		expect(refused).toMatchObject({ requestId: "req-2", ok: false })
+		expect(String(refused?.error)).toContain("no longer open")
+		expect(h.respond).toHaveBeenCalledTimes(1)
+	})
+
+	it("asks a turn's approval in the chat and answers the panel with the decision", async () => {
+		const h = harness()
+		h.bridge.start()
+		h.request("req-1", { action: "send", prompt: "go", requesterClientId: "tg" })
+		await vi.waitFor(() => expect(h.respond).toHaveBeenCalled())
+		h.setPhase("streaming")
+		h.snapshot.messages.push({ ts: 50, type: "ask", ask: "command", text: "npm test" } as ClineMessage)
+		h.setPhase("awaiting_approval", 50)
+		await vi.waitFor(() => expect(h.of("approval.request")).toHaveLength(1))
+		expect(h.of("approval.request")[0]?.payload).toMatchObject({
+			sessionId: "s1",
+			toolCallId: "vscode-50",
+			toolName: "run_commands",
+			input: { commands: ["npm test"] },
+		})
+		h.replies.get("approval.request")?.({ approved: true })
+		await vi.waitFor(() => expect(h.respond).toHaveBeenLastCalledWith("yesButtonClicked", undefined))
+	})
+
+	it("takes the chat's approval back when the panel answers first", async () => {
+		const h = harness()
+		h.bridge.start()
+		h.request("req-1", { action: "send", prompt: "go" })
+		await vi.waitFor(() => expect(h.respond).toHaveBeenCalled())
+		h.setPhase("streaming")
+		h.snapshot.messages.push({
+			ts: 60,
+			type: "ask",
+			ask: "tool",
+			text: '{"tool":"editedExistingFile","path":"a.ts"}',
+		} as ClineMessage)
+		h.setPhase("awaiting_approval", 60)
+		await vi.waitFor(() => expect(h.of("approval.request")).toHaveLength(1))
+		h.hubEvent("approval.requested", { approvalId: "ap-1", toolCallId: "vscode-60" })
+		h.setPhase("streaming")
+		await vi.waitFor(() => expect(h.of("approval.respond")).toHaveLength(1))
+		expect(h.of("approval.respond")[0]?.payload).toMatchObject({ approvalId: "ap-1", approved: false })
+		h.replies.get("approval.request")?.({ approved: false })
+		await new Promise((resolve) => setTimeout(resolve, 0))
+		expect(h.respond).toHaveBeenCalledTimes(1)
+	})
+
+	it("puts a turn's question to the chat that sent the message", async () => {
+		const h = harness()
+		h.bridge.start()
+		h.request("req-1", { action: "send", prompt: "go", requesterClientId: "tg-client" })
+		await vi.waitFor(() => expect(h.respond).toHaveBeenCalled())
+		h.setPhase("streaming")
+		h.snapshot.messages.push({
+			ts: 70,
+			type: "ask",
+			ask: "followup",
+			text: JSON.stringify({ question: "Which branch?", options: ["main", "dev"] }),
+		} as ClineMessage)
+		h.setPhase("awaiting_followup", 70)
+		await vi.waitFor(() => expect(h.of("capability.request")).toHaveLength(1))
+		expect(h.of("capability.request")[0]?.payload).toEqual({
+			sessionId: "s1",
+			capabilityName: "ask_question",
+			targetClientId: "tg-client",
+			payload: { args: ["Which branch?", ["main", "dev"]] },
+		})
+		h.replies.get("capability.request")?.({ result: "dev" })
+		await vi.waitFor(() => expect(h.respond).toHaveBeenLastCalledWith("messageResponse", "dev"))
+		expect(h.of("capability.respond")).toHaveLength(0)
+	})
+
+	it("stops the panel's turn on abort", async () => {
+		const h = harness()
+		h.bridge.start()
+		h.request("req-1", { action: "abort" })
+		await vi.waitFor(() => expect(h.of("capability.respond")).toHaveLength(1))
+		expect(h.cancel).toHaveBeenCalledTimes(1)
+	})
+})
+
+describe("describeApprovalAsk", () => {
+	it("names the tool of each approval kind", () => {
+		const ask = (kind: string, text: string) => ({ ts: 1, type: "ask", ask: kind, text }) as ClineMessage
+		expect(describeApprovalAsk(ask("tool", '{"tool":"newFileCreated","path":"x"}'))?.toolName).toBe("newFileCreated")
+		expect(describeApprovalAsk(ask("use_mcp_server", '{"serverName":"gh","toolName":"search"}'))?.toolName).toBe("gh/search")
+		expect(describeApprovalAsk(ask("completion_result", "done"))).toBeUndefined()
+	})
+})

@@ -67,6 +67,7 @@ import { AuthService, LogoutReason } from "./sdk/auth-service"
 import { startMemoryLog } from "./sdk/extension-memory-log"
 import { resolveDataDir } from "./sdk/legacy-state-reader"
 import { installOllamaStreamDispatcher, reportOllamaStreamDispatcher } from "./sdk/ollama-stream-dispatcher"
+import { startSessionBridge } from "./services/messaging/session-bridge-runtime"
 import { telemetryService } from "./services/telemetry"
 import type { RolloutBundleActivation } from "./services/telemetry/rollout-metadata"
 import { LG_TASK_URI_PATH, SharedUriHandler, TASK_URI_PATH } from "./services/uri/SharedUriHandler"
@@ -141,6 +142,9 @@ export async function activate(context: vscode.ExtensionContext) {
 	// `activate`, then from `setupHostProvider`, each time still ahead of the
 	// subscriber and each time silently producing nothing.
 	reportOllamaStreamDispatcher()
+	// This window's conversation, reachable from the hub's chat bots.
+	const sessionBridge = startSessionBridge(webview.controller)
+	context.subscriptions.push({ dispose: () => sessionBridge.dispose() })
 	// What the last "Clear VS Code's webview cache" did while VS Code was closed.
 	void reportWebviewCachePurge(context)
 

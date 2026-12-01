@@ -48,7 +48,7 @@ describe("/sessions", () => {
 		);
 		// Finished after the open ones, though it was touched last.
 		expect(lines[3]).toBe('3. completed · "old work" · app · cli · 1m ago');
-		expect(listing).toContain("not listed yet");
+		expect(listing).not.toContain("not listed yet");
 	});
 
 	it("says how to start one when there are none", () => {
