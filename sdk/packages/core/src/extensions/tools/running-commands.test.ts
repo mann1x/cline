@@ -42,6 +42,9 @@ describe.runIf(posix)("syntax check", () => {
 		const refusal = describeSyntaxRefusal(verdict);
 		expect(refusal).toContain("Not run");
 		expect(refusal).toContain("incomplete");
+		// The line is said once, without bash's "/bin/bash: -c:" prefix.
+		expect(refusal).not.toContain("-c:");
+		expect(refusal).not.toMatch(/Line 1: line 1/);
 	});
 
 	it("lets a complete command through", async () => {

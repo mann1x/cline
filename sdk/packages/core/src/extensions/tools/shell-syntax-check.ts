@@ -124,11 +124,16 @@ async function checkPosix(
 	const result = await run(shell, ["-n", "-c", command], process.env);
 	if (!result) return undefined;
 	if (result.code === 0) return { shell: "posix", problems: [] };
-	const message = result.stderr
+	// bash prints "/bin/bash: -c: line 1: <what>", one row per problem; the
+	// line goes in its own field, so only <what> is kept.
+	const rows = result.stderr
 		.split(/\r?\n/)
 		.map((line) => line.trim())
-		.filter(Boolean)
-		.join(" ");
+		.filter(Boolean);
+	const message = rows.join(" ");
+	const reasons = rows.map((row) =>
+		row.replace(/^.*?-c:\s*/, "").replace(/^line \d+:\s*/, ""),
+	);
 	// A shell that failed for another reason (a missing binary under another
 	// name) prints no syntax error; then the check says nothing.
 	if (
@@ -146,7 +151,7 @@ async function checkPosix(
 						message,
 					),
 				line: line ? Number(line) : undefined,
-				message: message.replace(/^[^:]*:\s*-c:\s*/, ""),
+				message: reasons.join("; "),
 			},
 		],
 	};
