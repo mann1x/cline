@@ -187,6 +187,31 @@ describe("SessionBridge", () => {
 		expect(h.of("capability.respond")).toHaveLength(0)
 	})
 
+	it("takes the chat's question back when the panel answers first", async () => {
+		const h = harness()
+		h.bridge.start()
+		h.request("req-1", { action: "send", prompt: "go", requesterClientId: "tg-client" })
+		await vi.waitFor(() => expect(h.respond).toHaveBeenCalled())
+		h.setPhase("streaming")
+		h.snapshot.messages.push({
+			ts: 71,
+			type: "ask",
+			ask: "followup",
+			text: JSON.stringify({ question: "Which branch?", options: ["main", "dev"] }),
+		} as ClineMessage)
+		h.setPhase("awaiting_followup", 71)
+		await vi.waitFor(() => expect(h.of("capability.request")).toHaveLength(1))
+		// Answered at the desk: the turn streams again.
+		h.setPhase("streaming")
+		await vi.waitFor(() => expect(h.of("capability.cancel")).toHaveLength(1))
+		expect(h.of("capability.cancel")[0]?.payload).toEqual({
+			sessionId: "s1",
+			capabilityName: "ask_question",
+			targetClientId: "tg-client",
+			reason: "Answered in VS Code.",
+		})
+	})
+
 	it("stops the panel's turn on abort", async () => {
 		const h = harness()
 		h.bridge.start()

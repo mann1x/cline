@@ -155,6 +155,8 @@ export function createConnectorRuntimeTurnStream(input: {
 	transport: string;
 	conversationId: string;
 	onToolStatus?: (message: string) => Promise<void>;
+	/** A capability request to this chat was withdrawn before it answered. */
+	onRequestWithdrawn?: (requestId: string, reason?: string) => Promise<void>;
 	/** The model's thinking as it streams (a reasoning delta). */
 	onReasoning?: (text: string) => void;
 	/** Thinking is over for now: text or a tool call began, or the turn ended. */
@@ -224,6 +226,22 @@ export function createConnectorRuntimeTurnStream(input: {
 							const media = event.payload.media;
 							if (isGeneratedMedia(media)) {
 								void input.onMedia?.(media);
+							}
+							return;
+						}
+						if (event.eventType === "capability.resolved") {
+							// A question taken back by whoever asked (answered at the desk).
+							if (
+								event.payload.cancelled === true &&
+								event.payload.targetClientId === input.clientId &&
+								typeof event.payload.requestId === "string"
+							) {
+								void input.onRequestWithdrawn?.(
+									event.payload.requestId,
+									typeof event.payload.error === "string"
+										? event.payload.error
+										: undefined,
+								);
 							}
 							return;
 						}

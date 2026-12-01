@@ -2233,6 +2233,17 @@ async function runConnectorRuntimeTurn<
 				onApprovalRequested: async (approval) => {
 					await requestConnectorApproval(input, approval);
 				},
+				onRequestWithdrawn: async (requestId, reason) => {
+					const pending = input.pendingQuestions?.get(input.thread.id);
+					if (!pending || pending.requestId !== requestId) return;
+					input.pendingQuestions?.delete(input.thread.id);
+					await settleConnectorPrompt(
+						input.thread,
+						input.transport,
+						pending,
+						`↩ ${reason || "Answered elsewhere."}`,
+					);
+				},
 				onReasoning: (text) => thinking()?.reasoning(text),
 				onThinkingEnd: () => {
 					void thinkingView?.pause();

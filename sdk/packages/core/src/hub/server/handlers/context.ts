@@ -43,6 +43,8 @@ export type PendingCapabilityRequest = {
 	sessionId: string;
 	targetClientId: string;
 	capabilityName: string;
+	/** The client that asked, when a client did (`capability.cancel`). */
+	requesterClientId?: string;
 	onProgress?: (payload: Record<string, unknown>) => void;
 	resolve: (result: {
 		ok: boolean;
@@ -110,6 +112,7 @@ export interface HubTransportContext {
 		payload: Record<string, unknown>,
 		targetClientId: string,
 		onProgress?: (payload: Record<string, unknown>) => void,
+		requesterClientId?: string,
 	): Promise<Record<string, unknown> | undefined>;
 }
 

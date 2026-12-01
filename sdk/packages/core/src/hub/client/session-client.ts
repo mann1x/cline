@@ -281,6 +281,8 @@ function mapHubEvent(event: HubEventEnvelope): HubStreamEvent | undefined {
 			};
 		case "capability.requested":
 			return { sessionId, eventType: "capability.requested", payload };
+		case "capability.resolved":
+			return { sessionId, eventType: "capability.resolved", payload };
 		case "approval.requested":
 			return {
 				sessionId,

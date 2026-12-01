@@ -563,6 +563,7 @@ export type HubCommandName =
 	| "capability.request"
 	| "capability.progress"
 	| "capability.respond"
+	| "capability.cancel"
 	| "peer.register"
 	| "peer.list_sessions"
 	| "peer.attach_session"

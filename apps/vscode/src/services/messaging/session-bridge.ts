@@ -189,7 +189,10 @@ export class SessionBridge {
 	private joinedAnchor?: number
 	private turnCount = 0
 	/** The ask (by ts) whose approval or question is out with the chat. */
-	private readonly forwarded = new Map<number, { kind: "approval" | "question"; toolCallId?: string; approvalId?: string }>()
+	private readonly forwarded = new Map<
+		number,
+		{ kind: "approval" | "question"; toolCallId?: string; approvalId?: string; sessionId?: string; askedClientId?: string }
+	>()
 	private lastPublished = ""
 	/** When the conversation last changed, for the listing's age. */
 	private lastActivity = Date.now()
@@ -607,6 +610,21 @@ export class SessionBridge {
 					})
 					.catch(() => undefined)
 			}
+			if (entry.kind === "question" && entry.sessionId && entry.askedClientId) {
+				// The chat's copy of the question is taken back: its card says so.
+				void this.hub
+					.command(
+						"capability.cancel",
+						{
+							sessionId: entry.sessionId,
+							capabilityName: ASK_QUESTION_CAPABILITY,
+							targetClientId: entry.askedClientId,
+							reason: "Answered in VS Code.",
+						},
+						entry.sessionId,
+					)
+					.catch(() => undefined)
+			}
 		}
 	}
 
@@ -645,7 +663,7 @@ export class SessionBridge {
 		question: { question: string; options: string[] },
 	): Promise<void> {
 		if (this.forwarded.has(ask.ts) || !turn.requesterClientId) return
-		this.forwarded.set(ask.ts, { kind: "question" })
+		this.forwarded.set(ask.ts, { kind: "question", sessionId: turn.sessionId, askedClientId: turn.requesterClientId })
 		try {
 			const reply = await this.hub.command(
 				"capability.request",

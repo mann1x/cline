@@ -18,6 +18,7 @@ export async function requestCapability(
 	payload: Record<string, unknown>,
 	targetClientId: string,
 	onProgress?: (payload: Record<string, unknown>) => void,
+	requesterClientId?: string,
 ): Promise<Record<string, unknown> | undefined> {
 	const requestId = createSessionId("capreq_");
 	const startedAt = performance.now();
@@ -45,6 +46,7 @@ export async function requestCapability(
 			sessionId,
 			targetClientId,
 			capabilityName,
+			...(requesterClientId ? { requesterClientId } : {}),
 			onProgress,
 			resolve: (result) => {
 				logHubMessage(result.ok ? "info" : "warn", "capability.request.end", {
@@ -214,6 +216,7 @@ export async function handleCapabilityRequest(
 			capabilityName === SESSION_HOST_CAPABILITY
 				? (progress) => publishSessionHostProgress(ctx, sessionId, progress)
 				: undefined,
+			envelope.clientId?.trim() || undefined,
 		);
 		return okReply(envelope, response);
 	} catch (error) {
@@ -253,6 +256,45 @@ export function publishSessionHostProgress(
 			sessionId,
 		),
 	);
+}
+
+/**
+ * A client takes back requests it made and no longer needs answered (the
+ * session bridge, when its question was answered at the desk first): each is
+ * resolved as cancelled, and `capability.resolved` tells the client asked.
+ * Only the caller's own requests, matched by session, capability and target.
+ */
+export function handleCapabilityCancel(
+	ctx: HubTransportContext,
+	envelope: HubCommandEnvelope,
+): HubReplyEnvelope {
+	const caller = envelope.clientId?.trim();
+	const text = (key: string) =>
+		typeof envelope.payload?.[key] === "string"
+			? (envelope.payload[key] as string).trim()
+			: "";
+	const sessionId = text("sessionId") || envelope.sessionId?.trim() || "";
+	const capabilityName = text("capabilityName");
+	const targetClientId = text("targetClientId");
+	if (!caller || !sessionId || !capabilityName) {
+		return errorReply(
+			envelope,
+			"invalid_capability_cancel",
+			"capability.cancel requires sessionId and capabilityName",
+		);
+	}
+	const reason = text("reason") || "Withdrawn by the client that asked.";
+	const cancelled = cancelPendingCapabilityRequests(
+		ctx,
+		(request) =>
+			request.sessionId === sessionId &&
+			request.capabilityName === capabilityName &&
+			(!targetClientId || request.targetClientId === targetClientId) &&
+			ctx.pendingCapabilityRequests.get(request.requestId)
+				?.requesterClientId === caller,
+		reason,
+	);
+	return okReply(envelope, { cancelled });
 }
 
 export function handleCapabilityRespond(

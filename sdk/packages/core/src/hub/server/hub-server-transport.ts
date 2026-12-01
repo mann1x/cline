@@ -55,6 +55,7 @@ import {
 } from "./handlers/approval-handlers";
 import {
 	cancelPendingCapabilityRequests,
+	handleCapabilityCancel,
 	handleCapabilityProgress,
 	handleCapabilityRequest,
 	handleCapabilityRespond,
@@ -318,6 +319,7 @@ export class HubServerTransport implements NativeHubTransport {
 				payload,
 				targetClientId,
 				onProgress,
+				requesterClientId,
 			) =>
 				requestCapabilityHandler(
 					this.ctx,
@@ -326,6 +328,7 @@ export class HubServerTransport implements NativeHubTransport {
 					payload,
 					targetClientId,
 					onProgress,
+					requesterClientId,
 				),
 		};
 		this.tasks = new AgendaTaskManager({
@@ -910,6 +913,8 @@ export class HubServerTransport implements NativeHubTransport {
 				return handleCapabilityRespond(this.ctx, envelope);
 			case "capability.progress":
 				return handleCapabilityProgress(this.ctx, envelope);
+			case "capability.cancel":
+				return handleCapabilityCancel(this.ctx, envelope);
 			case "ui.notify":
 				this.publish(buildHubEvent("ui.notify", envelope.payload ?? {}));
 				return okReply(envelope);
