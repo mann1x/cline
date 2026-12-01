@@ -188,3 +188,28 @@ describe.runIf(posix)("a command that outlives its call", () => {
 		expect(refused.error).toContain("Not run");
 	});
 });
+
+describe.runIf(posix)("the still-running line", () => {
+	it("is given in full once, then as a one-line reminder", async () => {
+		const t = createShellTool(createShellExecutor({ shell: "/bin/bash" }), {
+			cwd: tmpdir(),
+			bashTimeoutMs: 60_000,
+			shell: "/bin/bash",
+		});
+		const run = async (input: unknown) =>
+			(
+				(await t.execute(
+					input as never,
+					context as never,
+				)) as ToolOperationResult[]
+			)[0].result as string;
+		const first = await run({ commands: ["sleep 20"], wait_seconds: 1 });
+		expect(first).toContain("If it is waiting for input");
+		const id = /Still running as (cmd-\d+)/.exec(first)?.[1];
+		const second = await run({ input: { id, wait_seconds: 1 } });
+		expect(second).toContain(`Still running as ${id}`);
+		expect(second).not.toContain("If it is waiting for input");
+		expect(second.length).toBeLessThan(260);
+		await run({ input: { id, stop: true } });
+	}, 30_000);
+});

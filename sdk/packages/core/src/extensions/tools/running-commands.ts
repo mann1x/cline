@@ -133,6 +133,7 @@ export interface WaitPolicy {
 export class RunningCommands {
 	private readonly commands = new Map<string, RunningCommand>();
 	private next = 1;
+	private fullHintGiven = false;
 
 	constructor(private readonly idleLimitMs: number) {}
 
@@ -254,6 +255,19 @@ export class RunningCommands {
 		}
 	}
 
+	/**
+	 * The still-running line for a result: the full how-to the first time in
+	 * this session, a one-line reminder after. The full text is about 600
+	 * characters, and the oracle run of 2026-12-01 got it 25 times in four
+	 * minutes, once after every key of a nine-key test; the tool description
+	 * carries the same syntax, so the reminder loses nothing.
+	 */
+	stillRunningLine(command: RunningCommand): string {
+		const full = !this.fullHintGiven;
+		this.fullHintGiven = true;
+		return describeStillRunning(command, full);
+	}
+
 	private notify(command: RunningCommand): void {
 		for (const wake of [...command.wake]) wake();
 	}
@@ -283,14 +297,26 @@ function seconds(ms: number): string {
 	return `${(ms / 1000).toFixed(1)} s`;
 }
 
-/** The line that tells the model a command is still running and what it can do. */
-export function describeStillRunning(command: RunningCommand): string {
+/**
+ * The line that tells the model a command is still running and what it can
+ * do: in full, or as a short reminder once the model has seen it in full.
+ */
+export function describeStillRunning(
+	command: RunningCommand,
+	full = true,
+): string {
 	const now = Date.now();
 	const quietFor = now - Math.max(command.lastOutputAt, command.startedAt);
 	const waiting =
 		command.lastOutputAt === 0
 			? "it has printed nothing yet"
 			: `no new output for ${seconds(quietFor)}`;
+	if (!full) {
+		const how = command.writer
+			? "text/keys, wait_seconds to read more, or stop"
+			: "wait_seconds to read more, or stop (it cannot take input)";
+		return `[Still running as ${command.id} after ${seconds(now - command.startedAt)}; ${waiting}. Continue with {"input": {"id": "${command.id}", ...}}: ${how}.]`;
+	}
 	const inputHint = command.writer
 		? `To answer a prompt or drive a menu, send text and/or keys: {"input": {"id": "${command.id}", "text": "2", "keys": ["enter"]}}. Ctrl+C: {"input": {"id": "${command.id}", "keys": ["ctrl-c"]}}.`
 		: "This command cannot take input here.";

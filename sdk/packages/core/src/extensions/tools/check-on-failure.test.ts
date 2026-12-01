@@ -367,3 +367,103 @@ describe("joining the two tools in an assembled toolset", () => {
 		expect(String(results[0]?.result)).toContain("host report");
 	});
 });
+
+describe("the checker stays out of the way when it has nothing to add", () => {
+	const failing = (): ToolOperationResult[] => [
+		{
+			query: "python3 menu.py",
+			result: "Traceback (most recent call last):\n  ValueError",
+			success: false,
+		},
+	];
+	const freshShell = (make: () => unknown): AgentTool<unknown, unknown> => ({
+		name: "run_commands",
+		description: "runs commands",
+		inputSchema: {},
+		execute: async () => make(),
+	});
+
+	it("does not come back with the same report twice", async () => {
+		const root = workspace({ "menu.py": "x = 1\n" });
+		const wrapped = withCheckOnFailure(freshShell(failing), {
+			cwd: root,
+			checker: checkerSaying("menu.py: line 1: bad"),
+		});
+		const first = (await wrapped.execute({}, context)) as ToolOperationResult[];
+		const second = (await wrapped.execute(
+			{},
+			context,
+		)) as ToolOperationResult[];
+		expect(String(first[0]?.result)).toContain("line 1: bad");
+		expect(String(second[0]?.result)).not.toContain("the checker");
+	});
+
+	it("comes back when the report changes", async () => {
+		const root = workspace({ "menu.py": "x = 1\n" });
+		let report = "menu.py: line 1: bad";
+		const wrapped = withCheckOnFailure(freshShell(failing), {
+			cwd: root,
+			checker: { execute: async () => report },
+		});
+		await wrapped.execute({}, context);
+		report = "menu.py: line 2: worse";
+		const again = (await wrapped.execute({}, context)) as ToolOperationResult[];
+		expect(String(again[0]?.result)).toContain("line 2: worse");
+	});
+
+	it("drops a report that checked nothing and found nothing", async () => {
+		const root = workspace({ "menu.py": "x = 1\n" });
+		const wrapped = withCheckOnFailure(freshShell(failing), {
+			cwd: root,
+			checker: checkerSaying(
+				JSON.stringify({
+					files: [{ uri: "menu.py", checked: "none", diagnostics: [] }],
+				}),
+			),
+		});
+		const results = (await wrapped.execute(
+			{},
+			context,
+		)) as ToolOperationResult[];
+		expect(String(results[0]?.result)).not.toContain("the checker");
+	});
+
+	it("is not run when the model stopped the command or pressed ctrl-c", async () => {
+		const root = workspace({ "menu.py": "x = 1\n" });
+		const checker = vi.fn(async () => "menu.py: line 1: bad");
+		const wrapped = withCheckOnFailure(freshShell(failing), {
+			cwd: root,
+			checker: { execute: checker },
+		});
+		await wrapped.execute({ input: { id: "cmd-1", stop: true } }, context);
+		await wrapped.execute(
+			{ input: { id: "cmd-1", keys: ["Ctrl+C"] } },
+			context,
+		);
+		expect(checker).not.toHaveBeenCalled();
+	});
+
+	it("is not run on a command the parse check refused or one still running", async () => {
+		const root = workspace({ "menu.py": "x = 1\n" });
+		const checker = vi.fn(async () => "menu.py: line 1: bad");
+		const wrapped = withCheckOnFailure(
+			freshShell(() => [
+				{
+					query: 'python3 menu.py "unclosed',
+					result: "",
+					error: "[Not run: The shell cannot parse this command.]",
+					success: false,
+				},
+				{
+					query: "python3 menu.py",
+					result:
+						"error: retrying\n[Still running as cmd-2 after 5.0 s; no new output for 5.0 s.]",
+					success: true,
+				},
+			]),
+			{ cwd: root, checker: { execute: checker } },
+		);
+		await wrapped.execute({}, context);
+		expect(checker).not.toHaveBeenCalled();
+	});
+});

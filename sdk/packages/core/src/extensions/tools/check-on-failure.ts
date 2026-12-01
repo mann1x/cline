@@ -25,6 +25,7 @@ import {
 	findErrorLocations,
 	looksLikeFailure,
 } from "./error-locations";
+import { normalizeKeyName } from "./running-commands";
 import type { ToolOperationResult } from "./types";
 
 /** Files checked for one call, however many failures it holds. */
@@ -66,6 +67,63 @@ function textOf(result: ToolOperationResult): string {
 	return result.error ? `${body}\n${result.error}` : body;
 }
 
+/**
+ * A call in which the model ended a running command itself: `stop`, or the
+ * ctrl-c key. The command "fails" because it was told to; the file it names
+ * has nothing to answer for (oracle run, 2026-12-01: the checker came back
+ * after every stop and Ctrl+C, empty each time).
+ */
+function modelEndedTheCommand(input: unknown): boolean {
+	if (!input || typeof input !== "object") return false;
+	const form = (input as { input?: unknown }).input;
+	if (!form || typeof form !== "object") return false;
+	const { stop, keys } = form as { stop?: unknown; keys?: unknown };
+	if (stop === true) return true;
+	return (
+		Array.isArray(keys) &&
+		keys.some(
+			(key) => typeof key === "string" && normalizeKeyName(key) === "ctrl-c",
+		)
+	);
+}
+
+/**
+ * A result that is not a failure of the command's code, whatever its words:
+ * still running (the output so far may say "error" and the command go on), not
+ * run at all (the parse check refused it), or stopped on request.
+ */
+function notACodeFailure(result: ToolOperationResult): boolean {
+	const text = textOf(result);
+	return (
+		text.includes("[Still running as ") ||
+		(result.error ?? "").trimStart().startsWith("[Not run:") ||
+		text.includes("[Stopped.]") ||
+		/Stopped: nothing read or sent for/.test(text)
+	);
+}
+
+/**
+ * A report that says nothing: every file `checked: "none"` with no findings.
+ * check_file's own comment calls that "nothing at all", and appending it only
+ * costs context.
+ */
+function saysNothing(report: string): boolean {
+	try {
+		const parsed = JSON.parse(report) as { files?: unknown };
+		if (!Array.isArray(parsed.files) || parsed.files.length === 0) return false;
+		return parsed.files.every(
+			(file) =>
+				file &&
+				typeof file === "object" &&
+				(file as { checked?: unknown }).checked === "none" &&
+				Array.isArray((file as { diagnostics?: unknown }).diagnostics) &&
+				(file as { diagnostics: unknown[] }).diagnostics.length === 0,
+		);
+	} catch {
+		return false;
+	}
+}
+
 export interface CheckOnFailureOptions {
 	/** Where relative paths in command output resolve from. */
 	cwd: string;
@@ -86,12 +144,16 @@ export function withCheckOnFailure<TInput>(
 	shell: AgentTool<TInput, unknown>,
 	options: CheckOnFailureOptions,
 ): AgentTool<TInput, unknown> {
+	// The last report given for each set of files. The same report again says
+	// nothing new and costs the context it takes (user ruling 2026-12-01: only
+	// a report that differs from the previous one comes back).
+	const lastReport = new Map<string, string>();
 	const wrapped: AgentTool<TInput, unknown> = {
 		...shell,
 		execute: async (input: TInput, context: AgentToolContext) => {
 			const raw = await shell.execute(input, context);
 			const results = asResults(raw);
-			if (!results) {
+			if (!results || modelEndedTheCommand(input)) {
 				return raw;
 			}
 
@@ -105,7 +167,10 @@ export function withCheckOnFailure<TInput>(
 			};
 			for (const result of results) {
 				const text = textOf(result);
-				if (!looksLikeFailure(text, result.success === false)) {
+				if (
+					notACodeFailure(result) ||
+					!looksLikeFailure(text, result.success === false)
+				) {
 					continue;
 				}
 				const blamed = findErrorLocations(text, options.cwd);
@@ -147,9 +212,14 @@ export function withCheckOnFailure<TInput>(
 				// it — that output is the thing the model asked for.
 				return raw;
 			}
-			if (report.trim() === "") {
+			if (report.trim() === "" || saysNothing(report)) {
 				return raw;
 			}
+			const reportKey = [...checked].sort().join("\u0000");
+			if (lastReport.get(reportKey) === report) {
+				return raw;
+			}
+			lastReport.set(reportKey, report);
 
 			// Appended to the last failing result rather than to all of them, so
 			// a three-command call carries one copy. Its `query` is what the
@@ -158,8 +228,10 @@ export function withCheckOnFailure<TInput>(
 			const attachTo =
 				[...results]
 					.reverse()
-					.find((result) =>
-						looksLikeFailure(textOf(result), result.success === false),
+					.find(
+						(result) =>
+							!notACodeFailure(result) &&
+							looksLikeFailure(textOf(result), result.success === false),
 					) ?? results[results.length - 1];
 			if (!attachTo) {
 				return raw;

@@ -52,7 +52,6 @@ import {
 	COMMAND_KEY_NAMES,
 	type CommandInputWriter,
 	type CommandKey,
-	describeStillRunning,
 	finalTail,
 	normalizeKeyName,
 	RunningCommands,
@@ -498,7 +497,7 @@ async function executeShellCommands(
 				const partial = redact(running.takeUnread(entry)).trimEnd();
 				return {
 					query,
-					result: `${partial ? `${partial}\n` : ""}${describeStillRunning(entry)}`,
+					result: `${partial ? `${partial}\n` : ""}${running.stillRunningLine(entry)}`,
 					success: true,
 				};
 			},
@@ -662,7 +661,7 @@ async function continueRunningCommand(
 	const unread = redact(running.takeUnread(entry)).trimEnd();
 	return {
 		query: label,
-		result: `${unread ? `${unread}\n` : "[No new output.]\n"}${describeStillRunning(entry)}`,
+		result: `${unread ? `${unread}\n` : "[No new output.]\n"}${running.stillRunningLine(entry)}`,
 		success: true,
 	};
 }
