@@ -198,6 +198,13 @@ export async function pairWithHub(options: {
 	};
 }
 
+/** A member answered that this hub was removed from the mesh. */
+export class MeshRemovedError extends Error {
+	constructor(readonly by: string) {
+		super(`${by} says this hub was removed from the mesh.`);
+	}
+}
+
 export interface RosterExchange {
 	/** The address that answered. */
 	address: string;
@@ -243,6 +250,12 @@ export async function exchangeRoster(
 				{ members },
 				meshAuthorization(identity, member.id),
 			);
+			if (
+				reply.status === 403 &&
+				(reply.body as { error?: string } | undefined)?.error === "removed"
+			) {
+				throw new MeshRemovedError(member.name);
+			}
 			if (reply.status !== 200) {
 				last = new Error(`${address} refused (${reply.status})`);
 				continue;
@@ -254,6 +267,7 @@ export async function exchangeRoster(
 				members: Array.isArray(body?.members) ? body.members : [],
 			};
 		} catch (error) {
+			if (error instanceof MeshRemovedError) throw error;
 			last = error;
 		}
 	}

@@ -201,9 +201,8 @@ describe("the hub's mesh controller", () => {
 			await a.gossip();
 			expect(b.status().peers.map((p) => p.name)).toEqual(["alpha"]);
 			await c.gossip();
-			const fromC = c.status().peers;
-			expect(fromC.find((p) => p.name === "bravo")?.reachable).toBe(false);
-			expect(fromC.find((p) => p.name === "alpha")?.reachable).toBe(false);
+			// charlie is told it was removed.
+			expect(c.status().problem).toMatch(/removed from the mesh/);
 		} finally {
 			await a.close();
 			await b.close();

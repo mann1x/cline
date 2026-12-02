@@ -652,8 +652,9 @@ The controller swaps every 60 s and 1.5 s after a change, tries each of a
 member's addresses (the last that answered first), re-pins by key, and
 keeps `address` / `lastSeenAt` locally. Connectors sign each connection
 (`HubSessionClient` `peer.headers`). First-version Bearer tokens are still
-accepted. Not yet: a removed member is not told it was removed (it only
-finds every member refusing it).
+accepted. A removed member is told so: its signature still verifies against the
+tombstone, `/mesh/roster` answers 403 "removed", and its Hub card says it
+was removed until it pairs again.
 
 **Order:**
 1. Identity and certificate.

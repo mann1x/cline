@@ -70,6 +70,8 @@ export function memberForAuthorization(
 	members: readonly HubPeer[],
 	nonces: NonceCache,
 	now = Date.now(),
+	/** Also verify a removed member (to tell it it was removed). */
+	includeRemoved = false,
 ): HubPeer | undefined {
 	const match = new RegExp(`^${MESH_AUTH_SCHEME}\\s+(.+)$`).exec(header ?? "");
 	if (!match) return undefined;
@@ -83,7 +85,9 @@ export function memberForAuthorization(
 	const ts = Number(fields.ts);
 	if (!id || !nonce || !sig || !Number.isFinite(ts)) return undefined;
 	if (Math.abs(now - ts) > MESH_AUTH_WINDOW_MS) return undefined;
-	const member = members.find((m) => m.id === id && !m.removed);
+	const member = members.find(
+		(m) => m.id === id && (includeRemoved || !m.removed),
+	);
 	if (!member) return undefined;
 	let ok = false;
 	try {

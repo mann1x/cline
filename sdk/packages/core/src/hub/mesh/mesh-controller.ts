@@ -24,6 +24,7 @@ import {
 import {
 	exchangeRoster,
 	freshPeerCertificate,
+	MeshRemovedError,
 	pairWithHub,
 	pinnedTls,
 } from "./mesh-client";
@@ -104,6 +105,8 @@ export class HubMesh {
 	private gossipTimer?: ReturnType<typeof setTimeout>;
 	private gossipInterval?: ReturnType<typeof setInterval>;
 	private readonly unreachable = new Set<string>();
+	/** Who said this hub was removed from the mesh, until it pairs again. */
+	private removedBy?: string;
 
 	constructor(private readonly options: HubMeshOptions) {
 		this.dir = options.dir ?? resolveHubMeshDir();
@@ -177,7 +180,13 @@ export class HubMesh {
 			port: this.server?.port ?? settings.port,
 			name: settings.name,
 			id: this.identity().fingerprint,
-			...(this.problem ? { problem: this.problem } : {}),
+			...(this.problem
+				? { problem: this.problem }
+				: this.removedBy
+					? {
+							problem: `This hub was removed from the mesh (${this.removedBy} refuses it). Pair again with a member to rejoin.`,
+						}
+					: {}),
 			...(code
 				? {
 						pairCode: {
@@ -291,6 +300,13 @@ export class HubMesh {
 						this.options.log?.("mesh.member.reached", { member: member.name });
 					}
 				} catch (error) {
+					if (error instanceof MeshRemovedError) {
+						if (!this.removedBy) {
+							this.removedBy = error.by;
+							this.options.log?.("mesh.removed", { by: error.by });
+						}
+						return;
+					}
 					if (!this.unreachable.has(member.id)) {
 						this.unreachable.add(member.id);
 						this.options.log?.("mesh.member.unreachable", {
@@ -346,6 +362,7 @@ export class HubMesh {
 			removed: undefined,
 			updatedAt: Math.max(kept?.updatedAt ?? 0, 0) || undefined,
 		});
+		this.removedBy = undefined;
 		// Every member it knows, itself first: now known here too.
 		this.merge(paired.members);
 		this.options.log?.("mesh.paired", {

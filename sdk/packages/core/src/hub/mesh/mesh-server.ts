@@ -162,7 +162,18 @@ export async function startMeshServer(
 				if (req.method === "POST" && path === "/mesh/roster") {
 					const from = authorized(req.headers.authorization);
 					if (!from || !options.exchange) {
-						send(res, 401, { error: "not a member" });
+						// A removed member, proven by its signature, is told so.
+						const removed = memberForAuthorization(
+							req.headers.authorization,
+							options.identity.fingerprint,
+							readHubPeers(options.dir),
+							nonces,
+							Date.now(),
+							true,
+						);
+						send(res, removed?.removed ? 403 : 401, {
+							error: removed?.removed ? "removed" : "not a member",
+						});
 						return;
 					}
 					let body: { members?: unknown[] };
