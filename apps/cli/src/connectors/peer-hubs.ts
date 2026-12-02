@@ -1,8 +1,7 @@
 /**
  * Other hubs, as a chat reaches them (PLAN-messaging-gateway, "Other hubs"):
- * one client per paired hub this machine can reach, opened when first
- * needed, pinned to that hub's certificate and presenting the token kept for
- * it. `/sessions` lists their conversations and windows beside this hub's,
+ * one client per mesh member this machine can reach, opened when first
+ * needed, pinned to that hub's key and signing each connection as this hub. `/sessions` lists their conversations and windows beside this hub's,
  * each marked with its hub; a chat bound to one (`hubPeer`) has its turns,
  * approvals and questions go through that hub's client.
  */
@@ -49,7 +48,6 @@ export function peerHubClient(
 	if (
 		pooled &&
 		pooled.peer.url === peer.url &&
-		pooled.peer.token === peer.token &&
 		pooled.peer.tls.ca === peer.tls.ca
 	)
 		return pooled;
@@ -59,7 +57,7 @@ export function peerHubClient(
 		clientId: `${clientId}-peer-${id.slice(0, 8)}`,
 		clientType: "hub-peer-connector",
 		displayName: `Messaging, from another hub`,
-		peer: { token: peer.token, tls: peer.tls },
+		peer: { headers: peer.headers, tls: peer.tls },
 	});
 	const next = { peer, client };
 	pool.set(id, next);

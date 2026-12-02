@@ -11,24 +11,44 @@ import {
 	DEFAULT_HUB_MESH_PORT,
 	deleteConnectorSecret,
 	type HubMeshSettings,
-	readConnectorSecret,
 	readHubMesh,
 	resolveHubMeshDir,
-	writeConnectorSecret,
 	writeHubMesh,
 } from "@cline/shared/storage";
-import { type HubIdentity, loadOrCreateHubIdentity } from "./identity";
-import { freshPeerCertificate, pairWithHub, pinnedTls } from "./mesh-client";
+import {
+	type HubIdentity,
+	loadOrCreateHubIdentity,
+	localHubNames,
+	readHubIdentity,
+} from "./identity";
+import {
+	exchangeRoster,
+	freshPeerCertificate,
+	pairWithHub,
+	pinnedTls,
+} from "./mesh-client";
 import { type MeshServer, startMeshServer } from "./mesh-server";
 import {
+	activeHubPeers,
 	createPairCode,
 	formatPairCode,
 	type HubPeer,
 	type PairCode,
 	readHubPeers,
-	removeHubPeer,
 	upsertHubPeer,
+	writeHubPeers,
 } from "./pairing";
+import {
+	mergeRoster,
+	meshAuthorization,
+	type RosterMember,
+	selfRosterMember,
+	toRosterMember,
+} from "./roster";
+
+/** How often members swap rosters, and how soon after a change. */
+const GOSSIP_EVERY_MS = 60_000;
+const GOSSIP_SOON_MS = 1_500;
 
 /** The vault channel of the tokens this hub presents to its peers. */
 export const MESH_VAULT_CHANNEL = "hub-mesh";
@@ -51,8 +71,11 @@ export interface HubMeshStatus {
 		port?: number;
 		/** It can reach us (it paired with us). */
 		inbound: boolean;
-		/** We can reach it (we paired with it and hold its token). */
+		/** We have an address for it. */
 		outbound: boolean;
+		/** The last roster swap with it went through. */
+		reachable?: boolean;
+		lastSeenAt?: number;
 		addedAt: string;
 	}>;
 }
@@ -77,6 +100,10 @@ export class HubMesh {
 	private problem?: string;
 	private identityValue?: HubIdentity;
 	private readonly dir: string;
+	private gossiping = false;
+	private gossipTimer?: ReturnType<typeof setTimeout>;
+	private gossipInterval?: ReturnType<typeof setInterval>;
+	private readonly unreachable = new Set<string>();
 
 	constructor(private readonly options: HubMeshOptions) {
 		this.dir = options.dir ?? resolveHubMeshDir();
@@ -100,6 +127,8 @@ export class HubMesh {
 		) {
 			await this.server.close();
 			this.server = undefined;
+			if (this.gossipInterval) clearInterval(this.gossipInterval);
+			this.gossipInterval = undefined;
 		}
 		this.problem = undefined;
 		if (!settings.enabled || this.server) return;
@@ -113,11 +142,20 @@ export class HubMesh {
 				pairCode: () => this.code,
 				onPaired: () => {
 					this.code = undefined;
+					this.gossipSoon();
 				},
+				roster: () => this.roster(),
+				exchange: (members, from, remoteAddress) =>
+					this.exchange(members, from, remoteAddress),
 				accept: this.options.accept,
 				...(this.options.log ? { log: this.options.log } : {}),
 			});
 			this.options.log?.("mesh.listening", { port: this.server.port });
+			this.gossipInterval = setInterval(() => {
+				void this.gossip();
+			}, GOSSIP_EVERY_MS);
+			this.gossipInterval.unref?.();
+			this.gossipSoon();
 		} catch (error) {
 			this.problem = `Could not listen on port ${settings.port}: ${error instanceof Error ? error.message : String(error)}`;
 			this.options.log?.("mesh.listen_failed", {
@@ -148,17 +186,21 @@ export class HubMesh {
 						},
 					}
 				: {}),
-			peers: readHubPeers(this.dir).map((peer) => ({
-				id: peer.id,
-				name: peer.name,
-				...(peer.address ? { address: peer.address } : {}),
-				...(peer.port ? { port: peer.port } : {}),
-				inbound: peer.tokenHash !== undefined,
-				outbound:
-					readConnectorSecret(MESH_VAULT_CHANNEL, `peer:${peer.id}`) !==
-					undefined,
-				addedAt: peer.addedAt,
-			})),
+			peers: activeHubPeers(readHubPeers(this.dir)).map((peer) => {
+				const address = peer.address ?? peer.addresses?.[0];
+				return {
+					id: peer.id,
+					name: peer.name,
+					...(address ? { address } : {}),
+					...(peer.port ? { port: peer.port } : {}),
+					// Members reach each other both ways, by signature.
+					inbound: true,
+					outbound: address !== undefined,
+					reachable: !this.unreachable.has(peer.id),
+					...(peer.lastSeenAt ? { lastSeenAt: peer.lastSeenAt } : {}),
+					addedAt: peer.addedAt,
+				};
+			}),
 		};
 	}
 
@@ -178,7 +220,101 @@ export class HubMesh {
 		return this.status();
 	}
 
-	/** Pairs with the hub at `host:port` using the code it shows. */
+	/** This hub's roster record: name, LAN addresses, port, versioned. */
+	private self(): RosterMember {
+		const settings = this.settings();
+		return selfRosterMember(
+			this.dir,
+			this.identity(),
+			settings.name,
+			localHubNames().ips.filter((ip) => ip !== "127.0.0.1"),
+			this.server?.port ?? settings.port,
+		);
+	}
+
+	/** The roster handed out: this hub first, then every member and tombstone. */
+	roster(): RosterMember[] {
+		return [
+			this.self(),
+			...readHubPeers(this.dir).flatMap((p) => toRosterMember(p) ?? []),
+		];
+	}
+
+	/** Merges members in; a change travels on to the others soon. */
+	private merge(incoming: unknown[]): void {
+		const { members, changed } = mergeRoster(
+			readHubPeers(this.dir),
+			incoming,
+			this.identity().fingerprint,
+		);
+		if (!changed) return;
+		writeHubPeers(this.dir, members);
+		this.options.log?.("mesh.roster.merged", {
+			members: activeHubPeers(members).length,
+		});
+		this.gossipSoon();
+	}
+
+	private exchange(
+		incoming: unknown[],
+		from: HubPeer,
+		remoteAddress: string | undefined,
+	): RosterMember[] {
+		if (remoteAddress && !from.address) {
+			// Reached back where it came from, until it says otherwise.
+			upsertHubPeer(this.dir, { ...from, address: remoteAddress });
+		}
+		this.merge(incoming);
+		return this.roster();
+	}
+
+	/** Swaps rosters with every member it can reach. */
+	async gossip(): Promise<void> {
+		if (this.gossiping) return;
+		this.gossiping = true;
+		try {
+			const identity = this.identity();
+			for (const member of activeHubPeers(readHubPeers(this.dir))) {
+				try {
+					const result = await exchangeRoster(member, identity, this.roster());
+					const kept = readHubPeers(this.dir).find((p) => p.id === member.id);
+					if (kept) {
+						upsertHubPeer(this.dir, {
+							...kept,
+							address: result.address,
+							certPem: result.certPem,
+							lastSeenAt: Date.now(),
+						});
+					}
+					this.merge(result.members);
+					if (this.unreachable.delete(member.id)) {
+						this.options.log?.("mesh.member.reached", { member: member.name });
+					}
+				} catch (error) {
+					if (!this.unreachable.has(member.id)) {
+						this.unreachable.add(member.id);
+						this.options.log?.("mesh.member.unreachable", {
+							member: member.name,
+							error: error instanceof Error ? error.message : String(error),
+						});
+					}
+				}
+			}
+		} finally {
+			this.gossiping = false;
+		}
+	}
+
+	private gossipSoon(): void {
+		if (!this.server || this.gossipTimer) return;
+		this.gossipTimer = setTimeout(() => {
+			this.gossipTimer = undefined;
+			void this.gossip();
+		}, GOSSIP_SOON_MS);
+		this.gossipTimer.unref?.();
+	}
+
+	/** Pairs with the hub at `host:port` using the code it shows: joins its mesh. */
 	async pair(input: {
 		host: string;
 		port?: number;
@@ -190,11 +326,12 @@ export class HubMesh {
 			code: input.code,
 			identity: this.identity(),
 			name: this.settings().name,
+			self: this.self(),
 		});
 		// Pairing again with the hub at that address replaces what was kept
 		// for it (it may have a new key since).
 		const port = paired.peer.port ?? DEFAULT_HUB_MESH_PORT;
-		for (const stale of readHubPeers(this.dir)) {
+		for (const stale of activeHubPeers(readHubPeers(this.dir))) {
 			if (
 				stale.id !== paired.peer.id &&
 				stale.address === paired.peer.address &&
@@ -203,64 +340,83 @@ export class HubMesh {
 				this.remove(stale.id);
 			}
 		}
-		writeConnectorSecret(
-			MESH_VAULT_CHANNEL,
-			`peer:${paired.peer.id}`,
-			paired.token,
-		);
-		upsertHubPeer(this.dir, paired.peer);
+		const kept = readHubPeers(this.dir).find((p) => p.id === paired.peer.id);
+		upsertHubPeer(this.dir, {
+			...paired.peer,
+			removed: undefined,
+			updatedAt: Math.max(kept?.updatedAt ?? 0, 0) || undefined,
+		});
+		// Every member it knows, itself first: now known here too.
+		this.merge(paired.members);
 		this.options.log?.("mesh.paired", {
 			peer: paired.peer.name,
 			id: paired.peer.id.slice(0, 16),
+			members: activeHubPeers(readHubPeers(this.dir)).length,
 		});
+		this.gossipSoon();
 		return this.status();
 	}
 
-	/** Forgets a peer both ways: its token no longer lets it in, ours is dropped. */
+	/** Removes a member from the mesh: a tombstone, which travels to the others. */
 	remove(id: string): HubMeshStatus {
-		removeHubPeer(this.dir, id);
+		const kept = readHubPeers(this.dir).find((p) => p.id === id);
+		if (kept) {
+			upsertHubPeer(this.dir, {
+				...kept,
+				removed: true,
+				updatedAt: Math.max(Date.now(), (kept.updatedAt ?? 0) + 1),
+			});
+		}
 		deleteConnectorSecret(MESH_VAULT_CHANNEL, `peer:${id}`);
+		this.gossipSoon();
 		return this.status();
 	}
 
-	/** A peer this hub can reach, with the token to present. */
-	reachable(id: string): { peer: HubPeer; token: string } | undefined {
-		const peer = readHubPeers(this.dir).find((p) => p.id === id);
-		const token = readConnectorSecret(MESH_VAULT_CHANNEL, `peer:${id}`);
-		return peer?.address && token ? { peer, token } : undefined;
+	/** A member this hub can reach. */
+	reachable(id: string): HubPeer | undefined {
+		const peer = activeHubPeers(readHubPeers(this.dir)).find(
+			(p) => p.id === id,
+		);
+		return peer && (peer.address || peer.addresses?.length) ? peer : undefined;
 	}
 
 	async close(): Promise<void> {
+		if (this.gossipTimer) clearTimeout(this.gossipTimer);
+		this.gossipTimer = undefined;
+		if (this.gossipInterval) clearInterval(this.gossipInterval);
+		this.gossipInterval = undefined;
 		await this.server?.close();
 		this.server = undefined;
 	}
 }
 
-/** A peer this hub can reach, read from the files (for processes beside the hub: the connectors). */
+/** A member this hub can reach, read from the files (for processes beside the hub: the connectors). */
 export interface ReachablePeer {
 	id: string;
 	name: string;
-	/** `wss://address:port/hub`. */
+	/** `wss://address:port/hub`: where it last answered, else its first address. */
 	url: string;
-	token: string;
+	/** A fresh signed `Authorization` for each connection. */
+	headers: () => Record<string, string>;
 	tls: { ca: string; servername: string };
 }
 
 /**
- * Re-pins a peer whose certificate no longer names the address it is dialled
- * at (it moved and reissued, same key). Returns the peer as reachable now,
+ * Re-pins a member whose certificate no longer names the address it is
+ * dialled at (it moved and reissued, same key). Returns it as reachable now,
  * or undefined when it presents another key or cannot be read.
  */
 export async function refreshReachablePeer(
 	id: string,
 	dir = resolveHubMeshDir(),
 ): Promise<ReachablePeer | undefined> {
-	const peer = readHubPeers(dir).find((p) => p.id === id);
-	if (!peer?.address) return undefined;
+	const peer = activeHubPeers(readHubPeers(dir)).find((p) => p.id === id);
+	const address = peer?.address ?? peer?.addresses?.[0];
+	if (!peer || !address) return undefined;
 	const cert = await freshPeerCertificate(
 		peer.certPem,
 		peer.id,
-		peer.address,
+		address,
 		peer.port ?? DEFAULT_HUB_MESH_PORT,
 	).catch(() => undefined);
 	if (!cert) return undefined;
@@ -269,18 +425,20 @@ export async function refreshReachablePeer(
 }
 
 export function listReachablePeers(dir = resolveHubMeshDir()): ReachablePeer[] {
-	return readHubPeers(dir).flatMap((peer) => {
-		const token = readConnectorSecret(MESH_VAULT_CHANNEL, `peer:${peer.id}`);
-		if (!peer.address || !token) return [];
-		const host = peer.address.includes(":")
-			? `[${peer.address}]`
-			: peer.address;
+	const identity = readHubIdentity(dir);
+	if (!identity) return [];
+	return activeHubPeers(readHubPeers(dir)).flatMap((peer) => {
+		const address = peer.address ?? peer.addresses?.[0];
+		if (!address) return [];
+		const host = address.includes(":") ? `[${address}]` : address;
 		return [
 			{
 				id: peer.id,
 				name: peer.name,
 				url: `wss://${host}:${peer.port ?? 38117}/hub`,
-				token,
+				headers: () => ({
+					Authorization: meshAuthorization(identity, peer.id),
+				}),
 				tls: pinnedTls(peer.certPem),
 			},
 		];

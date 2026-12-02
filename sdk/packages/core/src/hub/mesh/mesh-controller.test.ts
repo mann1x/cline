@@ -51,20 +51,22 @@ describe("the hub's mesh controller", () => {
 				expect.objectContaining({
 					name: "solidpc",
 					outbound: true,
-					inbound: false,
+					inbound: true,
 					address: "127.0.0.1",
 				}),
 			]);
+			// It keeps where the joining hub came from: members reach each other both ways.
 			expect(b.status().peers).toEqual([
 				expect.objectContaining({
 					name: "pandorum",
 					inbound: true,
-					outbound: false,
+					outbound: true,
+					address: "127.0.0.1",
 				}),
 			]);
 			expect(b.status().pairCode).toBeUndefined();
 			const id = afterPair.peers[0]?.id ?? "";
-			expect(a.reachable(id)?.token).toBeTruthy();
+			expect(a.reachable(id)?.address).toBe("127.0.0.1");
 
 			expect(a.remove(id).peers).toEqual([]);
 			expect(a.reachable(id)).toBeUndefined();
@@ -130,6 +132,82 @@ describe("the hub's mesh controller", () => {
 		} finally {
 			await a.close();
 			await b.close();
+		}
+	});
+
+	it("is a mesh: pairing with one member joins them all, links are direct, removals travel", async () => {
+		const settingsOf = new Map<
+			string,
+			{ enabled: boolean; port: number; name: string }
+		>();
+		const mk = (name: string, port = 0) => {
+			const settings = { enabled: true, port, name };
+			settingsOf.set(name, settings);
+			return new HubMesh({
+				pathname: "/hub",
+				accept: (_r, socket) => socket.destroy(),
+				dir: join(root, `m-${name}`),
+				settings: () => settings,
+			});
+		};
+		const a = mk("alpha");
+		const b = mk("bravo");
+		const c = mk("charlie");
+		try {
+			await a.apply();
+			await b.apply();
+			await c.apply();
+			// alpha and charlie each pair with bravo only.
+			await a.pair({
+				host: "127.0.0.1",
+				port: b.status().port,
+				code: b.pairCode().pairCode?.code ?? "",
+			});
+			await c.pair({
+				host: "127.0.0.1",
+				port: b.status().port,
+				code: b.pairCode().pairCode?.code ?? "",
+			});
+			// charlie got bravo's roster at pairing: it knows alpha already.
+			expect(
+				c
+					.status()
+					.peers.map((p) => p.name)
+					.sort(),
+			).toEqual(["alpha", "bravo"]);
+			// alpha learns charlie on its next swap with bravo.
+			await a.gossip();
+			expect(
+				a
+					.status()
+					.peers.map((p) => p.name)
+					.sort(),
+			).toEqual(["bravo", "charlie"]);
+
+			// bravo goes away: alpha and charlie still reach each other directly.
+			const bravo = settingsOf.get("bravo");
+			if (bravo) bravo.port = b.status().port;
+			await b.close();
+			await a.gossip();
+			await c.gossip();
+			const statusA = a.status().peers;
+			expect(statusA.find((p) => p.name === "charlie")?.reachable).toBe(true);
+			expect(statusA.find((p) => p.name === "bravo")?.reachable).toBe(false);
+
+			// alpha removes charlie: the tombstone reaches bravo when it is back,
+			// and charlie is refused there.
+			await b.apply();
+			a.remove(c.status().id);
+			await a.gossip();
+			expect(b.status().peers.map((p) => p.name)).toEqual(["alpha"]);
+			await c.gossip();
+			const fromC = c.status().peers;
+			expect(fromC.find((p) => p.name === "bravo")?.reachable).toBe(false);
+			expect(fromC.find((p) => p.name === "alpha")?.reachable).toBe(false);
+		} finally {
+			await a.close();
+			await b.close();
+			await c.close();
 		}
 	});
 });

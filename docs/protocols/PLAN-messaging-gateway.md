@@ -642,6 +642,19 @@ host must be able to communicate with the others". So:
 The per-pair token of the first version (steps 2 and 3 below) is replaced by
 this; pairing itself (code bound to both certificates) stays.
 
+**Built (2026-12-02).** `mesh/roster.ts`: signed `Authorization:
+CerebrilineHub id,ts,nonce,sig` over `callee|caller|ts|nonce` (5 min window,
+nonce cache), `mergeRoster` (newer `updatedAt` wins, tombstones too, the id
+must be the record's key hash, this hub's own id never taken), and the
+hub's own versioned record (`self.json`). `POST /mesh/roster` swaps rosters
+(push-pull); pairing sends the joiner's record and answers with the roster.
+The controller swaps every 60 s and 1.5 s after a change, tries each of a
+member's addresses (the last that answered first), re-pins by key, and
+keeps `address` / `lastSeenAt` locally. Connectors sign each connection
+(`HubSessionClient` `peer.headers`). First-version Bearer tokens are still
+accepted. Not yet: a removed member is not told it was removed (it only
+finds every member refusing it).
+
 **Order:**
 1. Identity and certificate.
 2. Listener, pairing and peers on the Hub card.

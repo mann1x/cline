@@ -39,7 +39,14 @@ export interface HubSessionClientOptions {
 	 * Another hub: its token as `Authorization: Bearer`, and TLS pinned to its
 	 * certificate (see NodeHubClient's `tls`). Instead of `authToken`.
 	 */
-	peer?: { token: string; tls: { ca: string; servername: string } };
+	/**
+	 * Another hub: `headers` gives a fresh signed `Authorization` for each
+	 * connection (mesh membership), `tls` pins its certificate.
+	 */
+	peer?: {
+		headers: () => Record<string, string>;
+		tls: { ca: string; servername: string };
+	};
 }
 
 export interface HubSessionRow {
@@ -337,9 +344,7 @@ export class HubSessionClient {
 			url: options.address,
 			...(options.peer
 				? {
-						resolveConnectionHeaders: () => ({
-							Authorization: `Bearer ${options.peer?.token ?? ""}`,
-						}),
+						resolveConnectionHeaders: () => options.peer?.headers() ?? {},
 						tls: options.peer.tls,
 					}
 				: { authToken: options.authToken }),

@@ -26,8 +26,19 @@ describe("the Hub card's other hubs", () => {
 							name: "solidpc",
 							address: "192.168.178.2",
 							port: 38117,
-							inbound: false,
+							inbound: true,
 							outbound: true,
+							reachable: true,
+							lastSeenAt: Date.now() - 3 * 60_000,
+							addedAt: "",
+						},
+						{
+							id: "p2",
+							name: "eleven2go",
+							address: "192.168.178.40",
+							inbound: true,
+							outbound: true,
+							reachable: false,
 							addedAt: "",
 						},
 					],
@@ -37,7 +48,8 @@ describe("the Hub card's other hubs", () => {
 		)
 		expect(screen.getByText("1234 5678")).toBeTruthy()
 		expect(screen.getByLabelText("Copy the pairing code")).toBeTruthy()
-		expect(screen.getByText(/this hub reaches it/)).toBeTruthy()
+		expect(screen.getByText(/seen 3 min ago/)).toBeTruthy()
+		expect(screen.getByText(/not answering/)).toBeTruthy()
 		fireEvent.click(screen.getByTitle(/Remove solidpc/))
 		expect(run).toHaveBeenCalledWith({ op: "hub-mesh", verb: "remove", id: "p1" })
 	})

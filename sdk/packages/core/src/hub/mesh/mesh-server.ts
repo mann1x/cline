@@ -3,10 +3,13 @@
  * with the hub's own certificate, on all interfaces, off unless the owner
  * turns it on. Two things are served:
  *
- * - `POST /mesh/pair`: pairing with the code on show (see pairing.ts).
- * - WebSocket upgrades on the hub's path, for paired hubs only: the token in
- *   `Authorization: Bearer`, checked against the peers' token hashes. An
- *   accepted socket is handed to the hub like a token-authorized local one.
+ * - `POST /mesh/pair`: pairing with the code on show (see pairing.ts); the
+ *   answer carries the roster, so the newcomer knows every member.
+ * - `POST /mesh/roster`: a member's roster in, ours back (roster.ts).
+ * - WebSocket upgrades on the hub's path, for members only: a signature
+ *   (`Authorization: CerebrilineHub …`), or a first-version pair token
+ *   (`Bearer`). An accepted socket is handed to the hub like a
+ *   token-authorized local one.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -22,9 +25,13 @@ import {
 	pairProofB,
 	peerForToken,
 	readHubPeers,
-	removeHubPeer,
 	upsertHubPeer,
 } from "./pairing";
+import {
+	memberForAuthorization,
+	NonceCache,
+	type RosterMember,
+} from "./roster";
 
 export const DEFAULT_MESH_PORT = 38117;
 
@@ -42,6 +49,14 @@ export interface MeshServerOptions {
 	pairCode: () => PairCode | undefined;
 	/** A pairing used the code: it is gone. */
 	onPaired: (peer: HubPeer) => void;
+	/** The roster to hand out: this hub and its members. */
+	roster?: () => RosterMember[];
+	/** A member's roster came in: merge it, answer with ours. */
+	exchange?: (
+		members: unknown[],
+		from: HubPeer,
+		remoteAddress: string | undefined,
+	) => RosterMember[];
 	/** Hands a paired hub's upgrade to the hub. */
 	accept: (
 		request: IncomingMessage,
@@ -61,12 +76,23 @@ export interface PairRequest {
 	name: string;
 	certPem: string;
 	proof: string;
+	/** The joining hub's own roster record (addresses, port, version). */
+	self?: RosterMember;
 }
 
 export interface PairResponse {
 	name: string;
 	token: string;
 	proof: string;
+	/** Every member, this hub first. */
+	members?: RosterMember[];
+}
+
+/** A socket's peer address without the IPv4-mapped prefix. */
+export function remoteAddressOf(
+	address: string | undefined,
+): string | undefined {
+	return address?.replace(/^::ffff:/, "") || undefined;
 }
 
 const MAX_BODY = 64 * 1024;
@@ -107,6 +133,20 @@ export async function startMeshServer(
 	options: MeshServerOptions,
 ): Promise<MeshServer> {
 	const log = options.log ?? (() => undefined);
+	const nonces = new NonceCache();
+	const authorized = (header: string | undefined): HubPeer | undefined => {
+		const members = readHubPeers(options.dir);
+		const signed = memberForAuthorization(
+			header,
+			options.identity.fingerprint,
+			members,
+			nonces,
+		);
+		if (signed) return signed;
+		const token = bearer(header);
+		const legacy = token ? peerForToken(members, token) : undefined;
+		return legacy && !legacy.removed ? legacy : undefined;
+	};
 	const server = https.createServer(
 		{ key: options.identity.keyPem, cert: options.identity.certPem },
 		(req, res) => {
@@ -116,6 +156,28 @@ export async function startMeshServer(
 					send(res, 200, {
 						name: options.name,
 						id: options.identity.fingerprint,
+					});
+					return;
+				}
+				if (req.method === "POST" && path === "/mesh/roster") {
+					const from = authorized(req.headers.authorization);
+					if (!from || !options.exchange) {
+						send(res, 401, { error: "not a member" });
+						return;
+					}
+					let body: { members?: unknown[] };
+					try {
+						body = JSON.parse(await readBody(req)) as { members?: unknown[] };
+					} catch {
+						send(res, 400, { error: "bad request" });
+						return;
+					}
+					send(res, 200, {
+						members: options.exchange(
+							Array.isArray(body?.members) ? body.members : [],
+							from,
+							remoteAddressOf(req.socket.remoteAddress),
+						),
 					});
 					return;
 				}
@@ -164,18 +226,46 @@ export async function startMeshServer(
 					(typeof request.name === "string" &&
 						request.name.trim().slice(0, 64)) ||
 					"hub";
+				const seen = remoteAddressOf(req.socket.remoteAddress);
+				const published = Array.isArray(request.self?.addresses)
+					? request.self.addresses.filter(
+							(a): a is string => typeof a === "string" && a.length <= 64,
+						)
+					: [];
 				const peer: HubPeer = {
 					id: fpJoining,
 					name,
 					certPem: request.certPem,
 					tokenHash: hashPeerToken(token),
 					addedAt: new Date().toISOString(),
+					// Reached back at the address it came from first.
+					...(seen ? { address: seen } : {}),
+					addresses: [
+						...new Set([...(seen ? [seen] : []), ...published]),
+					].slice(0, 16),
+					port:
+						typeof request.self?.port === "number" ? request.self.port : 38117,
+					updatedAt:
+						typeof request.self?.updatedAt === "number"
+							? request.self.updatedAt
+							: Date.now(),
+					removed: undefined,
 				};
 				// The same hub pairing again (with the code shown here): replace the
 				// inbound-only record kept under its name.
 				for (const stale of readHubPeers(options.dir)) {
-					if (stale.id !== peer.id && !stale.address && stale.name === name) {
-						removeHubPeer(options.dir, stale.id);
+					if (
+						stale.id !== peer.id &&
+						!stale.removed &&
+						stale.name === name &&
+						(!stale.address || stale.address === seen)
+					) {
+						// A tombstone, so the removal reaches the other members.
+						upsertHubPeer(options.dir, {
+							...stale,
+							removed: true,
+							updatedAt: Date.now(),
+						});
 					}
 				}
 				upsertHubPeer(options.dir, peer);
@@ -185,6 +275,7 @@ export async function startMeshServer(
 					name: options.name,
 					token,
 					proof: pairProofB(code.code, fpJoining, options.identity.fingerprint),
+					...(options.roster ? { members: options.roster() } : {}),
 				};
 				send(res, 200, response);
 			})().catch(() => {
@@ -194,10 +285,9 @@ export async function startMeshServer(
 	);
 	server.on("upgrade", (request, socket, head) => {
 		const path = new URL(request.url ?? "/", "https://hub").pathname;
-		const token = bearer(request.headers.authorization);
 		const peer =
-			path === options.pathname && token
-				? peerForToken(readHubPeers(options.dir), token)
+			path === options.pathname
+				? authorized(request.headers.authorization)
 				: undefined;
 		if (!peer) {
 			socket.write(

@@ -23,6 +23,7 @@ import {
 	pairProofB,
 	sameProof,
 } from "./pairing";
+import { meshAuthorization, type RosterMember } from "./roster";
 
 /** TLS options that accept only this peer's certificate. */
 export function pinnedTls(certPem: string): { ca: string; servername: string } {
@@ -78,6 +79,7 @@ function postJson(
 	path: string,
 	certPem: string,
 	body: unknown,
+	authorization?: string,
 ): Promise<{ status: number; body: unknown }> {
 	return new Promise((resolve, reject) => {
 		const text = JSON.stringify(body);
@@ -91,6 +93,7 @@ function postJson(
 				headers: {
 					"Content-Type": "application/json",
 					"Content-Length": Buffer.byteLength(text),
+					...(authorization ? { Authorization: authorization } : {}),
 				},
 				timeout: 15_000,
 			},
@@ -127,8 +130,10 @@ const REFUSALS: Record<string, string> = {
 
 export interface PairedHub {
 	peer: HubPeer;
-	/** The token this hub presents to the peer: keep it secret. */
+	/** The token this hub presents to the peer (first version): keep it secret. */
 	token: string;
+	/** The roster the hub answered with (it first), when it sends one. */
+	members: unknown[];
 }
 
 /** Pairs with the hub at `host:port` using the code it shows. */
@@ -138,6 +143,8 @@ export async function pairWithHub(options: {
 	code: string;
 	identity: HubIdentity;
 	name: string;
+	/** This hub's roster record, so the other hub can reach it back. */
+	self?: RosterMember;
 }): Promise<PairedHub> {
 	const code = normalizePairCode(options.code);
 	if (!/^\d{8}$/.test(code)) throw new Error("A pairing code is 8 digits.");
@@ -149,6 +156,7 @@ export async function pairWithHub(options: {
 		name: options.name,
 		certPem: options.identity.certPem,
 		proof: pairProofA(code, fpTarget, options.identity.fingerprint),
+		...(options.self ? { self: options.self } : {}),
 	};
 	const reply = await postJson(
 		options.host,
@@ -186,5 +194,70 @@ export async function pairWithHub(options: {
 			addedAt: new Date().toISOString(),
 		},
 		token: answer.token,
+		members: Array.isArray(answer.members) ? answer.members : [],
 	};
+}
+
+export interface RosterExchange {
+	/** The address that answered. */
+	address: string;
+	/** The certificate pinned for it (re-pinned by key when it moved). */
+	certPem: string;
+	members: unknown[];
+}
+
+/**
+ * Swaps rosters with a member: each of its addresses in turn (the one that
+ * last answered first), pinned to its key, signed as this hub.
+ */
+export async function exchangeRoster(
+	member: HubPeer,
+	identity: HubIdentity,
+	members: RosterMember[],
+): Promise<RosterExchange> {
+	const port = member.port ?? 38117;
+	const addresses = [
+		...new Set([
+			...(member.address ? [member.address] : []),
+			...(member.addresses ?? []),
+		]),
+	];
+	let last: unknown;
+	for (const address of addresses) {
+		try {
+			const certPem = await freshPeerCertificate(
+				member.certPem,
+				member.id,
+				address,
+				port,
+			);
+			if (!certPem) {
+				last = new Error(`${address} presents another key`);
+				continue;
+			}
+			const reply = await postJson(
+				address,
+				port,
+				"/mesh/roster",
+				certPem,
+				{ members },
+				meshAuthorization(identity, member.id),
+			);
+			if (reply.status !== 200) {
+				last = new Error(`${address} refused (${reply.status})`);
+				continue;
+			}
+			const body = reply.body as { members?: unknown[] } | undefined;
+			return {
+				address,
+				certPem,
+				members: Array.isArray(body?.members) ? body.members : [],
+			};
+		} catch (error) {
+			last = error;
+		}
+	}
+	throw last instanceof Error
+		? last
+		: new Error(`${member.name} has no address to reach.`);
 }

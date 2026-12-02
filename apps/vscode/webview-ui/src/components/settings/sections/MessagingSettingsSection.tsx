@@ -612,8 +612,21 @@ export interface HubMeshStatus {
 		port?: number
 		inbound: boolean
 		outbound: boolean
+		/** The last roster swap with it went through. */
+		reachable?: boolean
+		lastSeenAt?: number
 		addedAt: string
 	}>
+}
+
+/** "seen 3 min ago" for a member's last roster swap. */
+export function seenAgo(at: number | undefined, now = Date.now()): string | undefined {
+	if (!at) return undefined
+	const minutes = Math.max(0, Math.round((now - at) / 60_000))
+	if (minutes < 1) return "seen just now"
+	if (minutes < 60) return `seen ${minutes} min ago`
+	const hours = Math.round(minutes / 60)
+	return hours < 48 ? `seen ${hours} h ago` : `seen ${Math.round(hours / 24)} days ago`
 }
 
 /** "host" or "host:port" as typed; the port is the default when left out. */
@@ -715,8 +728,9 @@ export const HubMeshSection = ({
 				</VSCodeButton>
 			</div>
 			<span className="text-xs text-[var(--vscode-descriptionForeground)]">
-				On the other hub turn on "Let other hubs connect" and press Pair code. Its certificate is checked against the
-				code, so nothing in between can pose as it.
+				On any hub of the mesh turn on "Let other hubs connect" and press Pair code. Its certificate is checked against
+				the code, so nothing in between can pose as it. Pairing once joins the whole mesh: the members learn of each other
+				and connect directly.
 			</span>
 			{mesh.peers.length > 0 && (
 				<div className="flex flex-col gap-1 mt-1">
@@ -726,8 +740,8 @@ export const HubMeshSection = ({
 							<span className="text-xs text-[var(--vscode-descriptionForeground)]">
 								{[
 									peer.address ? `${peer.address}${peer.port ? `:${peer.port}` : ""}` : undefined,
-									peer.outbound ? "this hub reaches it" : undefined,
-									peer.inbound ? "it reaches this hub" : undefined,
+									peer.reachable === false ? "not answering" : undefined,
+									seenAgo(peer.lastSeenAt),
 								]
 									.filter(Boolean)
 									.join(" · ")}
@@ -736,7 +750,7 @@ export const HubMeshSection = ({
 								appearance="icon"
 								disabled={busy}
 								onClick={() => run({ op: "hub-mesh", verb: "remove", id: peer.id })}
-								title={`Remove ${peer.name}: its token stops working`}>
+								title={`Remove ${peer.name} from the mesh: every member stops letting it in`}>
 								Remove
 							</VSCodeButton>
 						</div>

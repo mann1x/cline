@@ -254,3 +254,20 @@ export function loadOrCreateHubIdentity(
 	writeFileSync(certPath, identity.certPem);
 	return identity;
 }
+
+/** The hub's identity in `dir` as it is on disk, without making or reissuing one (for processes beside the hub). */
+export function readHubIdentity(dir: string): HubIdentity | undefined {
+	const certPath = join(dir, "hub-cert.pem");
+	const keyPath = join(dir, "hub-key.pem");
+	if (!existsSync(certPath) || !existsSync(keyPath)) return undefined;
+	try {
+		const certPem = readFileSync(certPath, "utf8");
+		return {
+			certPem,
+			keyPem: readFileSync(keyPath, "utf8"),
+			fingerprint: certificateFingerprint(certPem),
+		};
+	} catch {
+		return undefined;
+	}
+}

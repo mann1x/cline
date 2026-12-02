@@ -8,9 +8,9 @@
  * certificate, so the proof fails. The answer carries a token and
  * `HMAC(code, "pair-b" | fpA | fpB)`, checked before anything is kept.
  *
- * Each hub keeps its peers in `<data>/hub/mesh/peers.json`: name, certificate,
- * and the hash of the token the peer presents. The token this hub presents to
- * a peer is a secret and lives in the connectors' vault.
+ * Each hub keeps the mesh's members in `<data>/hub/mesh/peers.json` (see
+ * roster.ts): name, certificate, addresses, version. Members authenticate by
+ * signature; the per-pair tokens of the first version are still accepted.
  */
 import {
 	createHash,
@@ -130,10 +130,23 @@ export interface HubPeer {
 	certPem: string;
 	/** Hash of the token the peer presents to this hub. */
 	tokenHash?: string;
-	/** Where this hub reaches the peer, when it paired from here. */
+	/** Where this hub last reached the member (tried first). */
 	address?: string;
+	/** The addresses the member publishes (roster). */
+	addresses?: string[];
 	port?: number;
 	addedAt: string;
+	/** The record's version (ms), as the member or its remover stamped it. */
+	updatedAt?: number;
+	/** Removed from the mesh: kept as a tombstone so the removal travels. */
+	removed?: boolean;
+	/** When a roster swap with it last went through (local). */
+	lastSeenAt?: number;
+}
+
+/** The members in the mesh: tombstones left out. */
+export function activeHubPeers(peers: readonly HubPeer[]): HubPeer[] {
+	return peers.filter((p) => !p.removed);
 }
 
 export function readHubPeers(dir: string): HubPeer[] {
