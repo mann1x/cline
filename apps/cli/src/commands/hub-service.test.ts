@@ -124,3 +124,32 @@ SERVICE_NAME: CerebrilineHub
 		).toBe("disabled");
 	});
 });
+
+describe("stageSandboxAssets", () => {
+	it("copies the launcher from beside the CLI to beside the runtime", async () => {
+		const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } =
+			await import("node:fs");
+		const { tmpdir } = await import("node:os");
+		const { join } = await import("node:path");
+		const { stageSandboxAssets } = await import("./hub-service");
+		const root = mkdtempSync(join(tmpdir(), "stage-sandbox-"));
+		try {
+			// The release layout: bin/cline.exe beside ../assets/sandbox.
+			mkdirSync(join(root, "cli", "bin"), { recursive: true });
+			mkdirSync(join(root, "cli", "assets", "sandbox"), { recursive: true });
+			writeFileSync(join(root, "cli", "assets", "sandbox", "hook.dll"), "H");
+			const runtime = join(root, "runtime", "3.0.70", "cline.exe");
+			stageSandboxAssets(join(root, "cli", "bin", "cline.exe"), runtime);
+			expect(
+				readFileSync(
+					join(root, "runtime", "3.0.70", "assets", "sandbox", "hook.dll"),
+					"utf8",
+				),
+			).toBe("H");
+			// A CLI without a launcher stages nothing and does not throw.
+			stageSandboxAssets(join(root, "none", "cline.exe"), runtime);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});

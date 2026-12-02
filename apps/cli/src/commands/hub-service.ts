@@ -15,6 +15,7 @@
 import { execFile } from "node:child_process";
 import {
 	copyFileSync,
+	cpSync,
 	existsSync,
 	mkdirSync,
 	readFileSync,
@@ -198,6 +199,24 @@ function sameFile(a: string, b: string): boolean {
 	}
 }
 
+/**
+ * The command launcher beside the staged runtime (`assets/sandbox`), copied
+ * from beside the CLI being installed. Hub sessions are sandboxed by default
+ * and find the launcher next to their executable; without it every command
+ * they run is refused. Nothing to copy when the CLI has none.
+ */
+export function stageSandboxAssets(cliPath: string, runtimePath: string): void {
+	const cliDir = dirname(cliPath);
+	const source = [
+		join(cliDir, "assets", "sandbox"),
+		join(cliDir, "..", "assets", "sandbox"),
+	].find((candidate) => existsSync(candidate));
+	if (!source) return;
+	const target = join(dirname(runtimePath), "assets", "sandbox");
+	mkdirSync(target, { recursive: true });
+	cpSync(source, target, { recursive: true, force: true });
+}
+
 function stage(source: string, target: string): void {
 	if (existsSync(target) && sameFile(source, target)) {
 		return;
@@ -249,6 +268,7 @@ async function installUnixHubService(
 		input.log("Stopped the hub that was running outside the service.");
 	}
 	stageUnixRuntime(input.cliPath, paths.runtimePath);
+	stageSandboxAssets(input.cliPath, paths.runtimePath);
 	const config = buildHubServiceConfig({
 		user: userInfo().username,
 		runtimePath: paths.runtimePath,
@@ -290,6 +310,7 @@ export async function installHubService(
 		input.log("Stopped the hub that was running outside the service.");
 	}
 	stage(input.cliPath, paths.runtimePath);
+	stageSandboxAssets(input.cliPath, paths.runtimePath);
 	stage(hostSource, paths.hostPath);
 	const config = buildHubServiceConfig({
 		user: userInfo().username,
