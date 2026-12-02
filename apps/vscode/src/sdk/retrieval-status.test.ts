@@ -80,6 +80,7 @@ describe("what the Library and Memory panels ask of the host", () => {
 			documents: 0,
 			passages: 0,
 			embeddedDocuments: 0,
+			autoIndex: true,
 			vectorSets: [],
 		})
 		expect(status.embedJobs).toEqual({})

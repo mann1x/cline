@@ -703,6 +703,20 @@ export class LibraryStore {
 			.run(documentId, model, dimension, new Date().toISOString());
 	}
 
+	/** Whether these collections (or any, without ids) hold a passage. */
+	hasChunks(collectionIds?: readonly number[]): boolean {
+		if (collectionIds && collectionIds.length === 0) return false;
+		const row = collectionIds
+			? this.db
+					.prepare(
+						`SELECT 1 AS n FROM chunks WHERE collection_id IN (${collectionIds.map(() => "?").join(",")}) LIMIT 1`,
+					)
+					.get(...collectionIds)
+			: this.db.prepare("SELECT 1 AS n FROM chunks LIMIT 1").get();
+		// No row is null from one driver and undefined from another.
+		return row != null;
+	}
+
 	/** Totals, and how many documents have vectors for this model. */
 	counts(
 		model?: string,

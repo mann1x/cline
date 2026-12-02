@@ -79,6 +79,10 @@ export interface RetrievalEmbedJob {
 	running: boolean
 	done: number
 	total: number
+	/** Paused from the panel: not started again by itself until Embed is pressed. */
+	paused?: boolean
+	/** Started by itself (Automatic indexing), not from the button. */
+	auto?: boolean
 	/** How the last run ended, when it has. */
 	result?: string
 	error?: string
@@ -111,6 +115,8 @@ export interface RetrievalStatus {
 		passages: number
 		embeddedDocuments: number
 		vectorSets: RetrievalVectorSet[]
+		/** Automatic indexing (the Library settings' autoIndex). */
+		autoIndex: boolean
 	}
 	memory: {
 		enabled: boolean
@@ -215,6 +221,8 @@ export type RetrievalAction =
 	| { action: "imageSupport" }
 	| { action: "imageModels"; providerId: string; baseUrl?: string }
 	| { action: "embedNow"; target: "library" | "memory" }
+	/** Stops a running embedding; what was embedded is kept. */
+	| { action: "pauseEmbedding"; target: "library" | "memory" }
 	| { action: "deleteVectors"; target: "library" | "memory"; table: string }
 	| { action: "createMemory"; name: string; forWorkspace?: boolean }
 	| { action: "renameMemory"; name: string; to: string }

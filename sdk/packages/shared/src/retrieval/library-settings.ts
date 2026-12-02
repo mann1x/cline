@@ -16,6 +16,11 @@ export interface LibrarySettings {
 	chunkOverlap: number;
 	/** Chunks smaller than this are merged with a neighbour. 0 is off. */
 	chunkMinSize: number;
+	/**
+	 * Give vectors to whatever has none for the embedding model, by itself:
+	 * after a restart, a model change, or new documents. Off: only the button.
+	 */
+	autoIndex: boolean;
 	/** Texts per embedding request. */
 	embeddingBatchSize: number;
 	/** Embedding requests in flight at once. 0 is no limit of ours. */
@@ -56,6 +61,7 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
 	chunkSize: 1500,
 	chunkOverlap: 100,
 	chunkMinSize: 0,
+	autoIndex: true,
 	embeddingBatchSize: 64,
 	embeddingConcurrency: 4,
 	embeddingQueryPrefix: "",
@@ -109,6 +115,7 @@ export function resolveLibrarySettings(
 			Math.floor(chunkSize / 2),
 		),
 		chunkMinSize: integer(s.chunkMinSize, d.chunkMinSize, 0, chunkSize),
+		autoIndex: flag(s.autoIndex, d.autoIndex),
 		embeddingBatchSize: integer(
 			s.embeddingBatchSize,
 			d.embeddingBatchSize,

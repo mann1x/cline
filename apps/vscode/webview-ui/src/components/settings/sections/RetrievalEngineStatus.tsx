@@ -1,6 +1,7 @@
 import type { RetrievalStatus } from "@shared/retrieval-status"
 import { VSCodeButton } from "@vscode/webview-ui-toolkit/react"
 import { useState } from "react"
+import { SettingsCheckbox } from "../common/SettingsCheckbox"
 import type { RetrievalStatusHandle } from "../utils/useRetrievalStatus"
 
 const megabytes = (bytes: number | undefined) => (bytes ? ` (about ${Math.round(bytes / 1024 / 1024)} MB)` : "")
@@ -48,6 +49,8 @@ interface RetrievalEngineStatusProps {
 	retrieval: RetrievalStatusHandle
 	/** Which panel it is shown in: decides the counts under it. */
 	kind: "library" | "memory"
+	/** The Library's Automatic indexing box, beside the Embed button. */
+	autoIndex?: { checked: boolean; onChange: (checked: boolean) => void }
 }
 
 /**
@@ -56,7 +59,7 @@ interface RetrievalEngineStatusProps {
  * With a button to download it, because ticking "Use an embedding model" is
  * the only other thing that does, and that box is on another panel.
  */
-const RetrievalEngineStatus = ({ retrieval, kind }: RetrievalEngineStatusProps) => {
+const RetrievalEngineStatus = ({ retrieval, kind, autoIndex }: RetrievalEngineStatusProps) => {
 	const { status, busy, run } = retrieval
 	const [confirmDelete, setConfirmDelete] = useState<string>()
 	if (!status) {
@@ -76,6 +79,9 @@ const RetrievalEngineStatus = ({ retrieval, kind }: RetrievalEngineStatusProps) 
 	const job = status.embedJobs?.[kind]
 	const vectorSets = (kind === "library" ? status.library.vectorSets : status.memory.vectorSets) ?? []
 	const canEmbed = lancedb.installed && lancedb.working && embeddingModel !== undefined && waiting > 0 && !job?.running
+	// The button stays while there is something to embed: Pause while a run
+	// goes, Embed otherwise; the Automatic indexing box sits beside it.
+	const showControls = canEmbed || Boolean(job?.running)
 	return (
 		<div className="rounded border border-(--vscode-panel-border) p-2 text-xs flex flex-col gap-1">
 			<div className="font-medium text-sm">Search engine</div>
@@ -109,24 +115,54 @@ const RetrievalEngineStatus = ({ retrieval, kind }: RetrievalEngineStatusProps) 
 			) : null}
 			{job?.running ? (
 				<div>
-					Embedding with {embeddingModel}: {job.total > 0 ? `${job.done} of ${job.total} ${things}s` : "starting"}…
+					Embedding with {embeddingModel}
+					{job.auto ? " (automatic)" : ""}: {job.total > 0 ? `${job.done} of ${job.total} ${things}s` : "starting"}…
 				</div>
 			) : null}
-			{canEmbed ? (
+			{showControls || autoIndex ? (
 				<div className="mt-1">
-					<VSCodeButton
-						appearance="secondary"
-						disabled={busy}
-						onClick={() => void run({ action: "embedNow", target: kind })}>
-						Embed {waiting} {things}
-						{waiting === 1 ? "" : "s"} now
-					</VSCodeButton>
-					<p className="mt-1 text-(--vscode-descriptionForeground)">
-						{waiting === total
-							? `Nothing here has vectors for ${embeddingModel} yet, so it is found by keyword only.`
-							: `${waiting} of ${total} ${things}s have no vectors for ${embeddingModel} and are found by keyword only.`}{" "}
-						Otherwise they are embedded the next time {kind === "library" ? "a document is added" : "a note is kept"}.
-					</p>
+					<div className="flex items-center gap-3 flex-wrap">
+						{job?.running ? (
+							<VSCodeButton
+								appearance="secondary"
+								disabled={busy}
+								onClick={() => void run({ action: "pauseEmbedding", target: kind })}>
+								Pause embedding
+							</VSCodeButton>
+						) : canEmbed ? (
+							<VSCodeButton
+								appearance="secondary"
+								disabled={busy}
+								onClick={() => void run({ action: "embedNow", target: kind })}>
+								Embed {waiting} {things}
+								{waiting === 1 ? "" : "s"} now
+							</VSCodeButton>
+						) : null}
+						{autoIndex ? (
+							<SettingsCheckbox checked={autoIndex.checked} onChange={autoIndex.onChange}>
+								Automatic indexing
+							</SettingsCheckbox>
+						) : null}
+					</div>
+					{canEmbed ? (
+						<p className="mt-1 text-(--vscode-descriptionForeground)">
+							{waiting === total
+								? `Nothing here has vectors for ${embeddingModel} yet, so it is found by keyword only.`
+								: `${waiting} of ${total} ${things}s have no vectors for ${embeddingModel} and are found by keyword only.`}{" "}
+							{autoIndex?.checked
+								? job?.paused
+									? "Paused: Automatic indexing waits until Embed is pressed."
+									: "Automatic indexing embeds them within a minute or so."
+								: kind === "library"
+									? "With Automatic indexing off, only this button embeds them."
+									: "Otherwise they are embedded the next time a note is kept."}
+						</p>
+					) : autoIndex ? (
+						<p className="mt-1 text-(--vscode-descriptionForeground)">
+							Automatic indexing gives vectors to whatever has none for the embedding model: after a restart, a
+							model change or new books. Pause stops a run; what was embedded is kept.
+						</p>
+					) : null}
 				</div>
 			) : null}
 			{!job?.running && job?.result ? <div className="text-(--vscode-descriptionForeground)">{job.result}</div> : null}

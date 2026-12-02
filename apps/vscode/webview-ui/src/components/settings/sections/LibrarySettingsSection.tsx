@@ -243,7 +243,11 @@ const LibrarySettingsSection = ({ renderSectionHeader }: LibrarySettingsSectionP
 
 				{libraryEnabled ? (
 					<>
-						<RetrievalEngineStatus kind="library" retrieval={retrieval} />
+						<RetrievalEngineStatus
+							autoIndex={{ checked: settings.autoIndex, onChange: (checked) => void save({ autoIndex: checked }) }}
+							kind="library"
+							retrieval={retrieval}
+						/>
 
 						<LibraryBrowser retrieval={retrieval} />
 

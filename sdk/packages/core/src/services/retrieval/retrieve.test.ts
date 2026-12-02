@@ -276,6 +276,21 @@ describe("retrieve", () => {
 		expect(result.notes[0]).toMatch(/embedded with embed yet/);
 	});
 
+	it("says nothing of vectors for collections that hold nothing", async () => {
+		// An empty memory is not one waiting for its vectors (pandorum, 2026-12-02).
+		const empty = store.ensureCollection("empty memory");
+		const { send } = endpoints();
+		const result = await retrieve("coolant pump", {
+			store,
+			vectors: vectors([]),
+			embedding,
+			fetch: send,
+			collectionIds: [empty.id],
+		});
+		expect(result.hits).toHaveLength(0);
+		expect(result.notes).toEqual([]);
+	});
+
 	it("keeps the search's order and says so when the reranker is down", async () => {
 		const { send } = endpoints({ rerankStatus: 400 });
 		const result = await retrieve("coolant pump", {

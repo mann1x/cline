@@ -140,9 +140,14 @@ export async function retrieve(
 				{ collectionIds: options.collectionIds, limit: candidates },
 			);
 			if (vectorHits.length === 0) {
-				notes.push(
-					`Nothing in these collections is embedded with ${options.embedding.model} yet; searched by keyword.`,
-				);
+				// Said only when there is something to embed: an empty memory
+				// is not one waiting for its vectors (pandorum, 2026-12-02:
+				// every message reported it with 0 notes stored).
+				if (options.store.hasChunks(options.collectionIds)) {
+					notes.push(
+						`Nothing in these collections is embedded with ${options.embedding.model} yet; searched by keyword.`,
+					);
+				}
 				vectorHits = undefined;
 			}
 		} catch (error) {

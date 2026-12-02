@@ -67,6 +67,7 @@ import { AuthService, LogoutReason } from "./sdk/auth-service"
 import { startMemoryLog } from "./sdk/extension-memory-log"
 import { resolveDataDir } from "./sdk/legacy-state-reader"
 import { installOllamaStreamDispatcher, reportOllamaStreamDispatcher } from "./sdk/ollama-stream-dispatcher"
+import { startAutoIndexing } from "./sdk/retrieval-status"
 import { startSessionBridge } from "./services/messaging/session-bridge-runtime"
 import { telemetryService } from "./services/telemetry"
 import type { RolloutBundleActivation } from "./services/telemetry/rollout-metadata"
@@ -145,6 +146,8 @@ export async function activate(context: vscode.ExtensionContext) {
 	// This window's conversation, reachable from the hub's chat bots.
 	const sessionBridge = startSessionBridge(webview.controller)
 	context.subscriptions.push({ dispose: () => sessionBridge.dispose() })
+	// The Library carries on embedding by itself (Automatic indexing).
+	context.subscriptions.push(startAutoIndexing())
 	// What the last "Clear VS Code's webview cache" did while VS Code was closed.
 	void reportWebviewCachePurge(context)
 

@@ -45,6 +45,13 @@ import {
  */
 
 const embedJobs: { library?: RetrievalEmbedJob; memory?: RetrievalEmbedJob } = {}
+/** The running jobs' stops, for Pause. */
+const embedStops: { library?: AbortController; memory?: AbortController } = {}
+/** Paused from the panel: Automatic indexing leaves them until Embed is pressed. */
+const pausedByUser = new Set<"library" | "memory">()
+/** When an automatic run last failed: the next waits a while (an endpoint down). */
+const autoFailedAt: { library?: number; memory?: number } = {}
+const AUTO_RETRY_AFTER_MS = 10 * 60_000
 
 /**
  * Give vectors to everything in a store that has none for the embedding
@@ -52,7 +59,7 @@ const embedJobs: { library?: RetrievalEmbedJob; memory?: RetrievalEmbedJob } = {
  * a library of books it runs for a long while, and it is the user who
  * decides when, not a task that happens to add a document.
  */
-function startEmbedding(target: "library" | "memory"): string | undefined {
+function startEmbedding(target: "library" | "memory", options: { auto?: boolean } = {}): string | undefined {
 	if (embedJobs[target]?.running) {
 		return undefined
 	}
@@ -60,7 +67,10 @@ function startEmbedding(target: "library" | "memory"): string | undefined {
 	if (!embedding) {
 		throw new Error(describeEmbeddingEndpoint().problem ?? "No embedding model is set.")
 	}
-	const job: RetrievalEmbedJob = { target, running: true, done: 0, total: 0 }
+	if (!options.auto) pausedByUser.delete(target)
+	const stop = new AbortController()
+	embedStops[target] = stop
+	const job: RetrievalEmbedJob = { target, running: true, done: 0, total: 0, ...(options.auto ? { auto: true } : {}) }
 	embedJobs[target] = job
 	const run =
 		target === "library"
@@ -68,6 +78,7 @@ function startEmbedding(target: "library" | "memory"): string | undefined {
 					embedding,
 					settings: readLibrarySettings(),
 					probe: true,
+					signal: stop.signal,
 					onProgress: (progress) => {
 						job.done = progress.documentIndex + 1
 						job.total = progress.documentCount
@@ -76,6 +87,7 @@ function startEmbedding(target: "library" | "memory"): string | undefined {
 			: sharedMemory().embedPending({
 					embedding,
 					probe: true,
+					signal: stop.signal,
 					onProgress: (progress) => {
 						job.done = progress.done
 						job.total = progress.total
@@ -91,13 +103,65 @@ function startEmbedding(target: "library" | "memory"): string | undefined {
 					: `Embedded ${result.documents} ${what}${result.documents === 1 ? "" : "s"} with ${embedding.model}.`
 		})
 		.catch((error) => {
-			job.error = `Embedding stopped after ${job.done} ${what}${job.done === 1 ? "" : "s"}: ${error instanceof Error ? error.message : String(error)}. What was done is kept; run it again to carry on.`
+			if (stop.signal.aborted) {
+				job.paused = true
+				job.result = `Paused after ${job.done} ${what}${job.done === 1 ? "" : "s"}. What was embedded is kept; Embed carries on from there.`
+				return
+			}
+			if (options.auto) autoFailedAt[target] = Date.now()
+			job.error = `Embedding stopped after ${job.done} ${what}${job.done === 1 ? "" : "s"}: ${error instanceof Error ? error.message : String(error)}. What was done is kept; ${options.auto ? "it is tried again in 10 minutes, or" : "run it again to carry on, or"} press Embed.`
 			Logger.warn(`[Library] ${job.error}`)
 		})
 		.finally(() => {
 			job.running = false
+			if (embedStops[target] === stop) embedStops[target] = undefined
 		})
 	return undefined
+}
+
+/**
+ * Automatic indexing: the Library's documents without vectors for the model
+ * now set are embedded by themselves, after a restart (an unfinished run
+ * carries on), a model change or new documents. Not while paused from the
+ * panel, not with the setting off, and not again for a while after a failure.
+ */
+export function autoIndexTick(now: number = Date.now()): boolean {
+	const settings = readLibrarySettings()
+	if (!settings.enabled || !settings.autoIndex) return false
+	if (embedJobs.library?.running || pausedByUser.has("library")) return false
+	if (autoFailedAt.library !== undefined && now - autoFailedAt.library < AUTO_RETRY_AFTER_MS) return false
+	const embedding = readEmbeddingEndpoint()
+	if (!embedding) return false
+	const lance = lanceDbStatus({ directory: resolveLanceDbRuntimeDirectory() })
+	if (!lance.installed || !lance.working) return false
+	const counts = sharedLibrary().store.counts(embedding.model)
+	if (counts.documents <= counts.embeddedDocuments) return false
+	try {
+		startEmbedding("library", { auto: true })
+		return true
+	} catch (error) {
+		Logger.warn(`[Library] Automatic indexing did not start: ${error instanceof Error ? error.message : String(error)}`)
+		return false
+	}
+}
+
+/** Runs autoIndexTick shortly after activation and then every minute. */
+export function startAutoIndexing(): { dispose(): void } {
+	const tick = () => {
+		try {
+			autoIndexTick()
+		} catch (error) {
+			Logger.warn(`[Library] Automatic indexing check failed: ${error instanceof Error ? error.message : String(error)}`)
+		}
+	}
+	const first = setTimeout(tick, 20_000)
+	const timer = setInterval(tick, 60_000)
+	return {
+		dispose: () => {
+			clearTimeout(first)
+			clearInterval(timer)
+		},
+	}
 }
 
 export async function readRetrievalStatus(): Promise<RetrievalStatus> {
@@ -131,6 +195,7 @@ export async function readRetrievalStatus(): Promise<RetrievalStatus> {
 			passages: libraryCounts.chunks,
 			embeddedDocuments: libraryCounts.embeddedDocuments,
 			vectorSets: libraryVectorSets,
+			autoIndex: readLibrarySettings().autoIndex,
 		},
 		memory: {
 			enabled: readMemorySettings().enabled,
@@ -215,6 +280,10 @@ async function act(request: RetrievalAction, outcome: Outcome, host: RetrievalHo
 			return undefined
 		case "embedNow":
 			return startEmbedding(request.target)
+		case "pauseEmbedding":
+			pausedByUser.add(request.target)
+			embedStops[request.target]?.abort(new Error("Paused"))
+			return undefined
 		case "deleteVectors": {
 			const store = request.target === "library" ? sharedLibrary() : memory
 			if (!(await store.deleteVectorSet(request.table))) {
