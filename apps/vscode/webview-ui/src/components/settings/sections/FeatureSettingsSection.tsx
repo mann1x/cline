@@ -17,6 +17,7 @@ import Section from "../Section"
 import { featureSettingControlId, featureSettingElementId } from "../settingsTargets"
 import { updateSetting } from "../utils/settingsHandlers"
 import { DocumentReaderOptions } from "./DocumentReaderOptions"
+import ReverseEngineeringSettings from "./ReverseEngineeringSettings"
 import ScrapeSettings from "./ScrapeSettings"
 
 // Reusable checkbox component for feature settings
@@ -374,6 +375,7 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
 								</div>
 							))}
 							<ScrapeSettings />
+							<ReverseEngineeringSettings />
 							<div className="space-y-2 py-3">
 								<Label className="text-sm font-medium text-foreground" htmlFor="agent-model-override">
 									Agents model
