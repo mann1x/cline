@@ -573,6 +573,56 @@ download path (needs a release carrying the archives).
 Next: the systemd unit and LaunchDaemon behind `hub service install`,
 `cline host install <ssh-target>`, then the tray app.
 
+## Other hubs: the link (owner, 2026-12-02)
+
+Owner's choices: **TLS with pairing** (not SSH tunnels), and **full scope**:
+from a bot, `/sessions` lists the other hubs' conversations and VS Code
+windows, `/use` joins one (approvals and questions included), and `/new`
+can start one on another hub. Failover of the gateway stays for later.
+
+**Identity.** Each hub makes, once, a self-signed ECDSA P-256 certificate
+(`CN=cerebriline-hub`, SAN `DNS:cerebriline-hub`) and keeps it with its key
+in `<data>/hub/mesh/`. Its SHA-256 fingerprint is the hub's id. No library:
+a small DER writer and `crypto.sign`, since Windows hosts have no openssl.
+
+**Listening.** Off by default. "Let other hubs connect" on the Hub card opens
+a second listener (HTTPS + WebSocket, all interfaces, port 38117 unless set)
+with that certificate. It accepts only paired hubs' tokens; the local
+listener on 127.0.0.1 is unchanged. A peer's connection is a hub client like
+any other, with `clientType: "hub-peer"` and the peer's name.
+
+**Pairing, once.** On the hub to join, "Pair code" shows a code (8 digits,
+10 minutes, single use, voided after 5 wrong tries). On the other hub, "Add
+a hub" takes the address and the code:
+
+1. It opens TLS without trust and reads the certificate (`fpB`).
+2. `POST /mesh/pair` (pinned to that certificate) carries its name, its own
+   certificate (`fpA`) and `HMAC(code, "pair-a" | fpB | fpA)`. A man in the
+   middle shows another certificate, so the proof fails.
+3. The hub checks the proof, stores the peer (name, certificate, token
+   hash), and answers with a token and `HMAC(code, "pair-b" | fpA | fpB)`,
+   which the asking hub checks before keeping anything.
+
+Each side lists its peers on the Hub card with Remove; removing revokes the
+token at once.
+
+**Connecting.** `wss://<address>:<port>` with `tls: { ca: <peer cert>,
+servername: "cerebriline-hub" }` (Bun ignores `checkServerIdentity`;
+pinning by `ca` with a fixed name works by IP, tested 2026-12-02) and the
+token in the `Authorization` header.
+
+**In chat.** The gateway hub keeps one client per peer. `/sessions` adds the
+peers' conversations and windows, each with its hub's name. `/use` binds the
+thread to the peer and the session, and turns go through the peer client the
+way window turns go through the bridge. `/new → Where` lists the peers too.
+Replies carry the hub's name.
+
+**Order:**
+1. Identity and certificate.
+2. Listener, pairing and peers on the Hub card.
+3. Peer clients and `/sessions` `/use`.
+4. `/new` on a peer.
+
 ## The hub manager: a tray app (owner, 2026-11-30)
 
 With VS Code open, the plugin manages the hub (the Messaging tab). With VS
