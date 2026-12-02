@@ -399,6 +399,8 @@ export async function getOrCreateSessionId<
 	sessionMetadata: Record<string, unknown>;
 	reusedLogMessage: string;
 	startedLogMessage?: string;
+	/** A finished conversation goes on in a new session with its messages. */
+	carryHistory?: boolean;
 }): Promise<string> {
 	const threadState = await loadThreadState(
 		input.thread,
@@ -463,7 +465,15 @@ export async function getOrCreateSessionId<
 		);
 	}
 
-	const started = await input.client.startRuntimeSession(input.startRequest);
+	const history =
+		input.carryHistory && existing
+			? await input.client.readMessages(existing).catch(() => [])
+			: [];
+	const started = history.length
+		? await input.client.startRuntimeSession(input.startRequest, {
+				initialMessages: history,
+			})
+		: await input.client.startRuntimeSession(input.startRequest);
 	const sessionId = started.sessionId.trim();
 	if (!sessionId) {
 		throw new Error("runtime start returned an empty session id");

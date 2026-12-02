@@ -55,7 +55,7 @@ import {
 	takeNewCardDraft,
 	toolsOf,
 } from "./new-card";
-import { listPeerSessions, peerHubClient } from "./peer-hubs";
+import { listPeerSessions, peerHubClient, peerStartRequest } from "./peer-hubs";
 import { setChatQuiet, withNotification } from "./quiet-chats";
 import {
 	createConnectorRuntimeTurnStream,
@@ -457,6 +457,8 @@ type ConnectorUserTurnInput<TState extends ConnectorThreadState> = {
 	 */
 	pendingQuestions?: Map<string, PendingConnectorQuestion>;
 	baseStartRequest: ChatStartSessionRequest;
+	/** Set for a turn on another hub's conversation: how it runs there. */
+	peerStartRequest?: ChatStartSessionRequest;
 	/**
 	 * The start request for a conversation on another profile (`/profile`),
 	 * built the way the bot's own is with that profile named. Unset, `/profile`
@@ -551,10 +553,12 @@ type ConnectorUserTurnInput<TState extends ConnectorThreadState> = {
 async function startBaseFor<TState extends ConnectorThreadState>(
 	input: Pick<
 		ConnectorUserTurnInput<TState>,
-		"baseStartRequest" | "startRequestForProfile"
+		"baseStartRequest" | "startRequestForProfile" | "peerStartRequest"
 	>,
 	state: ConnectorThreadState,
 ): Promise<ChatStartSessionRequest> {
+	// A conversation on another hub runs as it was set up there.
+	if (input.peerStartRequest) return input.peerStartRequest;
 	const profile = state.profile?.trim();
 	return profile && input.startRequestForProfile
 		? input.startRequestForProfile(profile)
@@ -1735,7 +1739,34 @@ export async function handleConnectorUserTurn<
 			);
 			return;
 		}
-		input = { ...input, client: peer.client };
+		const sessionId = currentState.sessionId?.trim();
+		const peerBase = sessionId
+			? await peerStartRequest(peer.client, sessionId, input.baseStartRequest)
+			: undefined;
+		if (!peerBase && currentState.hostedBy !== "vscode") {
+			await persistMergedThreadState(
+				input.thread,
+				input.bindingsPath,
+				{
+					...currentState,
+					sessionId: undefined,
+					hubPeer: undefined,
+					hubPeerName: undefined,
+				},
+				input.errorLabel,
+			);
+			await postConnectorText(
+				input.thread,
+				input.transport,
+				`That conversation is gone on ${peer.peer.name}. This chat is back on this machine: /sessions lists the rest.`,
+			);
+			return;
+		}
+		input = {
+			...input,
+			client: peer.client,
+			...(peerBase ? { peerStartRequest: peerBase } : {}),
+		};
 		if (input.attachments?.length) {
 			await postConnectorText(
 				input.thread,
@@ -1948,6 +1979,8 @@ async function runConnectorRuntimeTurnWithRecovery<
 			),
 			reusedLogMessage: input.reusedLogMessage,
 			startedLogMessage: input.startedLogMessage,
+			// Another hub's finished conversation goes on with its history.
+			carryHistory: Boolean(currentState.hubPeer),
 		});
 	let sessionId = await resolveSessionId();
 	let allowStaleSessionRetry = params.staleSessionId === undefined;

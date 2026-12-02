@@ -12,6 +12,7 @@ import {
 	type ReachablePeer,
 	refreshReachablePeer,
 } from "@cline/core";
+import type { ChatStartSessionRequest } from "@cline/shared";
 import type { ListedSession } from "./session-directory";
 import { listWindowSessions } from "./window-sessions";
 
@@ -140,4 +141,41 @@ export async function listPeerSessions(clientId: string): Promise<PeerListing> {
 		}),
 	);
 	return { rows: lists.flat(), unreachable };
+}
+
+/**
+ * How a conversation on another hub runs: with its own provider, model,
+ * folder, mode and prompt, as recorded there; nothing of this machine's
+ * (no key, base URL, sandbox paths, plugins or rules) goes to the other hub.
+ * Only the chat's tool policy (the connector's own setting) is kept.
+ */
+export async function peerStartRequest(
+	client: HubSessionClient,
+	sessionId: string,
+	chat: ChatStartSessionRequest,
+): Promise<ChatStartSessionRequest | undefined> {
+	const row = await client.getSession(sessionId).catch(() => undefined);
+	if (!row) return undefined;
+	const meta = (row.metadata ?? {}) as Record<string, unknown>;
+	const text = (key: string) =>
+		typeof meta[key] === "string" ? (meta[key] as string) : undefined;
+	const provider = text("provider");
+	const model = text("model");
+	const workspaceRoot = row.workspaceRoot?.trim() || row.cwd?.trim();
+	if (!provider || !model || !workspaceRoot) return undefined;
+	return {
+		provider,
+		model,
+		workspaceRoot,
+		cwd: row.cwd?.trim() || workspaceRoot,
+		mode: text("mode") === "plan" ? "plan" : "act",
+		systemPrompt: text("systemPrompt") ?? "",
+		enableTools: meta.enableTools !== false,
+		enableSpawn: meta.enableSpawn !== false,
+		enableTeams: meta.enableTeams === true,
+		autoApproveTools: meta.autoApproveTools === true,
+		...(chat.toolPolicies ? { toolPolicies: chat.toolPolicies } : {}),
+		source: chat.source,
+		interactive: true,
+	};
 }

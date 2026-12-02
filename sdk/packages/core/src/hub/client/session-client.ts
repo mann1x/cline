@@ -433,6 +433,10 @@ export class HubSessionClient {
 
 	async startRuntimeSession(
 		request: ChatStartSessionRequest,
+		options: {
+			/** The conversation so far, when it continues one that ended. */
+			initialMessages?: LlmsProviders.MessageWithMetadata[];
+		} = {},
 	): Promise<ChatStartSessionResponse> {
 		await this.client.connect();
 		const reply = await this.client.command("session.create", {
@@ -496,6 +500,9 @@ export class HubSessionClient {
 				apiKey: request.apiKey,
 			},
 			toolPolicies: request.toolPolicies,
+			...(options.initialMessages?.length
+				? { initialMessages: options.initialMessages }
+				: {}),
 		});
 		const row = extractSessionRow(reply.payload);
 		if (!row?.sessionId) {
