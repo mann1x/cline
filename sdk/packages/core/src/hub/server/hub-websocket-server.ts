@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
+import type { IncomingMessage } from "node:http";
 import http from "node:http";
 import net from "node:net";
+import type { Duplex } from "node:stream";
 import { URL } from "node:url";
 import {
 	CURRENT_HUB_PROTOCOL_VERSION,
@@ -33,6 +35,7 @@ import {
 	isHubLockHeldError,
 	resolveHubInstanceLockPath,
 } from "../discovery/instance-lock";
+import { HubMesh } from "../mesh/mesh-controller";
 import { BrowserWebSocketHubAdapter } from "./browser-websocket";
 import { logHubMessage } from "./hub-server-logging";
 import type {
@@ -437,11 +440,33 @@ export async function startHubWebSocketServer(
 			lockFile: instanceLock.lockFile,
 		});
 	}
+	// Other hubs: the listener is started from the settings once the hub
+	// serves; paired sockets are handed over once acceptUpgrade exists.
+	let meshAccept:
+		| ((request: IncomingMessage, socket: Duplex, head: Buffer) => void)
+		| undefined;
+	const mesh =
+		options.mesh === false
+			? undefined
+			: (options.mesh ??
+				new HubMesh({
+					pathname,
+					accept: (request, socket, head, peer) => {
+						logHubMessage("info", "mesh.peer_connected", { peer: peer.name });
+						if (meshAccept) meshAccept(request, socket, head);
+						else socket.destroy();
+					},
+					log: (message, details) => logHubMessage("info", message, details),
+				}));
 	let transport: HubServerTransport;
 	try {
 		// The resolved owner context flows into the transport so its durable
 		// stores (event log, run queue) default to owner-scoped files.
-		transport = new HubServerTransport({ ...options, owner });
+		transport = new HubServerTransport({
+			...options,
+			owner,
+			mesh: mesh ?? false,
+		});
 		await transport.start();
 	} catch (error) {
 		instanceLock.release();
@@ -505,7 +530,9 @@ export async function startHubWebSocketServer(
 				resolve();
 			});
 		});
-		const transportStopped = Promise.resolve().then(() => transport.stop());
+		const transportStopped = Promise.resolve()
+			.then(() => mesh?.close())
+			.then(() => transport.stop());
 		const discoveryRetired = transportStopped.then(async () => {
 			await clearHubDiscoveryIfOwned(owner.discoveryPath, hubId);
 		});
@@ -736,27 +763,15 @@ export async function startHubWebSocketServer(
 		}
 	}, HUB_SOCKET_HEARTBEAT_INTERVAL_MS);
 
-	server.on("upgrade", (request, socket, head) => {
-		if (!published) {
-			rejectStartingUpgradeSocket(socket);
-			return;
-		}
-		const requestUrl = new URL(request.url ?? "/", `http://${host}:${port}`);
-		if (requestUrl.pathname !== pathname) {
-			socket.destroy();
-			return;
-		}
-		const isTokenAuthorized = isValidHubAuthToken(
-			readWebSocketAuthToken(request.headers["sec-websocket-protocol"]),
-			authToken,
-		);
-		const isAuthorized =
-			isTokenAuthorized ||
-			(isLocalHubHostName(host) && isLocalHubOrigin(request.headers.origin));
-		if (!isAuthorized) {
-			rejectUnauthorizedUpgradeSocket(socket);
-			return;
-		}
+	// Hands an authorized upgrade to the hub: the local listener's, and a
+	// paired hub's from the mesh listener (token-authorized, like a client
+	// holding the hub's own token).
+	const acceptUpgrade = (
+		request: Parameters<typeof wss.handleUpgrade>[0],
+		socket: Parameters<typeof wss.handleUpgrade>[1],
+		head: Parameters<typeof wss.handleUpgrade>[2],
+		isTokenAuthorized: boolean,
+	) => {
 		try {
 			wss.handleUpgrade(
 				request,
@@ -794,6 +809,33 @@ export async function startHubWebSocketServer(
 		} catch {
 			rejectUpgradeSocket(socket);
 		}
+	};
+
+	meshAccept = (request, socket, head) =>
+		acceptUpgrade(request, socket, head, true);
+
+	server.on("upgrade", (request, socket, head) => {
+		if (!published) {
+			rejectStartingUpgradeSocket(socket);
+			return;
+		}
+		const requestUrl = new URL(request.url ?? "/", `http://${host}:${port}`);
+		if (requestUrl.pathname !== pathname) {
+			socket.destroy();
+			return;
+		}
+		const isTokenAuthorized = isValidHubAuthToken(
+			readWebSocketAuthToken(request.headers["sec-websocket-protocol"]),
+			authToken,
+		);
+		const isAuthorized =
+			isTokenAuthorized ||
+			(isLocalHubHostName(host) && isLocalHubOrigin(request.headers.origin));
+		if (!isAuthorized) {
+			rejectUnauthorizedUpgradeSocket(socket);
+			return;
+		}
+		acceptUpgrade(request, socket, head, isTokenAuthorized);
 	});
 
 	try {
@@ -870,6 +912,7 @@ export async function startHubWebSocketServer(
 				// had just read discovery got 503 "Starting" from /health.
 				beforePublish: () => {
 					published = true;
+					void mesh?.apply().catch(() => undefined);
 				},
 			},
 		);

@@ -132,3 +132,73 @@ export function writeHubSandbox(change: Partial<HubSandboxSettings>): {
 		removed: before.extraFolders.filter((f) => !extraFolders.includes(f)),
 	};
 }
+
+/**
+ * Other hubs (PLAN-messaging-gateway): whether this hub listens for them, on
+ * which port, and the name it shows them. Off unless turned on.
+ */
+export interface HubMeshSettings {
+	enabled: boolean;
+	port: number;
+	/** Shown to the other hubs; the machine's name unless set. */
+	name: string;
+}
+
+export const DEFAULT_HUB_MESH_PORT = 38117;
+
+/** Where a hub keeps its certificate and its peers. */
+export function resolveHubMeshDir(): string {
+	return join(resolveClineDataDir(), "hub", "mesh");
+}
+
+export function readHubMesh(defaultName: string): HubMeshSettings {
+	const raw = readSettings().mesh as Record<string, unknown> | undefined;
+	const port = Number(raw?.port);
+	const name =
+		typeof raw?.name === "string" ? raw.name.trim().slice(0, 64) : "";
+	return {
+		enabled: raw?.enabled === true,
+		port:
+			Number.isInteger(port) && port > 0 && port < 65536
+				? port
+				: DEFAULT_HUB_MESH_PORT,
+		name: name || defaultName,
+	};
+}
+
+export function writeHubMesh(
+	change: Partial<HubMeshSettings>,
+	defaultName: string,
+): HubMeshSettings {
+	const before = readHubMesh(defaultName);
+	if (
+		change.port !== undefined &&
+		!(Number.isInteger(change.port) && change.port > 0 && change.port < 65536)
+	) {
+		throw new Error(`Not a port: ${change.port}`);
+	}
+	const next: HubMeshSettings = {
+		enabled: change.enabled ?? before.enabled,
+		port: change.port ?? before.port,
+		name: change.name?.trim().slice(0, 64) || before.name,
+	};
+	const path = resolveHubSettingsPath();
+	mkdirSync(dirname(path), { recursive: true });
+	const { mesh: _m, ...rest } = readSettings();
+	writeFileSync(
+		path,
+		`${JSON.stringify(
+			{
+				...rest,
+				mesh: {
+					enabled: next.enabled,
+					...(next.port !== DEFAULT_HUB_MESH_PORT ? { port: next.port } : {}),
+					...(next.name !== defaultName ? { name: next.name } : {}),
+				},
+			},
+			null,
+			2,
+		)}\n`,
+	);
+	return next;
+}

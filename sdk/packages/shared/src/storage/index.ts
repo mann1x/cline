@@ -6,14 +6,19 @@ export {
 	writeConnectorSecret,
 } from "./connector-vault";
 export {
+	DEFAULT_HUB_MESH_PORT,
 	defaultHubWorkspace,
 	ensureHubWorkspace,
 	HUB_WORKSPACE_DIRECTORY_NAME,
+	type HubMeshSettings,
 	type HubSandboxSettings,
+	readHubMesh,
 	readHubSandbox,
 	readHubWorkspaceSetting,
+	resolveHubMeshDir,
 	resolveHubSettingsPath,
 	resolveHubWorkspace,
+	writeHubMesh,
 	writeHubSandbox,
 	writeHubWorkspace,
 } from "./hub-workspace";

@@ -70,6 +70,7 @@ import {
 import { handleConnectorCommand } from "./handlers/connector-handlers";
 import {
 	buildHubEvent,
+	errorReply,
 	type HubTransportContext,
 	okReply,
 	type PendingApproval,
@@ -899,6 +900,12 @@ export class HubServerTransport implements NativeHubTransport {
 				return this.handleHubDrain(envelope);
 			case "hub.status":
 				return this.handleHubStatus(envelope);
+			case "mesh.status":
+			case "mesh.set":
+			case "mesh.pair_code":
+			case "mesh.pair":
+			case "mesh.remove":
+				return await this.handleMesh(envelope);
 			case "run.abort":
 				return await handleRunAbort(this.ctx, envelope);
 			case "run.proceed_while_running":
@@ -1082,6 +1089,88 @@ export class HubServerTransport implements NativeHubTransport {
 			});
 		}
 		return okReply(envelope, this.describeStatus());
+	}
+
+	/** Other hubs: the Hub card's commands, answered with the mesh's status. */
+	private async handleMesh(
+		envelope: HubCommandEnvelope,
+	): Promise<HubReplyEnvelope> {
+		const mesh = this.options.mesh;
+		if (!mesh)
+			return errorReply(
+				envelope,
+				"mesh_unavailable",
+				"This hub does not take part in the mesh.",
+			);
+		const payload = (envelope.payload ?? {}) as Record<string, unknown>;
+		try {
+			switch (envelope.command) {
+				case "mesh.set":
+					return okReply(
+						envelope,
+						(await mesh.set({
+							...(typeof payload.enabled === "boolean"
+								? { enabled: payload.enabled }
+								: {}),
+							...(typeof payload.port === "number"
+								? { port: payload.port }
+								: {}),
+							...(typeof payload.name === "string"
+								? { name: payload.name }
+								: {}),
+						})) as unknown as HubReplyEnvelope["payload"],
+					);
+				case "mesh.pair_code":
+					return okReply(
+						envelope,
+						mesh.pairCode() as unknown as HubReplyEnvelope["payload"],
+					);
+				case "mesh.pair":
+					if (
+						typeof payload.host !== "string" ||
+						typeof payload.code !== "string"
+					) {
+						return errorReply(
+							envelope,
+							"invalid_request",
+							"mesh.pair needs host and code.",
+						);
+					}
+					return okReply(
+						envelope,
+						(await mesh.pair({
+							host: payload.host,
+							code: payload.code,
+							...(typeof payload.port === "number"
+								? { port: payload.port }
+								: {}),
+						})) as unknown as HubReplyEnvelope["payload"],
+					);
+				case "mesh.remove":
+					if (typeof payload.id !== "string") {
+						return errorReply(
+							envelope,
+							"invalid_request",
+							"mesh.remove needs id.",
+						);
+					}
+					return okReply(
+						envelope,
+						mesh.remove(payload.id) as unknown as HubReplyEnvelope["payload"],
+					);
+				default:
+					return okReply(
+						envelope,
+						mesh.status() as unknown as HubReplyEnvelope["payload"],
+					);
+			}
+		} catch (error) {
+			return errorReply(
+				envelope,
+				"mesh_failed",
+				error instanceof Error ? error.message : String(error),
+			);
+		}
 	}
 
 	private handleHubStatus(envelope: HubCommandEnvelope): HubReplyEnvelope {

@@ -17,6 +17,11 @@ import type { HubEventLogOptions } from "./hub-event-log";
 import type { HubRunQueueOptions } from "./hub-run-queue";
 
 export interface HubWebSocketServerOptions {
+	/**
+	 * Other hubs: the controller of the mesh listener (set by the server;
+	 * `false` keeps a hub out of the mesh, as tests' throwaway hubs are).
+	 */
+	mesh?: import("../mesh/mesh-controller").HubMesh | false;
 	/** Hub-owned full-text session history index configuration. */
 	sessionSearchOptions?: SessionHistorySearchOptions;
 	/** Workspace authority assigned by the Hub to authenticated clients. */
