@@ -617,6 +617,31 @@ thread to the peer and the session, and turns go through the peer client the
 way window turns go through the bridge. `/new → Where` lists the peers too.
 Replies carry the hub's name.
 
+**A mesh, not pairs (owner, 2026-12-02, after the first pairing):** "the
+pairing should be on the mesh, when a new member joins the others don't need
+to be added one by one", and "if the host that paired is not available the
+host must be able to communicate with the others". So:
+
+- **A roster of members**, each a certificate, a name and the addresses it
+  publishes (its own LAN addresses, and the one it was reached at). A new
+  hub pairs once, with any member; that member adds it and answers with the
+  whole roster.
+- **Gossip.** Every member swaps rosters with the members it reaches, now
+  and then and when something changes, and merges them. A newcomer is known
+  everywhere without pairing again.
+- **Direct links.** Any member reaches any other at the addresses in the
+  roster; the one that introduced it is not in the path, so its being down
+  changes nothing.
+- **Identity by signature, not shared tokens.** A connecting member signs a
+  challenge (the callee's fingerprint, a time, a nonce) with its certificate's
+  key; the callee checks it against the roster. Its own certificate is
+  pinned by the caller as before. Nothing secret travels in the gossip.
+- **Removal is a tombstone** that gossips the same way, so a member that was
+  offline drops the removed one when it comes back.
+
+The per-pair token of the first version (steps 2 and 3 below) is replaced by
+this; pairing itself (code bound to both certificates) stays.
+
 **Order:**
 1. Identity and certificate.
 2. Listener, pairing and peers on the Hub card.
