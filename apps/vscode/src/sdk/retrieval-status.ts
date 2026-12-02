@@ -114,8 +114,18 @@ function startEmbedding(target: "library" | "memory", options: { auto?: boolean 
 					},
 				})
 	const what = target === "library" ? "document" : "note"
+	if (options.auto) {
+		Logger.log(
+			`[Library] Automatic indexing started: embedding with ${embedding.model} at ${librarySettings.embeddingPriority} priority`,
+		)
+	}
 	void run
 		.then((result) => {
+			if (options.auto) {
+				Logger.log(
+					`[Library] Automatic indexing finished: ${result.skipped ? `nothing embedded (${result.skipped})` : `${result.documents} ${what}${result.documents === 1 ? "" : "s"} embedded`}`,
+				)
+			}
 			job.result = result.skipped
 				? `Nothing was embedded: ${result.skipped}`
 				: result.documents === 0
@@ -124,6 +134,7 @@ function startEmbedding(target: "library" | "memory", options: { auto?: boolean 
 		})
 		.catch((error) => {
 			if (stop.signal.aborted) {
+				Logger.log(`[Library] Embedding paused after ${job.done} ${what}${job.done === 1 ? "" : "s"}`)
 				job.paused = true
 				job.result = `Paused after ${job.done} ${what}${job.done === 1 ? "" : "s"}. What was embedded is kept; Embed carries on from there.`
 				return

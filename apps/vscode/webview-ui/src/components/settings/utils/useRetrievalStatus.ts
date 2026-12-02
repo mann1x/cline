@@ -5,6 +5,8 @@ import { StateServiceClient } from "@/services/grpc-client"
 
 /** How often a running download is looked at again. */
 const INSTALL_POLL_MS = 2000
+/** How often the panel looks for a run Automatic indexing may start by itself. */
+const AUTO_INDEX_POLL_MS = 5000
 
 export interface RetrievalStatusHandle {
 	/** Undefined until the host has answered once. */
@@ -86,6 +88,23 @@ export function useRetrievalStatus(): RetrievalStatusHandle {
 		const timer = setInterval(() => void call({ action: "status" }), INSTALL_POLL_MS)
 		return () => clearInterval(timer)
 	}, [installing, call])
+
+	// Automatic indexing starts runs by itself, after the panel was opened
+	// (pandorum, 2026-12-02: a run went on unseen while the panel offered
+	// "Embed now"). While there is something for it to embed, the panel looks.
+	const autoIndexWaiting =
+		!installing &&
+		status?.library?.enabled === true &&
+		status.library.autoIndex === true &&
+		status.embeddingModel !== undefined &&
+		status.library.documents > status.library.embeddedDocuments
+	useEffect(() => {
+		if (!autoIndexWaiting) {
+			return
+		}
+		const timer = setInterval(() => void call({ action: "status" }), AUTO_INDEX_POLL_MS)
+		return () => clearInterval(timer)
+	}, [autoIndexWaiting, call])
 
 	return { status, message, error, busy, run, ask: call }
 }
