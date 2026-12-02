@@ -198,6 +198,13 @@ export interface HubClientOptions {
 	resolveConnectionHeaders?: () =>
 		| Readonly<Record<string, string>>
 		| Promise<Readonly<Record<string, string>>>;
+	/**
+	 * TLS for a `wss:` hub (another hub, pinned to its certificate). Given
+	 * both ways: top-level for Node's `ws`, under `tls` for Bun's, which
+	 * ignores the top-level options (tested 2026-12-02). Needs
+	 * `resolveConnectionHeaders`.
+	 */
+	tls?: { ca: string; servername: string };
 	capabilities?: HubClientRegistration["capabilities"];
 }
 
@@ -581,7 +588,10 @@ export class NodeHubClient {
 		const socket = headers
 			? (new NodeWebSocket(url.toString(), {
 					headers: { ...headers },
-				}) as unknown as WebSocketLike)
+					...(this.options.tls
+						? { ...this.options.tls, tls: this.options.tls }
+						: {}),
+				} as Record<string, unknown>) as unknown as WebSocketLike)
 			: new (getWebSocketCtor())(
 					url.toString(),
 					authToken ? [`${HUB_AUTH_PROTOCOL_PREFIX}${authToken}`] : undefined,
