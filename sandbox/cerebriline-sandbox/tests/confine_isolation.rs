@@ -224,6 +224,61 @@ fn check_direct(backend: &str) {
     fs::remove_dir_all(&base).ok();
 }
 
+/// A hub session's extra folders (`CEREBRILINE_WS_EXTRA`): writable like the
+/// workspace, while everything else outside stays refused.
+fn check_direct_extra(backend: &str) {
+    let base = home_dir(&format!("extra-{backend}"));
+    let ws = base.join("ws");
+    let extra = base.join("extra");
+    let outside = base.join("outside");
+    for dir in [&ws, &extra, &outside] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let script = "echo E > \"$EXTRA/made.txt\" && echo extra-write-ok; \
+        echo O > \"$OUTSIDE/escaped.txt\" 2>/dev/null && echo OUTSIDE-WRITTEN || echo outside-denied; exit 7";
+    let out = Command::new(BIN)
+        .arg("unused-hook")
+        .arg(base.join("direct.log"))
+        .arg("sh")
+        .arg("-c")
+        .arg(script)
+        .current_dir(&ws)
+        .env("CEREBRILINE_WS_ROOT", &ws)
+        .env("CEREBRILINE_WS_EXTRA", std::env::join_paths([&extra]).unwrap())
+        .env("CEREBRILINE_SANDBOX_DIRECT", "1")
+        .env_remove("CEREBRILINE_OVERLAY_ROOT")
+        .env_remove("CEREBRILINE_SANDBOX_CONFINE")
+        .env("CEREBRILINE_SANDBOX_BACKEND", backend)
+        .env("EXTRA", &extra)
+        .env("OUTSIDE", &outside)
+        .output()
+        .expect("failed to run cerebriline-sandbox");
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    if out.status.code() == Some(71) {
+        eprintln!("skipping extra {backend}: the launcher could not set the sandbox up\n{stderr}");
+        fs::remove_dir_all(&base).ok();
+        return;
+    }
+    assert_eq!(out.status.code(), Some(7), "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("extra-write-ok"), "the extra folder must be writable: {stdout}{stderr}");
+    assert!(stdout.contains("outside-denied"), "a write outside must be refused: {stdout}");
+    assert_eq!(fs::read_to_string(extra.join("made.txt")).ok().as_deref(), Some("E\n"));
+    assert!(!outside.join("escaped.txt").exists(), "a write escaped the sandbox");
+    fs::remove_dir_all(&base).ok();
+}
+
+#[test]
+fn l1_direct_writes_the_extra_folders_too() {
+    check_direct_extra("l1");
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn l2_direct_writes_the_extra_folders_too() {
+    check_direct_extra("l2");
+}
+
 #[test]
 fn l1_direct_writes_the_workspace_in_place_and_nothing_else() {
     check_direct("l1");

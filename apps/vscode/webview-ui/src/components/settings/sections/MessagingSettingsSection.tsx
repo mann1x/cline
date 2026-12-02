@@ -115,6 +115,8 @@ interface Status {
 	platform?: string
 	/** The folder hub sessions work in. */
 	hubFolder?: string
+	/** Whether hub sessions are confined, and the extra folders they may write. */
+	hubSandbox?: { enabled: boolean; extraFolders: string[] }
 }
 
 /** The service's words on each system: what it is, and what each switch does there. */
@@ -510,6 +512,89 @@ const HubFolder = ({
 	)
 }
 
+/** The extra folders as the text field holds them: one per line. */
+const foldersText = (folders: string[] | undefined) => (folders ?? []).join("\n")
+
+/**
+ * Whether hub sessions are sandboxed, and the folders they may write besides
+ * their own. The list is a draft until saved, so a poll never overwrites it.
+ */
+export const HubSandbox = ({
+	sandbox,
+	busy,
+	platform,
+	run,
+}: {
+	sandbox?: { enabled: boolean; extraFolders: string[] }
+	busy: boolean
+	platform?: string
+	run: (action: Record<string, unknown>) => Promise<boolean>
+}) => {
+	const enabled = sandbox?.enabled !== false
+	const [draft, setDraft] = useState(foldersText(sandbox?.extraFolders))
+	const [edited, setEdited] = useState(false)
+	useEffect(() => {
+		if (!edited) setDraft(foldersText(sandbox?.extraFolders))
+	}, [sandbox?.extraFolders, edited])
+	return (
+		<div className="flex flex-col gap-1">
+			<VSCodeCheckbox
+				checked={enabled}
+				disabled={busy}
+				onChange={(event) => {
+					const want = (event.target as HTMLInputElement).checked
+					if (want !== enabled) run({ op: "hub-sandbox", enabled: want })
+				}}>
+				Sandbox hub sessions
+			</VSCodeCheckbox>
+			<span className="text-xs text-[var(--vscode-descriptionForeground)] ml-6">
+				{enabled
+					? "Commands and file tools can read the whole system but write only the session's folder, the folders below and temp."
+					: "Hub sessions write wherever your account can. A chat's message is enough to change any file."}
+			</span>
+			{enabled && (
+				<>
+					<label className="text-xs mt-1" htmlFor="hub-extra-folders">
+						Other folders hub sessions may write (one per line)
+					</label>
+					<textarea
+						className="w-full font-[var(--vscode-editor-font-family)] text-xs p-1 bg-[var(--vscode-input-background)] text-[var(--vscode-input-foreground)] border border-[var(--vscode-input-border,transparent)] rounded-sm"
+						disabled={busy}
+						id="hub-extra-folders"
+						onChange={(event) => {
+							setDraft(event.target.value)
+							setEdited(true)
+						}}
+						placeholder={platform === "win32" ? "D:\\projects\\shared" : "~/projects/shared"}
+						rows={3}
+						value={draft}
+					/>
+					{platform === "win32" && (
+						<span className="text-xs text-[var(--vscode-descriptionForeground)]">
+							On Windows each folder is marked writable for low-integrity programs; taking it off the list removes
+							the mark.
+						</span>
+					)}
+					<div className="flex gap-2">
+						<VSCodeButton
+							appearance="secondary"
+							disabled={busy || !edited}
+							onClick={async () => {
+								const extraFolders = draft
+									.split(/\r?\n/)
+									.map((line) => line.trim())
+									.filter(Boolean)
+								if (await run({ op: "hub-sandbox", extraFolders })) setEdited(false)
+							}}>
+							Save folders
+						</VSCodeButton>
+					</div>
+				</>
+			)}
+		</div>
+	)
+}
+
 const HubPanel = ({
 	status,
 	busy,
@@ -533,6 +618,7 @@ const HubPanel = ({
 				The hub runs the bots and the conversations they start. Stopping it lets running turns finish first.
 			</p>
 			<HubFolder busy={busy} folder={status.hubFolder} run={run} />
+			<HubSandbox busy={busy} platform={status.platform} run={run} sandbox={status.hubSandbox} />
 			<div className="flex gap-2 flex-wrap">
 				{up ? (
 					<>

@@ -255,6 +255,8 @@ export async function archiveSandboxLog(logPath: string): Promise<void> {
 export function createLeadConfinement(options: {
 	enabled: boolean;
 	workspaceRoot: string;
+	/** More folders the commands may write: a hub session's extra folders. */
+	extraRoots?: readonly string[];
 	binaries?: SandboxBinaries;
 	/** Windows only: the temp folder the launcher makes writable. */
 	tempRoot: string;
@@ -283,6 +285,13 @@ export function createLeadConfinement(options: {
 				...spec.env,
 				CEREBRILINE_WS_ROOT: options.workspaceRoot,
 				CEREBRILINE_SANDBOX_DIRECT: "1",
+				...(options.extraRoots?.length
+					? {
+							CEREBRILINE_WS_EXTRA: options.extraRoots.join(
+								platform === "win32" ? ";" : ":",
+							),
+						}
+					: {}),
 				...(platform === "win32"
 					? {
 							CEREBRILINE_SANDBOX_TMP: options.tempRoot,

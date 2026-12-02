@@ -281,6 +281,8 @@ function createBuiltinToolsList(
 	 * applied to a delegated agent, whose workspace brings its own launcher.
 	 */
 	leadWrapSpawn?: ReturnType<typeof createLeadConfinement>,
+	/** With confinement: where the file tools may write, as the commands. */
+	writeRoots?: readonly string[],
 ): AgentTool[] {
 	const preset = ToolPresets[resolveToolPresetName({ mode })];
 	const toolRoutingConfig = resolveToolRoutingConfig(
@@ -295,6 +297,9 @@ function createBuiltinToolsList(
 			cwd,
 			telemetry,
 			qaCredentials,
+			// A delegated agent writes its overlay; only the lead's confinement
+			// holds the file tools to the launcher's folders.
+			...(writeRoots?.length && !delegated?.workspace ? { writeRoots } : {}),
 			executorOptions: delegated?.workspace
 				? {
 						// The overlay and the launcher-rooted shell. Not the lead's
@@ -986,9 +991,17 @@ export class DefaultRuntimeBuilder implements RuntimeBuilder {
 					createLeadConfinement({
 						enabled: config.leadSandboxConfine === true,
 						workspaceRoot: config.workspaceRoot ?? config.cwd,
+						extraRoots: config.leadSandboxExtraRoots,
 						binaries: resolveSandboxBinaries(config.sandboxBinariesDir),
 						tempRoot: join(tmpdir(), "cerebriline-sandbox-tmp"),
 					}),
+					config.leadSandboxConfine === true
+						? [
+								config.workspaceRoot ?? config.cwd,
+								...(config.leadSandboxExtraRoots ?? []),
+								join(tmpdir(), "cerebriline-sandbox-tmp"),
+							]
+						: undefined,
 				),
 			);
 			const agentPluginMcpServers = pluginsEnabled

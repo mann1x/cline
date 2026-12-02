@@ -202,6 +202,7 @@ import {
 	type DefaultExecutorsOptions,
 } from "./executors/index";
 import type { CreateDefaultToolsOptions, ToolExecutors } from "./types";
+import { confineFileWrites, createWriteConfinement } from "./write-confinement";
 
 /**
  * Options for creating default tools with built-in executors
@@ -213,6 +214,12 @@ export interface CreateBuiltinToolsOptions
 	 * top-level `shell` option is not set; the top-level option takes precedence.
 	 */
 	executorOptions?: DefaultExecutorsOptions;
+	/**
+	 * Confined sessions: the folders the editor, `apply_patch` and an in-place
+	 * `sed` may write (with the temp folder), the same as the launcher gives
+	 * the session's commands. Unset, file tools write where they are asked.
+	 */
+	writeRoots?: readonly string[];
 	/**
 	 * Optional executor overrides/additions for tools without built-ins.
 	 * An overriding `bash` executor replaces the built-in one wholesale: it
@@ -256,6 +263,7 @@ export function createBuiltinTools(
 	const {
 		executorOptions = {},
 		executors: executorOverrides,
+		writeRoots,
 		...toolsConfig
 	} = options;
 	// The top-level shell is the public tool configuration and takes precedence
@@ -284,10 +292,13 @@ export function createBuiltinTools(
 		},
 	};
 
-	const executors = {
+	const merged = {
 		...createDefaultExecutors(resolvedExecutorOptions),
 		...(executorOverrides ?? {}),
 	};
+	const executors = writeRoots?.length
+		? confineFileWrites(merged, createWriteConfinement(writeRoots))
+		: merged;
 
 	return createDefaultTools({
 		...toolsConfig,

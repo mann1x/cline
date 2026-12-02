@@ -163,6 +163,8 @@ struct TraceeState {
 
 pub struct L2 {
     ws_root: PathBuf,
+    /// Direct mode: more folders the command may write (a hub's extra folders).
+    extra_roots: Vec<PathBuf>,
     overlay_root: PathBuf,
     /// Refuse writes outside the workspace and the temp folders.
     confine: bool,
@@ -214,6 +216,7 @@ pub fn run(cfg: &Config) -> i32 {
 
     let mut l2 = L2 {
         ws_root,
+        extra_roots: if direct { cfg.extra_roots.clone() } else { Vec::new() },
         overlay_root,
         confine: direct || crate::confine_requested(),
         direct,
@@ -391,6 +394,7 @@ impl L2 {
     fn writable(&self, abs: &Path) -> bool {
         let workspace = if self.direct {
             abs.starts_with(&self.ws_root)
+                || self.extra_roots.iter().any(|root| abs.starts_with(root))
         } else {
             resolve::locate(&self.ws_root, &self.overlay_root, abs).inside
                 || abs.starts_with(&self.overlay_root)

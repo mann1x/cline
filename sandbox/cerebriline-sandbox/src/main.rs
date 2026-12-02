@@ -87,6 +87,11 @@ pub struct Config {
     pub hook: PathBuf,
     /// The lead's workspace; the overlay's lower layer.
     pub ws_root: PathBuf,
+    /// Direct mode: more folders the command may write besides the workspace
+    /// and temp (`CEREBRILINE_WS_EXTRA`, a path list: `;` on Windows, `:`
+    /// elsewhere). A hub session's extra folders.
+    #[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos")), allow(dead_code))]
+    pub extra_roots: Vec<PathBuf>,
     /// The agent's private overlay directory; the hand-back is read from here.
     /// Empty in direct mode, which has none.
     pub overlay_root: PathBuf,
@@ -122,9 +127,18 @@ fn parse() -> Result<Config, String> {
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
 
+    let extra_roots = std::env::var_os("CEREBRILINE_WS_EXTRA")
+        .map(|v| {
+            std::env::split_paths(&v)
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
     Ok(Config {
         hook,
         ws_root,
+        extra_roots,
         overlay_root,
         log,
         command,
@@ -157,6 +171,25 @@ fn run_l2(_cfg: &Config) -> i32 {
 }
 
 fn main() {
+    // `--unlabel <path>...`: a folder taken off a hub's extra folders gives its
+    // Windows Low label back (direct mode labelled it so a confined command
+    // could write it). Nothing to undo elsewhere.
+    let raw: Vec<String> = std::env::args().collect();
+    if raw.get(1).map(String::as_str) == Some("--unlabel") {
+        #[cfg(windows)]
+        {
+            let mut failed = 0;
+            for path in &raw[2..] {
+                if let Err(e) = windows::unlabel_tree(std::path::Path::new(path)) {
+                    eprintln!("cerebriline-sandbox: {e}");
+                    failed += 1;
+                }
+            }
+            std::process::exit(if failed > 0 { 1 } else { 0 });
+        }
+        #[cfg(not(windows))]
+        std::process::exit(0);
+    }
     let cfg = match parse() {
         Ok(cfg) => cfg,
         Err(e) => {

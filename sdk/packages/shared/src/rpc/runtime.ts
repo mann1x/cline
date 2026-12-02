@@ -24,6 +24,12 @@ export interface ChatRuntimeConfig extends SessionPromptConfig {
 	disableMcpSettingsTools?: boolean;
 	/** MCP servers this session leaves off, beside those the settings disable. */
 	disabledMcpServers?: string[];
+	/**
+	 * Write confinement (a hub session's sandbox): commands and file tools
+	 * write only the workspace, `extraRoots` and temp. `binariesDir` is where
+	 * the launcher is; the client resolves it, being the same install.
+	 */
+	sandbox?: { confine: boolean; extraRoots?: string[]; binariesDir?: string };
 	/** Additional Agent Plugins package roots resolved by the hub runtime. */
 	agentPluginPaths?: string[];
 	autoApproveTools?: boolean;

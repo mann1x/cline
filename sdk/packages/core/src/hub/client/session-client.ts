@@ -312,6 +312,18 @@ function mapHubEvent(event: HubEventEnvelope): HubStreamEvent | undefined {
 	}
 }
 
+/** A request's sandbox as session config fields (`leadSandbox*`). */
+function sandboxSessionConfig(sandbox: ChatStartSessionRequest["sandbox"]) {
+	if (!sandbox?.confine) return {};
+	return {
+		leadSandboxConfine: true,
+		...(sandbox.extraRoots?.length
+			? { leadSandboxExtraRoots: sandbox.extraRoots }
+			: {}),
+		...(sandbox.binariesDir ? { sandboxBinariesDir: sandbox.binariesDir } : {}),
+	};
+}
+
 export class HubSessionClient {
 	private readonly client: NodeHubClient;
 
@@ -436,6 +448,7 @@ export class HubSessionClient {
 				...(request.disabledMcpServers?.length
 					? { disabledMcpServers: request.disabledMcpServers }
 					: {}),
+				...sandboxSessionConfig(request.sandbox),
 				agentPluginPaths: request.agentPluginPaths,
 				missionLogIntervalSteps: request.missionStepInterval,
 				missionLogIntervalMs: request.missionTimeIntervalMs,
@@ -611,6 +624,7 @@ export class HubSessionClient {
 								...(request.disabledMcpServers?.length
 									? { disabledMcpServers: request.disabledMcpServers }
 									: {}),
+								...sandboxSessionConfig(request.sandbox),
 								agentPluginPaths: request.agentPluginPaths,
 								missionLogIntervalSteps: request.missionStepInterval,
 								missionLogIntervalMs: request.missionTimeIntervalMs,

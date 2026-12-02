@@ -9,9 +9,12 @@ export {
 	defaultHubWorkspace,
 	ensureHubWorkspace,
 	HUB_WORKSPACE_DIRECTORY_NAME,
+	type HubSandboxSettings,
+	readHubSandbox,
 	readHubWorkspaceSetting,
 	resolveHubSettingsPath,
 	resolveHubWorkspace,
+	writeHubSandbox,
 	writeHubWorkspace,
 } from "./hub-workspace";
 export { resolveExistingFilePath } from "./path-resolution";

@@ -300,6 +300,13 @@ export interface CoreRuntimeFeatures {
 	 */
 	leadSandboxConfine?: boolean;
 	/**
+	 * With `leadSandboxConfine`: more folders the lead's commands and file
+	 * tools may write besides the workspace and temp (a hub session's extra
+	 * folders). On Windows each is labelled Low the first time, so a
+	 * low-integrity program of the same user may write it from then on.
+	 */
+	leadSandboxExtraRoots?: string[];
+	/**
 	 * Directory holding the native command-sandbox binaries (per platform:
 	 * `cerebriline-sandbox-<arch>` on Linux, `-darwin-<arch>` on macOS,
 	 * `cerebriline-sandbox.exe` + `hook.dll` on Windows), which the host ships.

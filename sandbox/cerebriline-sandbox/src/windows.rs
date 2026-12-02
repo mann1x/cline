@@ -408,9 +408,74 @@ fn label_workspace_low(root: &Path) -> Result<(), String> {
     label_low(root, true)
 }
 
+/// Takes the Low label off a folder and everything in it: back to the default
+/// (Medium), as before direct mode labelled it. Links are not followed.
+pub fn unlabel_tree(root: &Path) -> Result<(), String> {
+    if !root.exists() {
+        return Ok(());
+    }
+    let mut skipped = 0usize;
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            if clear_label(&path).is_err() {
+                skipped += 1;
+            }
+            if kind.is_dir() {
+                pending.push(path);
+            }
+        }
+    }
+    clear_label(root)?;
+    if skipped > 0 {
+        return Err(format!(
+            "{skipped} entries under {} kept their Low label",
+            root.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Removes an object's mandatory label: an empty label ACL is the default.
+fn clear_label(path: &Path) -> Result<(), String> {
+    // An ACL header with no entries: revision 2, size 8.
+    let mut acl: [u8; 8] = [2, 0, 8, 0, 0, 0, 0, 0];
+    let name = to_utf16_null(&path.to_string_lossy());
+    let rc = unsafe {
+        SetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            LABEL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            acl.as_mut_ptr() as *mut c_void,
+        )
+    };
+    if rc != 0 {
+        return Err(format!("unlabelling {} failed: {rc}", path.display()));
+    }
+    Ok(())
+}
+
 /// Direct mode's preparation: the workspace itself is what the command writes.
 fn prepare_direct(cfg: &Config) -> Result<(), String> {
     label_workspace_low(&cfg.ws_root)?;
+    for extra in &cfg.extra_roots {
+        if extra.is_dir() {
+            label_workspace_low(extra)?;
+        }
+    }
     if let Some(tmp) = std::env::var_os("CEREBRILINE_SANDBOX_TMP").filter(|v| !v.is_empty()) {
         label_tree_low(Path::new(&tmp))?;
     }

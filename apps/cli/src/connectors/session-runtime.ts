@@ -10,6 +10,7 @@ import {
 import { CLINE_DEFAULT_MODEL_ID, isOllamaNativeProvider } from "@cline/shared";
 import {
 	ensureHubWorkspace,
+	readHubSandbox,
 	resolveClineDataDir,
 	resolveHubWorkspace,
 } from "@cline/shared/storage";
@@ -25,6 +26,7 @@ import { resolveSystemPrompt } from "../runtime/prompt";
 import { resolveCliPromptTemplate } from "../runtime/prompt-template";
 import { resolveCliSessionMetadata } from "../utils/enterprise";
 import { resolveWorkspaceRoot } from "../utils/helpers";
+import { resolveSandboxBinariesDir } from "../utils/sandbox-binaries";
 import { teammatesRequested } from "../utils/team-command";
 import {
 	parseLocalRowMetadata,
@@ -190,6 +192,11 @@ export async function buildConnectorStartRequest(input: {
 		basePrompt: renderedTemplate?.system,
 	});
 	const approvals = input.options.approvals ?? "ask";
+	// The hub's sandbox (Messaging tab, Hub card): on unless switched off.
+	const hubSandbox = readHubSandbox();
+	const sandboxBinaries = hubSandbox.enabled
+		? resolveSandboxBinariesDir()
+		: undefined;
 	input.log?.(
 		`[connector] session runs ${provider} / ${model}` +
 			(choice?.profileName
@@ -197,7 +204,10 @@ export async function buildConnectorStartRequest(input: {
 				: choice
 					? ` (the extension's ${input.options.mode} model)`
 					: "") +
-			`, approvals ${approvals}`,
+			`, approvals ${approvals}` +
+			(hubSandbox.enabled
+				? `, sandboxed (writes: its folder${hubSandbox.extraFolders.length ? `, ${hubSandbox.extraFolders.join(", ")}` : ""}, temp)`
+				: ", not sandboxed"),
 	);
 
 	return {
@@ -214,6 +224,17 @@ export async function buildConnectorStartRequest(input: {
 		enableTeams: teammatesRequested({}),
 		autoApproveTools: approvals === "auto",
 		toolPolicies: connectorToolPolicies(approvals),
+		...(hubSandbox.enabled
+			? {
+					sandbox: {
+						confine: true,
+						...(hubSandbox.extraFolders.length
+							? { extraRoots: hubSandbox.extraFolders }
+							: {}),
+						...(sandboxBinaries ? { binariesDir: sandboxBinaries } : {}),
+					},
+				}
+			: {}),
 		...(baseUrl ? { baseUrl } : {}),
 		...(choice?.providerSettingsOverlay
 			? { providerSettingsOverlay: choice.providerSettingsOverlay }

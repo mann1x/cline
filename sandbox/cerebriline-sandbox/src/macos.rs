@@ -100,7 +100,7 @@ pub fn run_direct(cfg: &Config) -> i32 {
         return 64;
     }
     // Escape-critical: a profile that cannot be built runs nothing.
-    let profile = match confine_profile(&cfg.ws_root) {
+    let profile = match confine_profile(&cfg.ws_root, &cfg.extra_roots) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("cerebriline-sandbox: cannot build the confinement profile: {e}");
@@ -165,7 +165,7 @@ fn run_in_clone(cfg: &Config, ws_root: &Path, clone_dir: &Path) -> i32 {
     let program = rewrite_one(program, ws_root, clone_dir);
     let mut command = if crate::confine_requested() {
         // Escape-critical: a profile that cannot be built runs nothing.
-        let profile = match confine_profile(clone_dir) {
+        let profile = match confine_profile(clone_dir, &[]) {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("cerebriline-sandbox: cannot build the confinement profile: {e}");
@@ -211,7 +211,7 @@ const WRITABLE_ROOTS: [&str; 4] = [
 /// writing, and writing is allowed again in the clone and the temp folders.
 /// The last rule that matches wins. A child inherits the profile and cannot
 /// drop it.
-fn confine_profile(clone_dir: &Path) -> io::Result<String> {
+fn confine_profile(clone_dir: &Path, extra: &[PathBuf]) -> io::Result<String> {
     // The profile matches resolved paths: a clone under a linked folder would
     // not match its own name.
     let clone = fs::canonicalize(clone_dir)?;
@@ -223,6 +223,16 @@ fn confine_profile(clone_dir: &Path) -> io::Result<String> {
     ));
     for root in WRITABLE_ROOTS {
         profile.push_str(&format!("\n  (subpath {})", sbpl_string(root)));
+    }
+    // A hub session's extra folders; one that does not exist yet is skipped
+    // (it cannot be resolved, and nothing can be written under it anyway).
+    for root in extra {
+        if let Ok(resolved) = fs::canonicalize(root) {
+            profile.push_str(&format!(
+                "\n  (subpath {})",
+                sbpl_string(&resolved.to_string_lossy())
+            ));
+        }
     }
     profile.push_str(")\n");
     Ok(profile)

@@ -463,3 +463,57 @@ fn w1_direct_writes_the_workspace_in_place_and_nothing_else() {
 
     fs::remove_dir_all(&base).ok();
 }
+
+/// A hub session's extra folders (`CEREBRILINE_WS_EXTRA`): labelled and
+/// writable like the workspace; `--unlabel` gives a folder its label back, and
+/// after it the confined command cannot write there.
+#[test]
+fn w1_direct_writes_the_extra_folders_and_unlabel_takes_them_back() {
+    let base = unique_dir("extra");
+    let ws = base.join("ws");
+    let tmp = base.join("tmp");
+    let extra = base.join("extra");
+    let outside = base.join("outside");
+    for dir in [&ws, &extra, &outside] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let script = "(echo E> %EXTRA%\\made.txt) 2>nul && echo extra-write-ok || echo extra-denied \
+         & (echo O> %OUTSIDE%\\escaped.txt) 2>nul && echo OUTSIDE-WRITTEN || echo outside-denied";
+    let run = |with_extra: bool| {
+        let mut cmd = Command::new(BIN);
+        cmd.arg("unused-hook")
+            .arg(base.join("direct.log"))
+            .args(["cmd", "/c", script])
+            .current_dir(&ws)
+            .env("CEREBRILINE_WS_ROOT", &ws)
+            .env("CEREBRILINE_SANDBOX_DIRECT", "1")
+            .env("CEREBRILINE_SANDBOX_TMP", &tmp)
+            .env_remove("CEREBRILINE_OVERLAY_ROOT")
+            .env("EXTRA", &extra)
+            .env("OUTSIDE", &outside)
+            .env("TMP", &tmp)
+            .env("TEMP", &tmp);
+        if with_extra {
+            cmd.env("CEREBRILINE_WS_EXTRA", &extra);
+        } else {
+            cmd.env_remove("CEREBRILINE_WS_EXTRA");
+        }
+        String::from_utf8_lossy(&cmd.output().expect("failed to run").stdout).into_owned()
+    };
+    let stdout = run(true);
+    assert!(stdout.contains("extra-write-ok"), "extra folder: {stdout}");
+    assert!(stdout.contains("outside-denied"), "outside: {stdout}");
+    assert!(!outside.join("escaped.txt").exists(), "a write escaped the sandbox");
+
+    let unlabel = Command::new(BIN)
+        .arg("--unlabel")
+        .arg(&extra)
+        .output()
+        .expect("failed to run --unlabel");
+    assert!(unlabel.status.success(), "{}", String::from_utf8_lossy(&unlabel.stderr));
+    fs::remove_file(extra.join("made.txt")).ok();
+    let stdout = run(false);
+    assert!(stdout.contains("extra-denied"), "after --unlabel: {stdout}");
+
+    fs::remove_dir_all(&base).ok();
+}

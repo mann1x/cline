@@ -186,7 +186,9 @@ pub fn run_direct(cfg: &Config) -> i32 {
     }
     let cwd = std::env::current_dir().ok();
     // Escape-critical: asked to confine and unable to, nothing is run.
-    if let Err(e) = confine::apply(&[cfg.ws_root.as_path()]) {
+    let mut writable: Vec<&Path> = vec![cfg.ws_root.as_path()];
+    writable.extend(cfg.extra_roots.iter().map(PathBuf::as_path));
+    if let Err(e) = confine::apply(&writable) {
         eprintln!("cerebriline-sandbox: confining the command failed: {e}");
         return 71;
     }

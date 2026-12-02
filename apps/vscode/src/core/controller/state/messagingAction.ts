@@ -1,14 +1,18 @@
 import { spawn } from "node:child_process"
+import path from "node:path"
 import { buildConnectorConnectArgs, CONNECTOR_PLATFORMS, type ConnectorChannelsResponse } from "@cline/shared"
 import {
 	connectorSecretKey,
 	ensureHubWorkspace,
 	readConnectorSecret,
+	readHubSandbox,
 	resolveClineDataDir,
 	resolveHubWorkspace,
+	writeHubSandbox,
 	writeHubWorkspace,
 } from "@cline/shared/storage"
 import { String as ProtoString, type StringRequest } from "@shared/proto/cline/common"
+import { HostProvider } from "@/hosts/host-provider"
 import { ExtensionRegistryInfo } from "@/registry"
 import { provisionMessagingCli, systemTarExtract } from "@/services/messaging/messaging-cli"
 import {
@@ -34,6 +38,9 @@ import type { Controller } from ".."
  *   stops the bot now and leaves whether it starts with the hub alone.
  * - `{op:"hub-folder", folder}`: the folder hub sessions work in (empty:
  *   back to ~/Cerebriline).
+ * - `{op:"hub-sandbox", enabled?, extraFolders?}`: whether hub sessions are
+ *   confined, and the folders they may write besides their own. A folder
+ *   taken off the list gives its Windows Low label back.
  * - `{op:"autostart", channel, instanceId, enabled}`: whether the saved bot
  *   starts with the hub (the card's "Start with the hub").
  * - `{op:"service", verb}`: `install`, `install-auto`, `uninstall`, `start`,
@@ -65,6 +72,27 @@ interface MessagingStatus {
 	platform?: NodeJS.Platform
 	/** The folder hub sessions work in: every bot's, unless a chat moved. */
 	hubFolder?: string
+	/** Whether hub sessions are confined, and their extra writable folders. */
+	hubSandbox?: { enabled: boolean; extraFolders: string[] }
+}
+
+/**
+ * Windows: takes the Low label off folders a hub session may no longer write
+ * (the launcher labelled them so a confined command could). Elsewhere there
+ * is nothing to undo.
+ */
+async function unlabelFolders(folders: string[]): Promise<string | undefined> {
+	if (process.platform !== "win32" || folders.length === 0 || !HostProvider.isInitialized()) return undefined
+	const launcher = path.join(HostProvider.get().extensionFsPath, "assets", "sandbox", "cerebriline-sandbox.exe")
+	return new Promise((resolve) => {
+		const child = spawn(launcher, ["--unlabel", ...folders], { windowsHide: true })
+		let errors = ""
+		child.stderr.on("data", (chunk) => {
+			errors += String(chunk)
+		})
+		child.on("error", (error) => resolve(error.message))
+		child.on("close", (code) => resolve(code === 0 ? undefined : errors.trim() || `exit ${code}`))
+	})
 }
 
 async function getCli(download: boolean): Promise<{ executable?: string; error?: string }> {
@@ -98,6 +126,7 @@ async function status(cli: string | undefined, hub: HubEndpoint | undefined): Pr
 	}
 	out.platform = process.platform
 	out.hubFolder = resolveHubWorkspace()
+	out.hubSandbox = readHubSandbox()
 	if (cli && SERVICE_PLATFORMS.has(process.platform)) {
 		const service = await runMessagingCli(cli, ["hub", "service", "status", "--json"])
 		try {
@@ -215,6 +244,25 @@ export async function messagingAction(_controller: Controller, request: StringRe
 		const hub = await ensureMessagingHub(cli.executable)
 		if (op === "enable") {
 			return answer({ ok: true, ...(await status(cli.executable, hub)) })
+		}
+		if (op === "hub-sandbox") {
+			const { settings, removed } = writeHubSandbox({
+				...(typeof action.enabled === "boolean" ? { enabled: action.enabled } : {}),
+				...(Array.isArray(action.extraFolders)
+					? { extraFolders: action.extraFolders.filter((f: unknown): f is string => typeof f === "string") }
+					: {}),
+			})
+			const unlabelError = await unlabelFolders(removed)
+			return answer({
+				ok: true,
+				message:
+					(settings.enabled
+						? "Hub sessions are sandboxed: they write only their folder, the extra folders and temp."
+						: "Hub sessions are not sandboxed: they write wherever the account can.") +
+					" New conversations follow it; a running one keeps what it started with." +
+					(unlabelError ? ` Some folders kept their write label: ${unlabelError}` : ""),
+				...(await status(cli.executable, hub)),
+			})
 		}
 		if (op === "hub-folder") {
 			const folder = writeHubWorkspace(typeof action.folder === "string" ? action.folder : "")
