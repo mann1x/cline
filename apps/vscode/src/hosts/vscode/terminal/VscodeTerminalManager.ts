@@ -226,7 +226,9 @@ export class VscodeTerminalManager {
 		Logger.log(`[TerminalManager] Terminal ${vscodeTerminalInfo.id} busy state before: ${vscodeTerminalInfo.busy}`)
 
 		try {
-			vscodeTerminalInfo.terminal.show()
+			// Shown without taking focus: a command the model runs must not pull
+			// the keyboard away from someone typing their next message.
+			vscodeTerminalInfo.terminal.show(true)
 		} catch (error) {
 			vscodeTerminalInfo.busy = false
 			throw error
@@ -430,7 +432,7 @@ export class VscodeTerminalManager {
 					})
 					// Showing the reused terminal gives VS Code a chance to initialize shell integration.
 					// runCommand() below waits up to shellIntegrationTimeout for executeCommand before falling back.
-					availableTerminal.terminal.show()
+					availableTerminal.terminal.show(true)
 
 					let cwdChangeResult: CwdChangeResult | undefined
 					try {
