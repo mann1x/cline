@@ -503,14 +503,21 @@ fn w1_direct_writes_the_extra_folders_and_unlabel_takes_them_back() {
     let stdout = run(true);
     assert!(stdout.contains("extra-write-ok"), "extra folder: {stdout}");
     assert!(stdout.contains("outside-denied"), "outside: {stdout}");
-    assert!(!outside.join("escaped.txt").exists(), "a write escaped the sandbox");
+    assert!(
+        !outside.join("escaped.txt").exists(),
+        "a write escaped the sandbox"
+    );
 
     let unlabel = Command::new(BIN)
         .arg("--unlabel")
         .arg(&extra)
         .output()
         .expect("failed to run --unlabel");
-    assert!(unlabel.status.success(), "{}", String::from_utf8_lossy(&unlabel.stderr));
+    assert!(
+        unlabel.status.success(),
+        "{}",
+        String::from_utf8_lossy(&unlabel.stderr)
+    );
     fs::remove_file(extra.join("made.txt")).ok();
     let stdout = run(false);
     assert!(stdout.contains("extra-denied"), "after --unlabel: {stdout}");

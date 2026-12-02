@@ -244,7 +244,10 @@ fn check_direct_extra(backend: &str) {
         .arg(script)
         .current_dir(&ws)
         .env("CEREBRILINE_WS_ROOT", &ws)
-        .env("CEREBRILINE_WS_EXTRA", std::env::join_paths([&extra]).unwrap())
+        .env(
+            "CEREBRILINE_WS_EXTRA",
+            std::env::join_paths([&extra]).unwrap(),
+        )
         .env("CEREBRILINE_SANDBOX_DIRECT", "1")
         .env_remove("CEREBRILINE_OVERLAY_ROOT")
         .env_remove("CEREBRILINE_SANDBOX_CONFINE")
@@ -260,11 +263,27 @@ fn check_direct_extra(backend: &str) {
         fs::remove_dir_all(&base).ok();
         return;
     }
-    assert_eq!(out.status.code(), Some(7), "stdout: {stdout}\nstderr: {stderr}");
-    assert!(stdout.contains("extra-write-ok"), "the extra folder must be writable: {stdout}{stderr}");
-    assert!(stdout.contains("outside-denied"), "a write outside must be refused: {stdout}");
-    assert_eq!(fs::read_to_string(extra.join("made.txt")).ok().as_deref(), Some("E\n"));
-    assert!(!outside.join("escaped.txt").exists(), "a write escaped the sandbox");
+    assert_eq!(
+        out.status.code(),
+        Some(7),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(
+        stdout.contains("extra-write-ok"),
+        "the extra folder must be writable: {stdout}{stderr}"
+    );
+    assert!(
+        stdout.contains("outside-denied"),
+        "a write outside must be refused: {stdout}"
+    );
+    assert_eq!(
+        fs::read_to_string(extra.join("made.txt")).ok().as_deref(),
+        Some("E\n")
+    );
+    assert!(
+        !outside.join("escaped.txt").exists(),
+        "a write escaped the sandbox"
+    );
     fs::remove_dir_all(&base).ok();
 }
 

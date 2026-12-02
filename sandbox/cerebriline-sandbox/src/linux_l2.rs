@@ -216,7 +216,11 @@ pub fn run(cfg: &Config) -> i32 {
 
     let mut l2 = L2 {
         ws_root,
-        extra_roots: if direct { cfg.extra_roots.clone() } else { Vec::new() },
+        extra_roots: if direct {
+            cfg.extra_roots.clone()
+        } else {
+            Vec::new()
+        },
         overlay_root,
         confine: direct || crate::confine_requested(),
         direct,

@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { normalizeProviderId } from "@cline/llms";
 import type {
 	ChatRunTurnRequest,
@@ -5,6 +7,7 @@ import type {
 	ChatTurnResult,
 	ITelemetryService,
 } from "@cline/shared";
+import { readHubSandbox } from "@cline/shared/storage";
 import type {
 	HubScheduleRuntimeHandlers,
 	HubScheduleServiceOptions,
@@ -69,12 +72,43 @@ export interface CreateLocalHubScheduleRuntimeHandlersOptions
 	 */
 	fetch?: typeof fetch;
 	telemetry?: ITelemetryService;
+	/**
+	 * The command launcher's folder for sandboxed scheduled runs. Defaults to
+	 * `assets/sandbox` beside the running executable (the CLI's layout).
+	 */
+	sandboxBinariesDir?: string;
+}
+
+function defaultSandboxBinariesDir(): string | undefined {
+	const execDir = dirname(process.execPath);
+	return [
+		join(execDir, "assets", "sandbox"),
+		join(execDir, "..", "assets", "sandbox"),
+	].find((candidate) => existsSync(candidate));
+}
+
+/**
+ * The hub's sandbox (hub/settings.json) as session config: a scheduled run is
+ * a hub session like a bot's conversation, and is confined the same way.
+ */
+function hubSandboxConfig(binariesDir: string | undefined) {
+	const sandbox = readHubSandbox();
+	if (!sandbox.enabled) return {};
+	return {
+		leadSandboxConfine: true,
+		...(sandbox.extraFolders.length
+			? { leadSandboxExtraRoots: sandbox.extraFolders }
+			: {}),
+		...(binariesDir ? { sandboxBinariesDir: binariesDir } : {}),
+	};
 }
 
 export function createLocalHubScheduleRuntimeHandlers(
 	options: CreateLocalHubScheduleRuntimeHandlersOptions = {},
 ): HubScheduleRuntimeHandlers {
 	const submitScheduledRun: VerifySubmitExecutor = async (summary) => summary;
+	const sandboxBinariesDir =
+		options.sandboxBinariesDir ?? defaultSandboxBinariesDir();
 	const sessionHost = new LocalRuntimeHost({
 		sessionService: new CoreSessionService(new SqliteSessionStore()),
 		capabilities: {
@@ -122,6 +156,7 @@ export function createLocalHubScheduleRuntimeHandlers(
 					agentPluginPaths: request.agentPluginPaths,
 					missionLogIntervalSteps: request.missionStepInterval,
 					missionLogIntervalMs: request.missionTimeIntervalMs,
+					...hubSandboxConfig(sandboxBinariesDir),
 				},
 				toolPolicies: request.toolPolicies ?? {
 					"*": {

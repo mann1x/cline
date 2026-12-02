@@ -90,7 +90,10 @@ pub struct Config {
     /// Direct mode: more folders the command may write besides the workspace
     /// and temp (`CEREBRILINE_WS_EXTRA`, a path list: `;` on Windows, `:`
     /// elsewhere). A hub session's extra folders.
-    #[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(windows, target_os = "linux", target_os = "macos")),
+        allow(dead_code)
+    )]
     pub extra_roots: Vec<PathBuf>,
     /// The agent's private overlay directory; the hand-back is read from here.
     /// Empty in direct mode, which has none.
