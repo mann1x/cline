@@ -22,6 +22,7 @@ import {
 	pairProofB,
 	peerForToken,
 	readHubPeers,
+	removeHubPeer,
 	upsertHubPeer,
 } from "./pairing";
 
@@ -170,6 +171,13 @@ export async function startMeshServer(
 					tokenHash: hashPeerToken(token),
 					addedAt: new Date().toISOString(),
 				};
+				// The same hub pairing again (with the code shown here): replace the
+				// inbound-only record kept under its name.
+				for (const stale of readHubPeers(options.dir)) {
+					if (stale.id !== peer.id && !stale.address && stale.name === name) {
+						removeHubPeer(options.dir, stale.id);
+					}
+				}
 				upsertHubPeer(options.dir, peer);
 				options.onPaired(peer);
 				log("mesh.pair.accepted", { peer: name, id: fpJoining.slice(0, 16) });

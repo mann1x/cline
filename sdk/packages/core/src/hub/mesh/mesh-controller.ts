@@ -191,6 +191,18 @@ export class HubMesh {
 			identity: this.identity(),
 			name: this.settings().name,
 		});
+		// Pairing again with the hub at that address replaces what was kept
+		// for it (it may have a new key since).
+		const port = paired.peer.port ?? DEFAULT_HUB_MESH_PORT;
+		for (const stale of readHubPeers(this.dir)) {
+			if (
+				stale.id !== paired.peer.id &&
+				stale.address === paired.peer.address &&
+				(stale.port ?? DEFAULT_HUB_MESH_PORT) === port
+			) {
+				this.remove(stale.id);
+			}
+		}
 		writeConnectorSecret(
 			MESH_VAULT_CHANNEL,
 			`peer:${paired.peer.id}`,

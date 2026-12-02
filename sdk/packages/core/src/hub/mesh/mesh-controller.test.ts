@@ -73,4 +73,63 @@ describe("the hub's mesh controller", () => {
 			await b.close();
 		}
 	});
+
+	it("pairing again with a hub that has a new key replaces the old record on both sides", async () => {
+		const dirB = join(root, "rb");
+		const settingsB = { enabled: true, port: 0, name: "solidpc" };
+		let b = new HubMesh({
+			pathname: "/hub",
+			accept: (_r, socket) => socket.destroy(),
+			dir: dirB,
+			settings: () => settingsB,
+		});
+		const a = new HubMesh({
+			pathname: "/hub",
+			accept: (_r, socket) => socket.destroy(),
+			dir: join(root, "ra"),
+			settings: () => ({ enabled: false, port: 0, name: "pandorum" }),
+		});
+		try {
+			await b.apply();
+			const port = b.status().port;
+			const first = await a.pair({
+				host: "127.0.0.1",
+				port,
+				code: b.pairCode().pairCode?.code ?? "",
+			});
+			const oldId = first.peers[0]?.id ?? "";
+
+			// The other hub starts over with a new key, at the same address.
+			await b.close();
+			rmSync(join(dirB, "hub-key.pem"));
+			rmSync(join(dirB, "hub-cert.pem"));
+			settingsB.port = port;
+			b = new HubMesh({
+				pathname: "/hub",
+				accept: (_r, socket) => socket.destroy(),
+				dir: dirB,
+				settings: () => settingsB,
+			});
+			await b.apply();
+			const second = await a.pair({
+				host: "127.0.0.1",
+				port,
+				code: b.pairCode().pairCode?.code ?? "",
+			});
+			expect(second.peers).toHaveLength(1);
+			expect(second.peers[0]?.id).not.toBe(oldId);
+			expect(a.reachable(oldId)).toBeUndefined();
+			// And again with the same key: still one each side.
+			const third = await a.pair({
+				host: "127.0.0.1",
+				port,
+				code: b.pairCode().pairCode?.code ?? "",
+			});
+			expect(third.peers).toHaveLength(1);
+			expect(b.status().peers).toHaveLength(1);
+		} finally {
+			await a.close();
+			await b.close();
+		}
+	});
 });
