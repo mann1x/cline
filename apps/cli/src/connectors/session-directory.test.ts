@@ -107,4 +107,16 @@ describe("/use", () => {
 		);
 		expect(describeBinding(rows[1]!)).toMatch(/has finished/);
 	});
+
+	it("names the other hub a conversation is on, and that a finished one goes on there", () => {
+		const onPeer = {
+			...rows[1]!,
+			cwd: "/srv/work",
+			host: "on solidpc-test",
+			hubPeer: { id: "abc", name: "solidpc-test" },
+		};
+		expect(describeBinding(onPeer)).toBe(
+			`Now in "${describeBinding(rows[1]!).match(/"([^"]+)"/)?.[1]}" on solidpc-test (/srv/work). It has finished, so your next message continues it there, with its history and its own model.`,
+		);
+	});
 });

@@ -169,6 +169,14 @@ export function pickListedSession(
 export function describeBinding(session: ListedSession): string {
 	const folder = text(session.cwd) ?? text(session.workspaceRoot);
 	const finished = FINISHED.has(session.status?.toLowerCase() ?? "");
+	if (session.hubPeer && !session.hostClientId) {
+		return [
+			`Now in "${sessionTitle(session)}" on ${session.hubPeer.name}${folder ? ` (${folder})` : ""}.`,
+			finished
+				? "It has finished, so your next message continues it there, with its history and its own model."
+				: "Your messages go there.",
+		].join(" ");
+	}
 	if (session.host) {
 		return `Now in "${sessionTitle(session)}", open in ${session.host}. Your messages go there, as if typed in its chat, and what is typed at the desk shows here.`;
 	}
