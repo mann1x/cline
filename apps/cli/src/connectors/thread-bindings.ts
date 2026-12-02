@@ -28,6 +28,9 @@ export type ConnectorThreadState = {
 	/** Set when `sessionId` lives on another (paired) hub: its id and name. */
 	hubPeer?: string;
 	hubPeerName?: string;
+	/** After `/new` on another hub: the conversation there whose settings the next one takes, and its folder. */
+	peerTemplate?: string;
+	peerCwd?: string;
 	/**
 	 * Set by the /new card: the next message starts a new conversation in
 	 * the VS Code window with this label.

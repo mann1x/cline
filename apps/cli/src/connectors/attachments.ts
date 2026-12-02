@@ -159,3 +159,37 @@ export function windowAttachments(saved: readonly SavedAttachment[]): {
 	}
 	return { images, files };
 }
+
+/** Text files up to this size travel inline to another hub. */
+export const MAX_INLINE_TEXT_BYTES = 512 * 1024;
+
+/**
+ * Attachments for another hub, carried in the request itself (no path of
+ * this machine means anything there): pictures as data URLs, text files as
+ * name and content. Binary or larger files are named in `skipped`.
+ */
+export function inlineAttachments(saved: readonly SavedAttachment[]): {
+	userImages: string[];
+	userFiles: Array<{ name: string; content: string }>;
+	skipped: string[];
+} {
+	const userImages: string[] = [];
+	const userFiles: Array<{ name: string; content: string }> = [];
+	const skipped: string[] = [];
+	for (const file of saved) {
+		const bytes = readFileSync(file.path);
+		if (file.image) {
+			userImages.push(
+				`data:${file.mimeType ?? "image/png"};base64,${bytes.toString("base64")}`,
+			);
+			continue;
+		}
+		const head = bytes.subarray(0, 8192);
+		if (bytes.length > MAX_INLINE_TEXT_BYTES || head.includes(0)) {
+			skipped.push(file.name);
+			continue;
+		}
+		userFiles.push({ name: file.name, content: bytes.toString("utf8") });
+	}
+	return { userImages, userFiles, skipped };
+}

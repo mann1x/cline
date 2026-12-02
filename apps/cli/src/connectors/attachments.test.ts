@@ -1,10 +1,12 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	attachmentMentions,
+	inlineAttachments,
 	MAX_ATTACHMENT_BYTES,
+	MAX_INLINE_TEXT_BYTES,
 	saveAttachments,
 	windowAttachments,
 } from "./attachments";
@@ -96,5 +98,42 @@ describe("chat attachments", () => {
 			`data:image/jpeg;base64,${Buffer.from("jpg").toString("base64")}`,
 		]);
 		expect(media.files).toEqual([saved[1]?.path]);
+	});
+});
+
+describe("attachments for another hub", () => {
+	it("carries pictures and text inline and names what it cannot carry", () => {
+		const dir = mkdtempSync(join(tmpdir(), "inline-"));
+		try {
+			const write = (name: string, data: Buffer | string) => {
+				const path = join(dir, name);
+				writeFileSync(path, data);
+				return path;
+			};
+			const result = inlineAttachments([
+				{
+					path: write("a.png", Buffer.from([0x89, 0x50, 0x4e, 0x47])),
+					name: "a.png",
+					image: true,
+					mimeType: "image/png",
+				},
+				{ path: write("notes.md", "# hi"), name: "notes.md", image: false },
+				{
+					path: write("blob.bin", Buffer.from([1, 0, 2])),
+					name: "blob.bin",
+					image: false,
+				},
+				{
+					path: write("big.txt", "x".repeat(MAX_INLINE_TEXT_BYTES + 1)),
+					name: "big.txt",
+					image: false,
+				},
+			]);
+			expect(result.userImages).toEqual(["data:image/png;base64,iVBORw=="]);
+			expect(result.userFiles).toEqual([{ name: "notes.md", content: "# hi" }]);
+			expect(result.skipped).toEqual(["blob.bin", "big.txt"]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

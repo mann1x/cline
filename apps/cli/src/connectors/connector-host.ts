@@ -1,5 +1,12 @@
 import { readFileSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, resolve } from "node:path";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	posix,
+	resolve,
+	win32,
+} from "node:path";
 import type {
 	ChatRunTurnRequest,
 	ChatStartSessionRequest,
@@ -28,6 +35,7 @@ import {
 	attachmentDir,
 	attachmentMentions,
 	type IncomingAttachment,
+	inlineAttachments,
 	saveAttachments,
 	windowAttachments,
 } from "./attachments";
@@ -225,6 +233,22 @@ function buildAttachments(input: {
 		return undefined;
 	}
 	return { userImages, userFiles };
+}
+
+/** A request's attachments with those carried inline for another hub. */
+function withInline(
+	built: ChatRunTurnRequest["attachments"] | undefined,
+	inline: ConnectorUserTurnInput<ConnectorThreadState>["inlineAttachments"],
+): ChatRunTurnRequest["attachments"] | undefined {
+	if (!inline || (!inline.userImages.length && !inline.userFiles.length)) {
+		return built;
+	}
+	const userImages = [...(built?.userImages ?? []), ...inline.userImages];
+	const userFiles = [...(built?.userFiles ?? []), ...inline.userFiles];
+	return {
+		...(userImages.length ? { userImages } : {}),
+		...(userFiles.length ? { userFiles } : {}),
+	};
 }
 
 async function postConnectorRuntimeReply<TState extends ConnectorThreadState>(
@@ -459,6 +483,11 @@ type ConnectorUserTurnInput<TState extends ConnectorThreadState> = {
 	baseStartRequest: ChatStartSessionRequest;
 	/** Set for a turn on another hub's conversation: how it runs there. */
 	peerStartRequest?: ChatStartSessionRequest;
+	/** Attachments carried in the request (another hub cannot read this machine's paths). */
+	inlineAttachments?: {
+		userImages: string[];
+		userFiles: Array<{ name: string; content: string }>;
+	};
 	/**
 	 * The start request for a conversation on another profile (`/profile`),
 	 * built the way the bot's own is with that profile named. Unset, `/profile`
@@ -1209,6 +1238,68 @@ export async function handleConnectorUserTurn<
 					input.bindingsPath,
 					input.baseStartRequest,
 				);
+				if (current.hubPeer && args !== NEW_CARD_START_TOKEN) {
+					// On another hub: a fresh conversation there, as the one before
+					// was set up (its model, prompt and tools). That one stays there.
+					const hubName = current.hubPeerName ?? "the other hub";
+					const template = current.peerTemplate ?? current.sessionId?.trim();
+					const peer = peerHubClient(current.hubPeer, input.clientId);
+					const row =
+						template && peer
+							? await peer.client.getSession(template).catch(() => undefined)
+							: undefined;
+					if (!row) {
+						await persistMergedThreadState(
+							input.thread,
+							input.bindingsPath,
+							{
+								...current,
+								sessionId: undefined,
+								hostedBy: undefined,
+								hubPeer: undefined,
+								hubPeerName: undefined,
+								peerTemplate: undefined,
+								peerCwd: undefined,
+							},
+							input.errorLabel,
+						);
+						return false;
+					}
+					const folderLike =
+						!!args &&
+						!/\s/.test(args) &&
+						(/[\\/]/.test(args) ||
+							/^[.~]/.test(args) ||
+							/^[A-Za-z]:/.test(args));
+					const base = row.cwd?.trim() || row.workspaceRoot?.trim() || "";
+					const folder = folderLike
+						? /^([A-Za-z]:[\\/]|\/)/.test(args)
+							? args
+							: base.includes("\\")
+								? win32.join(base, args)
+								: posix.join(base, args)
+						: undefined;
+					await persistMergedThreadState(
+						input.thread,
+						input.bindingsPath,
+						{
+							...current,
+							sessionId: undefined,
+							hostedBy: undefined,
+							peerTemplate: template,
+							peerCwd: folder ?? current.peerCwd ?? base,
+						},
+						input.errorLabel,
+					);
+					const prompt = !folderLike && args ? args : undefined;
+					await postConnectorText(
+						input.thread,
+						input.transport,
+						`Fresh conversation on ${hubName} in ${folder ?? current.peerCwd ?? base}, with the model and settings of the one before (which stays there).${prompt ? "" : " Your next message begins it."}`,
+					);
+					if (prompt) commandPrompt = prompt;
+					return true;
+				}
 				const state = await this.getState();
 				const hubFolder = state.cwd;
 				const defaults: NewChoices = current.newDefaults ?? {
@@ -1494,9 +1585,13 @@ export async function handleConnectorUserTurn<
 				if (!via) {
 					return `${peerHub?.name ?? "That hub"} is not paired any more.`;
 				}
-				const onPeer = peerHub
-					? { hubPeer: peerHub.id, hubPeerName: peerHub.name }
-					: { hubPeer: undefined, hubPeerName: undefined };
+				const onPeer = {
+					...(peerHub
+						? { hubPeer: peerHub.id, hubPeerName: peerHub.name }
+						: { hubPeer: undefined, hubPeerName: undefined }),
+					peerTemplate: undefined,
+					peerCwd: undefined,
+				};
 				if (picked.session.hostClientId) {
 					if (picked.session.status === "closed") {
 						// In a window's history: shown in that window again first.
@@ -1740,9 +1835,16 @@ export async function handleConnectorUserTurn<
 			return;
 		}
 		const sessionId = currentState.sessionId?.trim();
-		const peerBase = sessionId
-			? await peerStartRequest(peer.client, sessionId, input.baseStartRequest)
+		// After /new there: the conversation before gives the settings.
+		const reference = sessionId || currentState.peerTemplate;
+		const found = reference
+			? await peerStartRequest(peer.client, reference, input.baseStartRequest)
 			: undefined;
+		const peerCwd = !sessionId ? currentState.peerCwd : undefined;
+		const peerBase =
+			found && peerCwd
+				? { ...found, cwd: peerCwd, workspaceRoot: peerCwd }
+				: found;
 		if (!peerBase && currentState.hostedBy !== "vscode") {
 			await persistMergedThreadState(
 				input.thread,
@@ -1767,14 +1869,6 @@ export async function handleConnectorUserTurn<
 			client: peer.client,
 			...(peerBase ? { peerStartRequest: peerBase } : {}),
 		};
-		if (input.attachments?.length) {
-			await postConnectorText(
-				input.thread,
-				input.transport,
-				`Files are not passed to another hub yet: ${peer.peer.name} gets the text only.`,
-			);
-			input = { ...input, attachments: [] };
-		}
 	}
 	const toWindow = Boolean(
 		currentState.pendingWindow ||
@@ -1794,7 +1888,30 @@ export async function handleConnectorUserTurn<
 			);
 		}
 		if (saved.length > 0) {
-			if (toWindow) {
+			if (currentState.hubPeer) {
+				// Another hub: carried in the request, not as paths of this machine.
+				const inline = inlineAttachments(saved);
+				const skipped = [...inline.skipped];
+				if (toWindow) {
+					windowFiles = { images: inline.userImages, files: [] };
+					skipped.push(...inline.userFiles.map((f) => f.name));
+				} else {
+					input = {
+						...input,
+						inlineAttachments: {
+							userImages: inline.userImages,
+							userFiles: inline.userFiles,
+						},
+					};
+				}
+				if (skipped.length > 0) {
+					await postConnectorText(
+						input.thread,
+						input.transport,
+						`Not passed to ${currentState.hubPeerName ?? "the other hub"}: ${skipped.join(", ")} (${toWindow ? "a window there gets pictures only" : "binary, or over 512 KB"}).`,
+					);
+				}
+			} else if (toWindow) {
 				windowFiles = windowAttachments(saved);
 			} else {
 				runtimeInput = `${runtimeInput}\n\n${attachmentMentions(saved)}`;
@@ -1856,7 +1973,10 @@ export async function handleConnectorUserTurn<
 				{
 					config: startRequest,
 					prompt,
-					attachments: buildAttachments({ userImages, userFiles }),
+					attachments: withInline(
+						buildAttachments({ userImages, userFiles }),
+						input.inlineAttachments,
+					),
 					delivery: "steer",
 				},
 				{ timeoutMs: null },
@@ -1943,7 +2063,10 @@ async function runConnectorRuntimeTurnWithRecovery<
 	const request: ChatRunTurnRequest = {
 		config: startRequest,
 		prompt,
-		attachments: buildAttachments({ userImages, userFiles }),
+		attachments: withInline(
+			buildAttachments({ userImages, userFiles }),
+			input.inlineAttachments,
+		),
 	};
 	if (params.staleSessionId) {
 		await forgetStaleThreadSession({
