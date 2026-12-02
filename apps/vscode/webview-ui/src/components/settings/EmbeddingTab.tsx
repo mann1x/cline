@@ -1,8 +1,9 @@
 import { UpdateSettingsRequest } from "@shared/proto/cline/state"
 import { parseRetrievalEndpoints, type RetrievalEndpoints } from "@shared/retrieval-endpoints"
 import type { RetrievalEmbeddingModels, RetrievalEndpointCheck } from "@shared/retrieval-status"
-import { VSCodeButton, VSCodeDropdown, VSCodeOption } from "@vscode/webview-ui-toolkit/react"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { VSCodeButton } from "@vscode/webview-ui-toolkit/react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { FilterableNameSelect } from "@/components/common/FilterableNameSelect"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { StateServiceClient } from "@/services/grpc-client"
 import { DebouncedTextField } from "./common/DebouncedTextField"
@@ -45,10 +46,17 @@ const EmbeddingTab = () => {
 	const [checking, setChecking] = useState<"embedding" | "reranking">()
 	const run = retrieval.run
 
-	/** Ask the endpoint the tab now points at for its embedding models. */
+	/**
+	 * Ask the endpoint the tab now points at for its embedding models. Only
+	 * the newest question's answer is kept: typing an address saves each
+	 * step, and the half-typed one's failure (`http://192.168.178.25:2`,
+	 * pandorum 2026-12-02) came back last and replaced the real list.
+	 */
+	const asked = useRef(0)
 	const refreshModels = useCallback(async () => {
+		const ticket = ++asked.current
 		const result = await run({ action: "embeddingModels" })
-		setModels(result?.models)
+		if (ticket === asked.current) setModels(result?.models)
 	}, [run])
 
 	const save = useCallback(
@@ -142,28 +150,23 @@ const EmbeddingTab = () => {
 					<label className="font-medium text-sm block mb-1" htmlFor="embedding-model">
 						Embedding model
 					</label>
-					<VSCodeDropdown
-						className="w-full"
+					<FilterableNameSelect
+						fixed={[
+							...(stored.embedding.model && !models.models.includes(stored.embedding.model)
+								? [{ value: stored.embedding.model, label: `${stored.embedding.model} (not on this server)` }]
+								: []),
+							{ value: TYPE_A_NAME, label: "Type a name…" },
+						]}
 						id="embedding-model"
-						onChange={(event: any) => {
-							const value = String(event.target.value ?? "")
+						names={models.models}
+						noMatch={(query) => `No model on this server matches “${query}”.`}
+						onChange={(value) => {
 							if (value === TYPE_A_NAME) setTyping(true)
-							else saveEmbedding({ model: value })
+							else if (value !== stored.embedding.model) saveEmbedding({ model: value })
 						}}
-						value={stored.embedding.model}>
-						<VSCodeOption value="">Choose a model</VSCodeOption>
-						{stored.embedding.model && !models.models.includes(stored.embedding.model) ? (
-							<VSCodeOption value={stored.embedding.model}>
-								{stored.embedding.model} (not on this server)
-							</VSCodeOption>
-						) : null}
-						{models.models.map((name) => (
-							<VSCodeOption key={name} value={name}>
-								{name}
-							</VSCodeOption>
-						))}
-						<VSCodeOption value={TYPE_A_NAME}>Type a name…</VSCodeOption>
-					</VSCodeDropdown>
+						placeholder="Choose a model, or type to search"
+						value={stored.embedding.model}
+					/>
 					<p className="text-xs mt-1 text-(--vscode-descriptionForeground)">
 						{models.filtered
 							? `The ${models.models.length} embedding model${models.models.length === 1 ? "" : "s"} on ${models.baseUrl}.`

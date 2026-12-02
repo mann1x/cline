@@ -63,6 +63,34 @@ const pausedByUser = new Set<"library" | "memory">()
 /** When an automatic run last failed: the next waits a while (an endpoint down). */
 const autoFailedAt: { library?: number; memory?: number } = {}
 const AUTO_RETRY_AFTER_MS = 10 * 60_000
+/** Runs stopped because the embedding model or endpoint changed under them. */
+const stoppedForChange = new Set<AbortController>()
+
+/**
+ * A run on a model or endpoint the settings no longer name is stopped: it
+ * would go on filling the old model's vectors from the old server, under the
+ * panel's new name (pandorum, 2026-12-02: the endpoint moved to xOllama and
+ * the Library kept embedding on solidPC). The next tick starts one on the new
+ * settings, which probes the model first, so a known model under a new name
+ * carries on with its vectors.
+ */
+function stopRunsOnOldSettings(): boolean {
+	const now = readEmbeddingEndpoint()
+	let stopped = false
+	for (const target of ["library", "memory"] as const) {
+		const job = embedJobs[target]
+		const stop = embedStops[target]
+		if (!job?.running || !stop || job.model === undefined) continue
+		if (now && job.model === now.model && job.baseUrl === now.baseUrl) continue
+		stoppedForChange.add(stop)
+		stop.abort(new Error("The embedding settings changed"))
+		Logger.log(
+			`[Library] ${target === "library" ? "Library" : "Memory"} embedding stopped: the embedding model or endpoint changed (was ${job.model} at ${job.baseUrl})`,
+		)
+		stopped = true
+	}
+	return stopped
+}
 
 /**
  * Give vectors to everything in a store that has none for the embedding
@@ -81,7 +109,15 @@ function startEmbedding(target: "library" | "memory", options: { auto?: boolean 
 	if (!options.auto) pausedByUser.delete(target)
 	const stop = new AbortController()
 	embedStops[target] = stop
-	const job: RetrievalEmbedJob = { target, running: true, done: 0, total: 0, ...(options.auto ? { auto: true } : {}) }
+	const job: RetrievalEmbedJob = {
+		target,
+		running: true,
+		done: 0,
+		total: 0,
+		model: embedding.model,
+		baseUrl: embedding.baseUrl,
+		...(options.auto ? { auto: true } : {}),
+	}
 	embedJobs[target] = job
 	const librarySettings = readLibrarySettings()
 	const pacer =
@@ -140,6 +176,11 @@ function startEmbedding(target: "library" | "memory", options: { auto?: boolean 
 					: `Embedded ${result.documents} ${what}${result.documents === 1 ? "" : "s"} with ${embedding.model}.`
 		})
 		.catch((error) => {
+			if (stop.signal.aborted && stoppedForChange.has(stop)) {
+				stoppedForChange.delete(stop)
+				job.result = `Stopped after ${job.done} ${what}${job.done === 1 ? "" : "s"}: the embedding model or endpoint changed. What was embedded is kept; a run on the new settings follows.`
+				return
+			}
 			if (stop.signal.aborted) {
 				Logger.log(`[Library] Embedding paused after ${job.done} ${what}${job.done === 1 ? "" : "s"}`)
 				job.paused = true
@@ -166,6 +207,8 @@ function startEmbedding(target: "library" | "memory", options: { auto?: boolean 
  * panel, not with the setting off, and not again for a while after a failure.
  */
 export function autoIndexTick(now: number = Date.now()): boolean {
+	// Before anything else: a run on settings that changed goes, auto or not.
+	if (stopRunsOnOldSettings()) return false
 	const settings = readLibrarySettings()
 	if (!settings.enabled || !settings.autoIndex) return false
 	if (embedJobs.library?.running || pausedByUser.has("library")) return false

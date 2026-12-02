@@ -127,7 +127,7 @@ const RetrievalEngineStatus = ({ retrieval, kind, autoIndex, priority }: Retriev
 			) : null}
 			{job?.running ? (
 				<div>
-					Embedding with {embeddingModel}
+					Embedding with {job.model ?? embeddingModel}
 					{job.auto ? " (automatic)" : ""}: {job.total > 0 ? `${job.done} of ${job.total} ${things}s` : "starting"}
 					{job.passages ? `, the next one ${job.passages.done} of ${job.passages.total} passages` : ""}…
 					{job.pace ? <div className="text-(--vscode-descriptionForeground)">{job.pace}</div> : null}

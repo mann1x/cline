@@ -17,9 +17,19 @@ export interface FilterableNameSelectProps {
 	fixed?: ReadonlyArray<{ value: string; label: string }>
 	onChange: (value: string) => void
 	placeholder?: string
+	/** What the list says when nothing matches the filter; profiles by default. */
+	noMatch?: (query: string) => string
 }
 
-export const FilterableNameSelect = ({ id, value, names, fixed = [], onChange, placeholder }: FilterableNameSelectProps) => {
+export const FilterableNameSelect = ({
+	id,
+	value,
+	names,
+	fixed = [],
+	onChange,
+	placeholder,
+	noMatch = (query) => `No profile matches “${query}”.`,
+}: FilterableNameSelectProps) => {
 	const [open, setOpen] = useState(false)
 	const [query, setQuery] = useState("")
 	const [highlight, setHighlight] = useState(0)
@@ -128,9 +138,7 @@ export const FilterableNameSelect = ({ id, value, names, fixed = [], onChange, p
 						</li>
 					))}
 					{options.length === fixed.length && query.trim() && (
-						<li className="px-2 py-1 text-[var(--vscode-descriptionForeground)]">
-							No profile matches “{query.trim()}”.
-						</li>
+						<li className="px-2 py-1 text-[var(--vscode-descriptionForeground)]">{noMatch(query.trim())}</li>
 					)}
 				</ul>
 			)}

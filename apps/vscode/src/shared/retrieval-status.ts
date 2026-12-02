@@ -87,6 +87,9 @@ export interface RetrievalEmbedJob {
 	pace?: string
 	/** Started by itself (Automatic indexing), not from the button. */
 	auto?: boolean
+	/** The model and endpoint the run embeds with (the settings may have moved on). */
+	model?: string
+	baseUrl?: string
 	/** How the last run ended, when it has. */
 	result?: string
 	error?: string

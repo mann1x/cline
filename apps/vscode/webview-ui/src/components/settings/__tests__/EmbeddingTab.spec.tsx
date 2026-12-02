@@ -107,14 +107,17 @@ describe("the Embedding tab", () => {
 		host.models = { kind: "ollama", filtered: true, models: ["bge-m3", "snowflake-arctic-embed2"], baseUrl: "http://o:11434" }
 		const { container } = render(<EmbeddingTab />)
 		expect(await screen.findByText("The 2 embedding models on http://o:11434.")).toBeTruthy()
-		// Also named in the hint under the field, so there is more than one.
-		expect(screen.getAllByText("snowflake-arctic-embed2").length).toBeGreaterThan(1)
-		expect(screen.getAllByText("Type a name…").length).toBeGreaterThan(0)
-		// Assigned rather than passed as `target`: the custom element is not
-		// upgraded under jsdom, so it has no `value` setter for fireEvent to find.
-		const dropdown = container.querySelector("#embedding-model") as HTMLElement & { value: string }
-		dropdown.value = "bge-m3"
-		fireEvent.change(dropdown)
+		// A searchable list: opened, filtered by what is typed, then picked.
+		const input = container.querySelector("#embedding-model") as HTMLInputElement
+		fireEvent.focus(input)
+		const options = () => screen.getAllByRole("option").map((option) => option.textContent)
+		expect(options()).toEqual(["Type a name…", "bge-m3", "snowflake-arctic-embed2"])
+		fireEvent.change(input, { target: { value: "bge" } })
+		expect(options()).toEqual(["Type a name…", "bge-m3"])
+		fireEvent.change(input, { target: { value: "nomic" } })
+		expect(screen.getByText("No model on this server matches “nomic”.")).toBeTruthy()
+		fireEvent.change(input, { target: { value: "bge" } })
+		fireEvent.mouseDown(screen.getByRole("option", { name: "bge-m3" }))
 		await waitFor(() => expect(updateSettings).toHaveBeenCalled())
 		expect(lastSaved().embedding.model).toBe("bge-m3")
 	})
@@ -122,8 +125,13 @@ describe("the Embedding tab", () => {
 	it("keeps a stored model that the server does not have, marked as such", async () => {
 		state.retrievalEndpoints = JSON.stringify({ embedding: { baseUrl: "http://o", model: "gone-embed" } })
 		host.models = { kind: "ollama", filtered: true, models: ["bge-m3"], baseUrl: "http://o" }
-		render(<EmbeddingTab />)
-		expect(await screen.findByText("gone-embed (not on this server)")).toBeTruthy()
+		const { container } = render(<EmbeddingTab />)
+		await screen.findByText("The 1 embedding model on http://o.")
+		// Closed, the field shows it with its mark; open, it heads the list.
+		const input = container.querySelector("#embedding-model") as HTMLInputElement
+		expect(input.value).toBe("gone-embed (not on this server)")
+		fireEvent.focus(input)
+		expect(screen.getByText("gone-embed (not on this server)")).toBeTruthy()
 	})
 
 	it("says a server lists every model when it cannot tell which embed", async () => {
