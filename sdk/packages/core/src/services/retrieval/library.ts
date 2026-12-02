@@ -96,6 +96,16 @@ export interface EmbedPendingOptions {
 	onInstallProgress?: (progress: LanceDbInstallProgress) => void;
 	onProgress?: (progress: EmbedProgress) => void;
 	/**
+	 * Inside a document, after each request: a large book is many requests,
+	 * and a run reporting only finished documents looks stuck meanwhile.
+	 */
+	onPassages?: (progress: {
+		documentIndex: number;
+		documentCount: number;
+		done: number;
+		total: number;
+	}) => void;
+	/**
 	 * Ask the model for one vector first, to learn the size it returns now.
 	 * For a run the user asked for: without it, a model that changed size
 	 * since everything was embedded looks finished until the next search.
@@ -392,6 +402,20 @@ export class Library {
 						fetch: this.fetch,
 						service: this.service,
 						...(options.pacer ? { pacer: options.pacer } : {}),
+						...(options.onPassages
+							? {
+									onBatch: (done: number, total: number) =>
+										options.onPassages?.({
+											documentIndex: documentsDone,
+											documentCount: Math.max(
+												pending.length,
+												documentsDone + 1,
+											),
+											done,
+											total,
+										}),
+								}
+							: {}),
 					},
 				);
 				dimension = embedded.dimension;

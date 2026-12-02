@@ -42,6 +42,8 @@ interface Waiter {
 
 interface GateState {
 	inFlight: number;
+	/** Texts in the requests in flight: llama.cpp counts each as a task. */
+	inFlightTexts: number;
 	byService: Map<EmbedService, number>;
 	queue: Waiter[];
 	limits: ConnectionLimits;
@@ -92,11 +94,14 @@ export async function acquireEmbedSlot(
 	service: EmbedService,
 	limits: ConnectionLimits,
 	signal?: AbortSignal,
+	/** Texts in the request, for reading a server that counts each as a task. */
+	texts = 1,
 ): Promise<() => void> {
 	let gate = gates.get(server);
 	if (!gate) {
 		gate = {
 			inFlight: 0,
+			inFlightTexts: 0,
 			byService: new Map(),
 			queue: [],
 			limits: clampLimits(limits),
@@ -112,11 +117,13 @@ export async function acquireEmbedSlot(
 		if (released) return;
 		released = true;
 		state.inFlight -= 1;
+		state.inFlightTexts -= texts;
 		state.byService.set(service, (state.byService.get(service) ?? 1) - 1);
 		pump(state);
 	};
 	if (fits(state, service) && state.queue.length === 0) {
 		take(state, service);
+		state.inFlightTexts += texts;
 		return release;
 	}
 	signal?.throwIfAborted();
@@ -138,6 +145,7 @@ export async function acquireEmbedSlot(
 		else state.queue.push(waiter);
 		pump(state);
 	});
+	state.inFlightTexts += texts;
 	return release;
 }
 
@@ -145,6 +153,7 @@ export async function acquireEmbedSlot(
 export function embedGateState(server: string):
 	| {
 			inFlight: number;
+			inFlightTexts: number;
 			queued: number;
 			byService: Partial<Record<EmbedService, number>>;
 	  }
@@ -153,6 +162,7 @@ export function embedGateState(server: string):
 	if (!gate) return undefined;
 	return {
 		inFlight: gate.inFlight,
+		inFlightTexts: gate.inFlightTexts,
 		queued: gate.queue.length,
 		byService: Object.fromEntries(gate.byService) as Partial<
 			Record<EmbedService, number>
@@ -324,7 +334,8 @@ export async function readServerLoad(
 /**
  * How much room the server has for us, 0 to 1, from its load and our own
  * part in it: requests queued is none; slots, or GPU time, taken by others'
- * work take their share. `ours` is our requests in flight at the reading,
+ * work take their share. `ours` is our texts in flight at the reading (our
+ * requests, for xOllama),
  * `ourDuty` the share of the time our run sends.
  */
 export function roomFromLoad(
@@ -341,9 +352,14 @@ export function roomFromLoad(
 		// Under 10% is idle; 90% and more is a GPU with no room.
 		return Math.max(0, Math.min(1, (90 - others) / 80));
 	}
-	if (load.deferred > 0) return 0;
-	const others = Math.max(0, load.processing - ours);
+	// llama.cpp counts every text of a request as a task: one batch of ours
+	// is a few running and the rest deferred (pandorum, 2026-12-02: a 64-text
+	// batch read as 60 others queued, and the run crawled at 3%). Our texts
+	// in flight are taken off running and deferred together.
+	const others = Math.max(0, load.processing + load.deferred - ours);
+	if (others === 0) return 1;
 	const slots = load.slots ?? Math.max(1, load.processing);
+	// Others' tasks beyond the slots are a queue: no room.
 	return Math.max(0, Math.min(1, 1 - others / slots));
 }
 
@@ -380,7 +396,9 @@ function startMonitor(
 			state.last = load;
 			const target = roomFromLoad(
 				load,
-				embedGateState(server)?.inFlight ?? 0,
+				load.source === "llama.cpp"
+					? (embedGateState(server)?.inFlightTexts ?? 0)
+					: (embedGateState(server)?.inFlight ?? 0),
 				state.ourDuty(),
 			);
 			// Smooth: a moment's burst moves the pace a little, a lasting one all
@@ -582,8 +600,8 @@ export function createEmbedPacer(
 			const last = monitor?.last;
 			const slowdown = latency.slowdown;
 			const told =
-				last?.source === "llama.cpp" && last.deferred > 0
-					? `the embedder has ${last.deferred} request${last.deferred === 1 ? "" : "s"} queued`
+				last?.source === "llama.cpp" && (monitor?.room ?? 1) < 0.2
+					? "the embedder is full with other work"
 					: last?.source === "xollama" && (monitor?.room ?? 1) < 0.8
 						? `the embedder's GPU is ${Math.round(last.gpuUtil)}% busy`
 						: undefined;

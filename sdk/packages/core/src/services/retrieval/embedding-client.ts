@@ -56,6 +56,8 @@ export interface EmbedOptions {
 	service?: EmbedService;
 	/** Paces a long run: a wait after each request (embedding-gate.ts). */
 	pacer?: EmbedPacer;
+	/** After each request: texts embedded so far, of all. */
+	onBatch?: (done: number, total: number) => void;
 }
 
 export interface EmbedResult {
@@ -249,6 +251,7 @@ export async function embedTexts(
 	let model: string | undefined;
 	let promptTokens = 0;
 	let sawTokens = false;
+	let embeddedSoFar = 0;
 	const perBatch = await inBatches(
 		batches.length,
 		options.concurrency ?? 4,
@@ -260,6 +263,7 @@ export async function embedTexts(
 						options.service ?? "query",
 						endpoint.connections,
 						options.signal,
+						input.length,
 					)
 				: undefined;
 			const startedAt = Date.now();
@@ -307,6 +311,8 @@ export async function embedTexts(
 				}
 				ordered[at] = Float32Array.from(item.embedding);
 			});
+			embeddedSoFar += input.length;
+			options.onBatch?.(embeddedSoFar, texts.length);
 			return ordered;
 		},
 	);

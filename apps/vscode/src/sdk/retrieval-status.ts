@@ -93,9 +93,15 @@ function startEmbedding(target: "library" | "memory", options: { auto?: boolean 
 					probe: true,
 					signal: stop.signal,
 					...(pacer ? { pacer } : {}),
+					onPassages: (progress) => {
+						job.done = progress.documentIndex
+						job.total = progress.documentCount
+						job.passages = { done: progress.done, total: progress.total }
+					},
 					onProgress: (progress) => {
 						job.done = progress.documentIndex + 1
 						job.total = progress.documentCount
+						job.passages = undefined
 					},
 				})
 			: sharedMemory().embedPending({

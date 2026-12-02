@@ -81,6 +81,8 @@ export interface RetrievalEmbedJob {
 	total: number
 	/** Paused from the panel: not started again by itself until Embed is pressed. */
 	paused?: boolean
+	/** The document being embedded: its passages done, of all. */
+	passages?: { done: number; total: number }
 	/** How the run is paced, in words (the Library's priority and the embedder's load). */
 	pace?: string
 	/** Started by itself (Automatic indexing), not from the button. */

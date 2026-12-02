@@ -193,6 +193,37 @@ describe("the embedder's load", () => {
 			),
 		).toBe(0);
 	});
+
+	it("reads one batch of ours as ours, though llama.cpp counts each text", () => {
+		// pandorum, 2026-12-02: a 64-text request showed as 3 running, 61
+		// deferred, and was taken for others' queue.
+		expect(
+			roomFromLoad(
+				{ source: "llama.cpp", processing: 3, deferred: 61, slots: 3 },
+				64,
+			),
+		).toBe(1);
+		// Another client's 2 texts on top of ours.
+		expect(
+			roomFromLoad(
+				{ source: "llama.cpp", processing: 3, deferred: 63, slots: 3 },
+				64,
+			),
+		).toBeCloseTo(1 / 3);
+	});
+
+	it("counts a request's texts at the gate", async () => {
+		const release = await acquireEmbedSlot(
+			"t",
+			"library",
+			limits,
+			undefined,
+			64,
+		);
+		expect(embedGateState("t")?.inFlightTexts).toBe(64);
+		release();
+		expect(embedGateState("t")?.inFlightTexts).toBe(0);
+	});
 });
 
 describe("pacing", () => {
