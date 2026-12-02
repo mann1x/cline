@@ -272,6 +272,36 @@ unsafe fn grant(handle: HANDLE, sid: PSID, rights: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// Labels a window object Low (no write-up stops below Low): a sandboxed
+/// command runs at Low integrity, and on an unlabelled object (taken as
+/// Medium) it cannot initialize user32. Every child failed with 0xC0000142,
+/// which the hub reported as exit code 66 (its low byte; pandorum,
+/// 2026-12-02). Task Scheduler's desktops allow it the same way.
+unsafe fn label_low(handle: HANDLE) -> Result<(), String> {
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        windows::core::w!("S:(ML;;NW;;;LW)"),
+        SDDL_REVISION_1,
+        &mut sd,
+        None,
+    )
+    .map_err(|e| format!("ConvertStringSecurityDescriptorToSecurityDescriptorW: {e}"))?;
+    let mut present = BOOL(0);
+    let mut defaulted = BOOL(0);
+    let mut sacl: *mut ACL = std::ptr::null_mut();
+    let got = GetSecurityDescriptorSacl(sd, &mut present, &mut sacl, &mut defaulted);
+    let result = match got {
+        Ok(()) if present.as_bool() => {
+            let r = SetSecurityInfo(handle, SE_WINDOW_OBJECT, LABEL_SECURITY_INFORMATION, None, None, None, Some(sacl));
+            if r.is_err() { Err(format!("SetSecurityInfo(label): {r:?}")) } else { Ok(()) }
+        }
+        Ok(()) => Err("the Low label descriptor has no SACL".to_string()),
+        Err(e) => Err(format!("GetSecurityDescriptorSacl: {e}")),
+    };
+    let _ = LocalFree(HLOCAL(sd.0));
+    result
+}
+
 /// The hub's own window station and desktop, `CerebrilineHub\Default`,
 /// granted to the user.
 ///
@@ -305,6 +335,9 @@ unsafe fn hub_desktop(token: HANDLE) -> Result<&'static str, String> {
     // WINSTA_ALL_ACCESS and DESKTOP all rights, with the standard rights.
     grant(HANDLE(station.0), sid, 0x000F_037F)?;
     grant(HANDLE(desktop.0), sid, 0x000F_01FF)?;
+    // Sandboxed commands (Low integrity) need the same window objects.
+    label_low(HANDLE(station.0))?;
+    label_low(HANDLE(desktop.0))?;
     Ok(NAME)
 }
 
