@@ -74,7 +74,7 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
 
 export interface PeerListing {
 	rows: ListedSession[];
-	/** Hubs that did not answer in time, by name. */
+	/** Hubs that did not answer, with why. */
 	unreachable: string[];
 }
 
@@ -86,6 +86,7 @@ export async function listPeerSessions(clientId: string): Promise<PeerListing> {
 		peers.map(async (peer) => {
 			const pooled = peerHubClient(peer.id, clientId);
 			if (!pooled) return [];
+			let failure: string | undefined;
 			const listed = await withTimeout(
 				(async () => {
 					const [hub, windows] = await Promise.all([
@@ -98,11 +99,16 @@ export async function listPeerSessions(clientId: string): Promise<PeerListing> {
 						...hub.filter((row) => !hosted.has(row.sessionId)),
 					];
 					return rows;
-				})().catch(() => undefined),
+				})().catch((error: unknown) => {
+					failure = error instanceof Error ? error.message : String(error);
+					return undefined;
+				}),
 				PEER_LIST_TIMEOUT_MS,
 			);
 			if (!listed) {
-				unreachable.push(peer.name);
+				unreachable.push(
+					`${peer.name} (${failure ?? `no answer in ${PEER_LIST_TIMEOUT_MS / 1000} s`})`,
+				);
 				return [];
 			}
 			return listed.map(

@@ -1463,7 +1463,7 @@ export async function handleConnectorUserTurn<
 					Date.now(),
 				);
 				return peers.unreachable.length
-					? `${listing}\n(No answer from ${peers.unreachable.join(", ")}: not listed.)`
+					? `${listing}\nNot listed: ${peers.unreachable.join("; ")}.`
 					: listing;
 			},
 			useSession: async (reference) => {
