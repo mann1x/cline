@@ -17,7 +17,7 @@ import {
 	writeHubMesh,
 } from "@cline/shared/storage";
 import { type HubIdentity, loadOrCreateHubIdentity } from "./identity";
-import { pairWithHub } from "./mesh-client";
+import { pairWithHub, pinnedTls } from "./mesh-client";
 import { type MeshServer, startMeshServer } from "./mesh-server";
 import {
 	createPairCode,
@@ -221,4 +221,33 @@ export class HubMesh {
 		await this.server?.close();
 		this.server = undefined;
 	}
+}
+
+/** A peer this hub can reach, read from the files (for processes beside the hub: the connectors). */
+export interface ReachablePeer {
+	id: string;
+	name: string;
+	/** `wss://address:port/hub`. */
+	url: string;
+	token: string;
+	tls: { ca: string; servername: string };
+}
+
+export function listReachablePeers(dir = resolveHubMeshDir()): ReachablePeer[] {
+	return readHubPeers(dir).flatMap((peer) => {
+		const token = readConnectorSecret(MESH_VAULT_CHANNEL, `peer:${peer.id}`);
+		if (!peer.address || !token) return [];
+		const host = peer.address.includes(":")
+			? `[${peer.address}]`
+			: peer.address;
+		return [
+			{
+				id: peer.id,
+				name: peer.name,
+				url: `wss://${host}:${peer.port ?? 38117}/hub`,
+				token,
+				tls: pinnedTls(peer.certPem),
+			},
+		];
+	});
 }

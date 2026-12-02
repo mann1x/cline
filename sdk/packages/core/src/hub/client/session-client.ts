@@ -35,6 +35,11 @@ export interface HubSessionClientOptions {
 	workspaceRoot?: string;
 	cwd?: string;
 	metadata?: Record<string, unknown>;
+	/**
+	 * Another hub: its token as `Authorization: Bearer`, and TLS pinned to its
+	 * certificate (see NodeHubClient's `tls`). Instead of `authToken`.
+	 */
+	peer?: { token: string; tls: { ca: string; servername: string } };
 }
 
 export interface HubSessionRow {
@@ -330,7 +335,14 @@ export class HubSessionClient {
 	constructor(options: HubSessionClientOptions) {
 		this.client = new NodeHubClient({
 			url: options.address,
-			authToken: options.authToken,
+			...(options.peer
+				? {
+						resolveConnectionHeaders: () => ({
+							Authorization: `Bearer ${options.peer?.token ?? ""}`,
+						}),
+						tls: options.peer.tls,
+					}
+				: { authToken: options.authToken }),
 			clientId: options.clientId,
 			clientType: options.clientType ?? "hub-session-client",
 			displayName: options.displayName ?? "hub session client",

@@ -55,6 +55,7 @@ import {
 	takeNewCardDraft,
 	toolsOf,
 } from "./new-card";
+import { listPeerSessions, peerHubClient } from "./peer-hubs";
 import { setChatQuiet, withNotification } from "./quiet-chats";
 import {
 	createConnectorRuntimeTurnStream,
@@ -584,8 +585,12 @@ export async function handleConnectorUserTurn<
 		// bound to before the bot restarted. Nothing is posted.
 		const sessionId = initialState.sessionId?.trim();
 		if (initialState.hostedBy === "vscode" && sessionId) {
+			const peer = initialState.hubPeer
+				? peerHubClient(initialState.hubPeer, input.clientId)
+				: undefined;
+			if (initialState.hubPeer && !peer) return;
 			followWindowConversation(
-				input,
+				peer ? { ...input, client: peer.client } : input,
 				sessionId,
 				input.turnKey ||
 					resolveThreadBindingKey(
@@ -956,13 +961,18 @@ export async function handleConnectorUserTurn<
 					);
 					return;
 				}
+				// A conversation on another hub is aborted there.
+				const via = initialState.hubPeer
+					? (peerHubClient(initialState.hubPeer, input.clientId)?.client ??
+						input.client)
+					: input.client;
 				if (activeTurn.hostClientId) {
-					await abortWindowTurn(input.client, {
+					await abortWindowTurn(via, {
 						sessionId: activeTurn.sessionId,
 						hostClientId: activeTurn.hostClientId,
 					});
 				} else {
-					await input.client.abortRuntimeSession(activeTurn.sessionId);
+					await via.abortRuntimeSession(activeTurn.sessionId);
 				}
 				await postConnectorText(
 					input.thread,
@@ -1439,21 +1449,31 @@ export async function handleConnectorUserTurn<
 					input.bindingsPath,
 					input.baseStartRequest,
 				);
-				const rows = mergeListedSessions(
-					await input.client.listSessions({ limit: 100 }),
-					await listWindowSessions(input.client),
-				);
-				return formatSessionListing(
+				const peers = await listPeerSessions(input.clientId);
+				const rows = [
+					...mergeListedSessions(
+						await input.client.listSessions({ limit: 100 }),
+						await listWindowSessions(input.client),
+					),
+					...peers.rows,
+				];
+				const listing = formatSessionListing(
 					rows,
 					current.sessionId?.trim(),
 					Date.now(),
 				);
+				return peers.unreachable.length
+					? `${listing}\n(No answer from ${peers.unreachable.join(", ")}: not listed.)`
+					: listing;
 			},
 			useSession: async (reference) => {
-				const rows = mergeListedSessions(
-					await input.client.listSessions({ limit: 100 }),
-					await listWindowSessions(input.client),
-				);
+				const rows = [
+					...mergeListedSessions(
+						await input.client.listSessions({ limit: 100 }),
+						await listWindowSessions(input.client),
+					),
+					...(await listPeerSessions(input.clientId)).rows,
+				];
 				const picked = pickListedSession(rows, reference);
 				if ("error" in picked) {
 					return picked.error;
@@ -1463,11 +1483,21 @@ export async function handleConnectorUserTurn<
 					input.bindingsPath,
 					input.baseStartRequest,
 				);
+				const peerHub = picked.session.hubPeer;
+				const via = peerHub
+					? peerHubClient(peerHub.id, input.clientId)?.client
+					: input.client;
+				if (!via) {
+					return `${peerHub?.name ?? "That hub"} is not paired any more.`;
+				}
+				const onPeer = peerHub
+					? { hubPeer: peerHub.id, hubPeerName: peerHub.name }
+					: { hubPeer: undefined, hubPeerName: undefined };
 				if (picked.session.hostClientId) {
 					if (picked.session.status === "closed") {
 						// In a window's history: shown in that window again first.
 						try {
-							await openInWindow(input.client, {
+							await openInWindow(via, {
 								sessionId: picked.session.sessionId,
 								hostClientId: picked.session.hostClientId,
 							});
@@ -1483,6 +1513,7 @@ export async function handleConnectorUserTurn<
 							...current,
 							sessionId: picked.session.sessionId,
 							hostedBy: "vscode",
+							...onPeer,
 						} as TState,
 						input.errorLabel,
 					);
@@ -1493,7 +1524,11 @@ export async function handleConnectorUserTurn<
 						hostClientId: picked.session.hostClientId,
 					});
 					// Turns begun at the desk are reported here too.
-					followWindowConversation(input, picked.session.sessionId, turnKey);
+					followWindowConversation(
+						{ ...input, client: via },
+						picked.session.sessionId,
+						turnKey,
+					);
 					return describeBinding(picked.session);
 				}
 				// Rebinding leaves the conversation this chat was in running: it
@@ -1509,6 +1544,7 @@ export async function handleConnectorUserTurn<
 						...current,
 						sessionId: picked.session.sessionId,
 						hostedBy: undefined,
+						...onPeer,
 						...(cwd ? { cwd } : {}),
 						...(picked.session.workspaceRoot?.trim()
 							? { workspaceRoot: picked.session.workspaceRoot.trim() }
@@ -1687,6 +1723,28 @@ export async function handleConnectorUserTurn<
 		input.bindingsPath,
 		input.baseStartRequest,
 	);
+	if (currentState.hubPeer) {
+		// A conversation on another hub: its turn, approvals and questions go
+		// through that hub's client.
+		const peer = peerHubClient(currentState.hubPeer, input.clientId);
+		if (!peer) {
+			await postConnectorText(
+				input.thread,
+				input.transport,
+				`${currentState.hubPeerName ?? "The hub"} this chat was on is not paired any more. /sessions lists what you can reach.`,
+			);
+			return;
+		}
+		input = { ...input, client: peer.client };
+		if (input.attachments?.length) {
+			await postConnectorText(
+				input.thread,
+				input.transport,
+				`Files are not passed to another hub yet: ${peer.peer.name} gets the text only.`,
+			);
+			input = { ...input, attachments: [] };
+		}
+	}
 	const toWindow = Boolean(
 		currentState.pendingWindow ||
 			(currentState.hostedBy === "vscode" && currentState.sessionId?.trim()),
@@ -1906,6 +1964,27 @@ async function runConnectorRuntimeTurnWithRecovery<
 		} catch (error) {
 			if (!allowStaleSessionRetry || !isUnusableSessionError(error)) {
 				throw error;
+			}
+			if (currentState.hubPeer) {
+				// Another hub's conversation is never replaced by one started
+				// with this machine's settings.
+				await persistMergedThreadState(
+					input.thread,
+					input.bindingsPath,
+					{
+						...currentState,
+						sessionId: undefined,
+						hubPeer: undefined,
+						hubPeerName: undefined,
+					},
+					input.errorLabel,
+				);
+				await postConnectorText(
+					input.thread,
+					input.transport,
+					`That conversation is gone on ${currentState.hubPeerName ?? "the other hub"}. This chat is back on this machine: /sessions lists the rest.`,
+				);
+				return;
 			}
 			allowStaleSessionRetry = false;
 			await forgetStaleThreadSession({

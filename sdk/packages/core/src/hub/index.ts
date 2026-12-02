@@ -51,6 +51,13 @@ export * from "./discovery";
 export * from "./discovery/defaults";
 export * from "./discovery/instance-lock";
 export * from "./discovery/workspace";
+export {
+	HubMesh,
+	type HubMeshStatus,
+	listReachablePeers,
+	MESH_VAULT_CHANNEL,
+	type ReachablePeer,
+} from "./mesh/mesh-controller";
 export * from "./server";
 export * from "./server/browser-websocket";
 export * from "./server/command-transport";

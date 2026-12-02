@@ -21,6 +21,8 @@ export interface ListedSession {
 	host?: string;
 	/** The hub client id of that window. */
 	hostClientId?: string;
+	/** On another hub (paired): which one. */
+	hubPeer?: { id: string; name: string };
 }
 
 /** How many `/sessions` shows, newest first. */
@@ -112,7 +114,7 @@ export function formatSessionListing(
 			statusMark(row.status),
 			`"${sessionTitle(row)}"`,
 			row.host,
-			row.host ? undefined : sessionFolder(row),
+			row.hostClientId ? undefined : sessionFolder(row),
 			text(row.metadata?.transport) ?? text(row.metadata?.source),
 			row.updatedAt ? `${formatAge(now - row.updatedAt)} ago` : undefined,
 		].filter((part): part is string => Boolean(part));
