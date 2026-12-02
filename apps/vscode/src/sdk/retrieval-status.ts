@@ -123,6 +123,8 @@ function startEmbedding(target: "library" | "memory", options: { auto?: boolean 
 	const pacer =
 		target === "library"
 			? createEmbedPacer(embedding.baseUrl, () => readLibrarySettings().embeddingPriority, {
+					// The run's share of the endpoint: its connections per service.
+					parallel: () => readEmbeddingEndpoint()?.connections?.perService ?? 1,
 					model: embedding.model,
 					...(embedding.apiKey ? { headers: { Authorization: `Bearer ${embedding.apiKey}` } } : {}),
 				})

@@ -572,11 +572,13 @@ export interface EmbedPacer {
 	/** The priority now (it may follow a setting). */
 	readonly priority: EmbedPriority;
 	/**
-	 * The run's turn to send: one request of the run at a time, not before
-	 * the pace allows. Resolves with the end of the turn, to call once the
-	 * request is done or failed. A run sends from several workers, and a wait
-	 * each kept for itself let the others send meanwhile (pandorum,
-	 * 2026-12-02: Normal sent back to back).
+	 * The run's turn to send: at most `parallel` requests of the run at once
+	 * (its connections per service), none before the pace allows. Resolves
+	 * with the end of the turn, to call once the request is done or failed.
+	 * A run sends from several workers, and a wait each kept for itself let
+	 * the others send meanwhile (pandorum, 2026-12-02: Normal sent back to
+	 * back); one at a time, though, left the connections set unused, High
+	 * included (the same day: 2 per service, always 1 in flight).
 	 */
 	turn(signal?: AbortSignal): Promise<() => void>;
 	/**
@@ -602,6 +604,12 @@ export function createEmbedPacer(
 		model?: string;
 		/** For tests: no load monitor. */
 		monitor?: boolean;
+		/**
+		 * How many of the run's requests may be out at once: its connections
+		 * per service, read at each turn so a changed setting applies. 1 when
+		 * unset.
+		 */
+		parallel?: () => number;
 		sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 	} = {},
 ): EmbedPacer {
@@ -610,9 +618,17 @@ export function createEmbedPacer(
 		typeof priorityOf === "function" ? priorityOf() : priorityOf;
 	const watched = priorityOf !== "high" && options.monitor !== false;
 	const latency = new LatencyRoom();
-	/** The run's turns, one after another, and when the next may send. */
-	let queue: Promise<void> = Promise.resolve();
+	/** The run's requests out now, the turns waiting, and when the next may send. */
+	let inFlight = 0;
+	const waiting: Array<() => void> = [];
 	let nextAt = 0;
+	const parallel = () => Math.max(1, Math.floor(options.parallel?.() ?? 1));
+	const wake = () => {
+		while (waiting.length > 0 && inFlight < parallel()) {
+			inFlight += 1;
+			waiting.shift()?.();
+		}
+	};
 	// The server's word where it gives one, and our timings always: the
 	// tighter of the two decides.
 	const room = (): number | undefined => {
@@ -649,20 +665,38 @@ export function createEmbedPacer(
 			return current();
 		},
 		async turn(signal) {
-			const previous = queue;
-			let end!: () => void;
-			const ended = new Promise<void>((resolve) => {
-				end = resolve;
-			});
-			queue = previous.then(() => ended);
+			// A connection of the run's own first, in order of asking.
+			if (inFlight < parallel() && waiting.length === 0) {
+				inFlight += 1;
+			} else {
+				await new Promise<void>((resolve, reject) => {
+					const go = () => {
+						signal?.removeEventListener("abort", onAbort);
+						resolve();
+					};
+					const onAbort = () => {
+						const at = waiting.indexOf(go);
+						if (at >= 0) waiting.splice(at, 1);
+						reject(signal?.reason ?? new Error("Aborted"));
+					};
+					if (signal?.aborted) {
+						onAbort();
+						return;
+					}
+					signal?.addEventListener("abort", onAbort, { once: true });
+					waiting.push(go);
+				});
+			}
 			let finished = false;
 			const finish = () => {
 				if (finished) return;
 				finished = true;
-				end();
+				inFlight -= 1;
+				wake();
 			};
 			try {
-				await previous;
+				// Then the pace: the next request starts no sooner than the
+				// last finished one allows.
 				const wait = nextAt - Date.now();
 				if (wait > 0) await sleep(wait, signal);
 			} catch (error) {

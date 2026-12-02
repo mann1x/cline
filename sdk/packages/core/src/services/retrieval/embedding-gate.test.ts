@@ -319,4 +319,58 @@ describe("pacing", () => {
 		expect(events).toEqual(["send", "wait yes", "send", "wait yes", "send"]);
 		pacer.dispose();
 	});
+
+	it("uses the run's connections: two in flight at High with 2 per service", async () => {
+		// pandorum, 2026-12-02: 2 per service set, always 1 in flight.
+		let inFlight = 0;
+		let peak = 0;
+		const pacer = createEmbedPacer("http://e", "high", {
+			monitor: false,
+			parallel: () => 2,
+			sleep: async () => {},
+		});
+		const fetch = (async (_url: string, init: RequestInit) => {
+			inFlight += 1;
+			peak = Math.max(peak, inFlight);
+			await new Promise((r) => setTimeout(r, 10));
+			inFlight -= 1;
+			const input = JSON.parse(String(init.body)).input as string[];
+			return new Response(
+				JSON.stringify({ data: input.map(() => ({ embedding: [1, 0] })) }),
+				{ status: 200 },
+			);
+		}) as unknown as typeof globalThis.fetch;
+		await embedTexts(
+			{
+				baseUrl: "http://e/v1",
+				model: "m",
+				connections: { perService: 2, max: 4 },
+			},
+			["a", "b", "c", "d"],
+			{ batchSize: 1, concurrency: 4, service: "library", pacer, fetch },
+		);
+		expect(peak).toBe(2);
+		pacer.dispose();
+	});
+
+	it("still paces each connection at Normal", async () => {
+		const waits: number[] = [];
+		const pacer = createEmbedPacer("http://e", "normal", {
+			monitor: false,
+			parallel: () => 2,
+			sleep: async (ms) => {
+				waits.push(ms);
+			},
+		});
+		const a = await pacer.turn();
+		const b = await pacer.turn();
+		pacer.after(400);
+		a();
+		const c = await pacer.turn();
+		expect(waits.length).toBe(1);
+		expect(waits[0]).toBeGreaterThan(300);
+		b();
+		c();
+		pacer.dispose();
+	});
 });
