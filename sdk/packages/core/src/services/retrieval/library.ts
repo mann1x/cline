@@ -37,6 +37,8 @@ const MODEL_PROBE_TEXT = "size";
  * batching on a GPU moves the last digits. A re-pulled model does not.
  */
 const SAME_MODEL_COSINE = 0.999;
+/** Requests whose vectors are written together: what a reload can lose. */
+const CHECKPOINT_BATCHES = 4;
 
 function cosine(a: readonly number[], b: readonly number[]): number {
 	let dot = 0;
@@ -342,10 +344,12 @@ export class Library {
 		options: EmbedPendingOptions,
 	): Promise<EmbedPendingResult> {
 		const settings = options.settings ?? DEFAULT_LIBRARY_SETTINGS;
-		const model = options.embedding.model;
 		if (options.probe) {
 			await this.checkModel(options.embedding, settings, options.signal);
 		}
+		// The name the vectors are kept under: the model's own, or the one it
+		// was found to be (requests still go out under the name as set).
+		const model = this.store.modelKey(options.embedding.model);
 		let pending = this.store.documentsWithoutEmbedding(
 			model,
 			options.collectionIds,
@@ -387,61 +391,127 @@ export class Library {
 				continue;
 			}
 			this.embedding.add(claim);
-			let resized: boolean;
+			let resized = false;
 			let chunks: ReturnType<LibraryStore["documentChunks"]>;
 			try {
 				chunks = this.store.documentChunks(document.id);
-				const embedded = await embedTexts(
-					options.embedding,
-					chunks.map((chunk) => chunk.text),
-					{
-						batchSize: settings.embeddingBatchSize,
-						concurrency: settings.embeddingConcurrency,
-						prefix: settings.embeddingDocumentPrefix || undefined,
-						signal: options.signal,
-						fetch: this.fetch,
-						service: this.service,
-						...(options.pacer ? { pacer: options.pacer } : {}),
-						...(options.onPassages
-							? {
-									onBatch: (done: number, total: number) =>
-										options.onPassages?.({
-											documentIndex: documentsDone,
-											documentCount: Math.max(
-												pending.length,
-												documentsDone + 1,
-											),
-											done,
-											total,
-										}),
-								}
-							: {}),
-					},
-				);
-				dimension = embedded.dimension;
-				// The model answers with another size than it last did: a re-pulled
-				// tag, a truncated variant. Everything counted as embedded was
-				// embedded at the old size, so the list of what is left is made
-				// again, against the size it returns now.
-				resized = this.store.noteDimension(model, embedded.dimension);
-				// What an earlier, unfinished run wrote for this document, in this
-				// model's own set only: its vectors for other models stay.
-				const written = chunks;
-				await this.exclusive(async () => {
-					await index.deleteDocumentsIn(model, embedded.dimension, [
-						document.id,
-					]);
-					await index.add(
-						model,
-						written.map((chunk, n) => ({
-							chunkId: chunk.chunkId,
-							collectionId: chunk.collectionId,
-							documentId: chunk.documentId,
-							vector: embedded.vectors[n],
-						})),
+				const known = this.store.knownDimension(model);
+				// Where an earlier run stopped in this document: it carries on
+				// there when the passages are the same ones and the model gives
+				// the same size; otherwise the document starts over.
+				const progress = this.store.embeddingProgress(document.id, model);
+				let start = 0;
+				let docDimension: number | undefined;
+				if (
+					progress &&
+					progress.dimension === known &&
+					progress.chunksDone > 0 &&
+					progress.chunksDone <= chunks.length &&
+					chunks[progress.chunksDone - 1]?.chunkId === progress.lastChunkId
+				) {
+					start = progress.chunksDone;
+					docDimension = progress.dimension;
+				} else if (progress) {
+					this.store.clearEmbeddingProgress(document.id, model);
+				}
+				// Written a few requests at a time: a reload loses at most this
+				// many passages, not a whole book (pandorum, 2026-12-02: books of
+				// up to 10,833 passages, over an hour each, started over).
+				const group =
+					Math.max(1, settings.embeddingBatchSize) * CHECKPOINT_BATCHES;
+				for (let from = start; from < chunks.length; from += group) {
+					options.signal?.throwIfAborted();
+					const slice = chunks.slice(from, from + group);
+					const offset = from;
+					const embedded = await embedTexts(
+						options.embedding,
+						slice.map((chunk) => chunk.text),
+						{
+							batchSize: settings.embeddingBatchSize,
+							concurrency: settings.embeddingConcurrency,
+							prefix: settings.embeddingDocumentPrefix || undefined,
+							signal: options.signal,
+							fetch: this.fetch,
+							service: this.service,
+							...(options.pacer ? { pacer: options.pacer } : {}),
+							...(options.onPassages
+								? {
+										onBatch: (done: number) =>
+											options.onPassages?.({
+												documentIndex: documentsDone,
+												documentCount: Math.max(
+													pending.length,
+													documentsDone + 1,
+												),
+												done: offset + done,
+												total: chunks.length,
+											}),
+									}
+								: {}),
+						},
 					);
-				});
-				this.store.markEmbedded(document.id, model, embedded.dimension);
+					if (
+						docDimension !== undefined &&
+						embedded.dimension !== docDimension
+					) {
+						// The model answers with another size than the part already
+						// written: that part is of another set; the document starts
+						// over at the new size.
+						this.store.clearEmbeddingProgress(document.id, model);
+						docDimension = undefined;
+						start = 0;
+						from = -group;
+						continue;
+					}
+					if (docDimension === undefined) {
+						docDimension = embedded.dimension;
+						// The model answers with another size than it last did: a
+						// re-pulled tag, a truncated variant. Everything counted as
+						// embedded was embedded at the old size, so the list of what
+						// is left is made again, against the size it returns now.
+						resized = this.store.noteDimension(model, embedded.dimension);
+						if (from === 0) {
+							// What an earlier, unfinished run wrote for this document,
+							// in this model's own set only: its vectors for other
+							// models stay.
+							await this.exclusive(() =>
+								index.deleteDocumentsIn(model, embedded.dimension, [
+									document.id,
+								]),
+							);
+						}
+					}
+					dimension = embedded.dimension;
+					await this.exclusive(async () => {
+						// Written again after a crash between the write and the
+						// note below, these passages are not doubled.
+						await index.deleteChunksIn(
+							model,
+							embedded.dimension,
+							slice.map((chunk) => chunk.chunkId),
+						);
+						await index.add(
+							model,
+							slice.map((chunk, n) => ({
+								chunkId: chunk.chunkId,
+								collectionId: chunk.collectionId,
+								documentId: chunk.documentId,
+								vector: embedded.vectors[n],
+							})),
+						);
+					});
+					const last = slice[slice.length - 1];
+					this.store.noteEmbeddingProgress(
+						document.id,
+						model,
+						embedded.dimension,
+						from + slice.length,
+						last.chunkId,
+					);
+				}
+				if (docDimension !== undefined) dimension = docDimension;
+				this.store.markEmbedded(document.id, model, docDimension ?? known ?? 0);
+				this.store.clearEmbeddingProgress(document.id, model);
 			} finally {
 				this.embedding.delete(claim);
 			}
@@ -509,14 +579,16 @@ export class Library {
 		settings: LibrarySettings = DEFAULT_LIBRARY_SETTINGS,
 		signal?: AbortSignal,
 	): Promise<boolean> {
-		const model = embedding.model;
+		const named = embedding.model;
 		const probed = await embedTexts(embedding, [MODEL_PROBE_TEXT], {
 			prefix: settings.embeddingDocumentPrefix || undefined,
 			signal,
 			fetch: this.fetch,
 		});
-		this.probed.add(model);
+		this.probed.add(named);
 		const vector = Array.from(probed.vectors[0]);
+		await this.recognizeModel(named, vector);
+		const model = this.store.modelKey(named);
 		const before = this.store.knownProbe(model);
 		const sameSize = this.store.knownDimension(model) === vector.length;
 		this.store.noteProbe(model, vector);
@@ -541,6 +613,52 @@ export class Library {
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * A name the Library has no books for that answers the probe like one it
+	 * has: the same model, named otherwise by the server or in the settings
+	 * (pandorum, 2026-12-02: \`qwen3-embedding-0.6b\` renamed
+	 * \`qwen3-embedding-0.6b.gguf\` would have started 262 books over). It
+	 * becomes an alias of the name with the most books; anything it wrote
+	 * under its own name, in a set of its own, is dropped as a duplicate.
+	 */
+	private async recognizeModel(
+		named: string,
+		vector: readonly number[],
+	): Promise<void> {
+		if (this.store.modelKey(named) !== named) return;
+		const dimension = vector.length;
+		const booksOf = (model: string) =>
+			this.store.embeddedDocumentIds(model, dimension).length;
+		let best: { model: string; books: number } | undefined;
+		for (const entry of this.store.probedModels()) {
+			if (entry.model === named || entry.dimension !== dimension) continue;
+			if (entry.probe.length !== dimension) continue;
+			if (cosine(entry.probe, vector) < SAME_MODEL_COSINE) continue;
+			const target = this.store.modelKey(entry.model);
+			if (target === named) continue;
+			const books = booksOf(target);
+			if (!best || books > best.books) best = { model: target, books };
+		}
+		if (!best || best.books <= booksOf(named)) return;
+		const ownTable = vectorTableName(named, dimension);
+		if (
+			booksOf(named) > 0 &&
+			ownTable !== vectorTableName(best.model, dimension)
+		) {
+			const index = await this.vectors().catch(() => undefined);
+			if (index) await this.exclusive(() => index.dropSet(ownTable));
+		}
+		if (
+			vectorTableName(named, dimension) !==
+			vectorTableName(best.model, dimension)
+		) {
+			this.store.forgetEmbeddings(named, dimension);
+		} else {
+			this.store.adoptEmbeddings(named, best.model, dimension);
+		}
+		this.store.setModelAlias(named, best.model);
 	}
 
 	/**
@@ -613,8 +731,9 @@ export class Library {
 		const index = await this.vectors().catch(() => undefined);
 		if (!index) return [];
 		const recorded = this.store.embeddingSets();
-		const inUse = current
-			? vectorTableName(current, this.store.knownDimension(current) ?? -1)
+		const key = current ? this.store.modelKey(current) : undefined;
+		const inUse = key
+			? vectorTableName(key, this.store.knownDimension(key) ?? -1)
 			: undefined;
 		const sets: LibraryVectorSet[] = [];
 		for (const set of await index.sets()) {
@@ -680,7 +799,8 @@ export class Library {
 			// The query's vector says what size the model returns now, which
 			// is how a change of size is noticed without a request of its own.
 			vectors: index && {
-				search: (model, vector, searchOptions) => {
+				search: (named, vector, searchOptions) => {
+					const model = this.store.modelKey(named);
 					this.store.noteDimension(model, vector.length);
 					return index.search(model, vector, searchOptions);
 				},

@@ -172,42 +172,48 @@ describe("Library", () => {
 		).toHaveLength(1);
 	});
 
-	it("takes over what another name of the same model embedded into the same set", async () => {
-		// pandorum, 2026-12-02: qwen3-embedding:0.6b then qwen3-embedding-0.6b,
-		// one vector table, two lists of documents done.
-		let other = false;
+	it("knows the same model under another name by its probe, not its spelling", async () => {
+		// pandorum, 2026-12-02: qwen3-embedding:0.6b, then qwen3-embedding-0.6b,
+		// then qwen3-embedding-0.6b.gguf; one model, the same vectors.
+		let answer = [1, 0, 0];
 		const send = (async (
 			_input: string | URL | Request,
 			init?: RequestInit,
 		) => {
 			const input = JSON.parse(String(init?.body)).input as string[];
 			return Response.json({
-				data: input.map((_text, index) => ({
-					index,
-					embedding: other ? [0, 0, 1] : [1, 0, 0],
-				})),
+				data: input.map((_text, index) => ({ index, embedding: answer })),
 			});
 		}) as typeof fetch;
 		const library = open(send);
 		const added = await library.addDocument("manuals", manual);
 		const colon = { ...embedding, model: "qwen3-embedding:0.6b" };
 		const dash = { ...embedding, model: "qwen3-embedding-0.6b" };
+		const gguf = { ...embedding, model: "qwen3-embedding-0.6b.gguf" };
 		await library.checkModel(colon);
 		library.store.markEmbedded(added.document.id, colon.model, 3);
-		expect(await library.checkModel(dash)).toBe(false);
-		expect(library.store.counts(dash.model).embeddedDocuments).toBe(1);
-		expect(library.store.counts(colon.model).embeddedDocuments).toBe(0);
 
-		// A different model under a name sharing the set: its marks go.
-		other = true;
-		const lookalike = { ...embedding, model: "qwen3_embedding_0_6b" };
-		library.store.forgetEmbeddings(dash.model, 3);
-		await library.checkModel(dash);
-		library.store.markEmbedded(added.document.id, dash.model, 3);
-		other = false;
-		await library.checkModel(lookalike);
-		expect(library.store.counts(lookalike.model).embeddedDocuments).toBe(0);
-		expect(library.store.counts(dash.model).embeddedDocuments).toBe(0);
+		// Another spelling of the same set, and a name with a set of its own:
+		// both are the model already embedded with.
+		expect(await library.checkModel(dash)).toBe(false);
+		expect(await library.checkModel(gguf)).toBe(false);
+		expect(library.store.modelKey(dash.model)).toBe(colon.model);
+		expect(library.store.modelKey(gguf.model)).toBe(colon.model);
+		for (const name of [colon, dash, gguf]) {
+			expect(library.store.counts(name.model).embeddedDocuments).toBe(1);
+			expect(
+				library.store.documentsWithoutEmbedding(
+					library.store.modelKey(name.model),
+				),
+			).toHaveLength(0);
+		}
+
+		// A different model whose name only looks alike is no alias.
+		answer = [0, 0, 1];
+		const other = { ...embedding, model: "qwen3-embedding-0.6b-finetune" };
+		await library.checkModel(other);
+		expect(library.store.modelKey(other.model)).toBe(other.model);
+		expect(library.store.counts(other.model).embeddedDocuments).toBe(0);
 	});
 
 	it("is searchable by keyword as soon as a document is added, with no LanceDB", async () => {
@@ -265,6 +271,55 @@ describe("Library", () => {
 				await library.addDocument("manuals", { source, text });
 			}
 		};
+
+		it("carries on inside a large book where a stopped run left it, and writes no passage twice", async () => {
+			// pandorum, 2026-12-02: vectors were written once a whole book was
+			// done, so a reload started books of 10,000 passages over.
+			const settings = {
+				...DEFAULT_LIBRARY_SETTINGS,
+				chunkSize: 100,
+				chunkOverlap: 0,
+				embeddingBatchSize: 2,
+				embeddingConcurrency: 1,
+			};
+			const text = Array.from(
+				{ length: 30 },
+				(_, n) =>
+					`Paragraph ${n}: the engine runs hot when the coolant pump fails.`,
+			).join("\n\n");
+			const failing = embedder({ failAfter: 5 });
+			open(failing.send, runtimeDirectory);
+			const added = await library.addDocument(
+				"manuals",
+				{ source: "big.md", text },
+				settings,
+			);
+			const total = library.store.documentChunks(added.document.id).length;
+			expect(total).toBeGreaterThan(16);
+			// Requests 1-4 (8 passages) are written together; request 6 fails.
+			await expect(
+				library.embedPending({ embedding, settings }),
+			).rejects.toThrow();
+			expect(
+				library.store.embeddingProgress(added.document.id, "toy"),
+			).toMatchObject({
+				chunksDone: 8,
+			});
+			expect(library.store.counts("toy").embeddedDocuments).toBe(0);
+
+			const working = embedder();
+			open(working.send, runtimeDirectory);
+			const result = await library.embedPending({ embedding, settings });
+			expect(result.documents).toBe(1);
+			// Only what was left is sent again.
+			expect(working.state.texts).toBe(total - 8);
+			expect(library.store.counts("toy").embeddedDocuments).toBe(1);
+			expect(
+				library.store.embeddingProgress(added.document.id, "toy"),
+			).toBeUndefined();
+			const sets = await library.vectorSets("toy");
+			expect(sets.find((set) => set.current)?.vectors).toBe(total);
+		});
 
 		it("embeds what is pending, once, and finds by meaning", async () => {
 			const { send, state } = embedder();

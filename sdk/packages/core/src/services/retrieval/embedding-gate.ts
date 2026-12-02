@@ -20,6 +20,8 @@
  *   Background speeds up to almost High on a server nobody else uses.
  */
 
+import { withoutPastedRoute } from "../../extensions/tools/media-endpoint";
+
 export type EmbedService = "library" | "memory" | "code" | "query";
 export type EmbedPriority = "background" | "low" | "normal" | "high";
 
@@ -255,8 +257,15 @@ interface LoadMonitor {
 
 const monitors = new Map<string, LoadMonitor>();
 
-function serverRoot(baseUrl: string): string {
-	return baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
+/**
+ * The server's own address: what the endpoint is typed as, less a pasted
+ * route (\`/embeddings\`, \`/v1/embeddings\`) and \`/v1\` (pandorum,
+ * 2026-12-02: \`http://host:38092/embeddings\` asked for
+ * \`.../embeddings/metrics\`, and an opencoti embedder read as telling
+ * nothing).
+ */
+export function serverRoot(baseUrl: string): string {
+	return withoutPastedRoute(baseUrl).replace(/\/+$/, "").replace(/\/v1$/, "");
 }
 
 function metric(text: string, name: string): number | undefined {

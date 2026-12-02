@@ -120,6 +120,22 @@ describe("the embedder's load", () => {
 		});
 	});
 
+	it("asks the server, not a route pasted after it", async () => {
+		const asked: string[] = [];
+		const fetch = (async (url: string) => {
+			asked.push(url);
+			return url.endsWith("/metrics")
+				? new Response(
+						"llamacpp:requests_processing 0\nllamacpp:requests_deferred 0\n",
+					)
+				: new Response("[]");
+		}) as unknown as typeof globalThis.fetch;
+		expect(
+			await readServerLoad("http://192.168.178.2:38092/embeddings", { fetch }),
+		).toMatchObject({ source: "llama.cpp" });
+		expect(asked[0]).toBe("http://192.168.178.2:38092/metrics");
+	});
+
 	it("is not known from a server without metrics", async () => {
 		const fetch = (async () =>
 			new Response("nope", {

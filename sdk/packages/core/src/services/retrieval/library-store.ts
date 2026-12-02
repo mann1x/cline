@@ -123,6 +123,28 @@ const SCHEMA = [
 		embedded_at TEXT NOT NULL,
 		PRIMARY KEY (document_id, model)
 	)`,
+	// How far a large document's embedding got: its vectors are written a
+	// few batches at a time, and a run cut short (a reload, a closed window)
+	// carries on from here. The last passage written tells a document
+	// replaced since (new passages, new ids) from the same one.
+	`CREATE TABLE IF NOT EXISTS embedding_progress (
+		document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+		model TEXT NOT NULL,
+		dimension INTEGER NOT NULL,
+		chunks_done INTEGER NOT NULL,
+		last_chunk_id INTEGER NOT NULL,
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (document_id, model)
+	)`,
+	// Another name for a model already embedded with: a server that names
+	// the same model otherwise (\`qwen3-embedding-0.6b\`, then
+	// \`qwen3-embedding-0.6b.gguf\`) writes to, searches and counts the set of
+	// the name it answers like. Found by the probe text, never by spelling.
+	`CREATE TABLE IF NOT EXISTS model_aliases (
+		alias TEXT PRIMARY KEY,
+		model TEXT NOT NULL,
+		created_at TEXT NOT NULL
+	)`,
 	// The size of the vectors each embedding model was last seen to return.
 	// "Embedded" means embedded at that size: the same model name coming back
 	// with another size is a set of vectors that has yet to be made.
@@ -692,6 +714,108 @@ export class LibraryStore {
 				"DELETE FROM document_embeddings WHERE model = ? AND dimension = ?",
 			)
 			.run(model, dimension);
+		this.db
+			.prepare(
+				"DELETE FROM embedding_progress WHERE model = ? AND dimension = ?",
+			)
+			.run(model, dimension);
+	}
+
+	/** The name a model's vectors and books are kept under: its alias's target, or itself. */
+	modelKey(model: string): string {
+		const row = this.db
+			.prepare("SELECT model FROM model_aliases WHERE alias = ?")
+			.get(model);
+		return row ? String(row.model) : model;
+	}
+
+	setModelAlias(alias: string, model: string): void {
+		if (alias === model) return;
+		this.db
+			.prepare(
+				`INSERT INTO model_aliases(alias, model, created_at) VALUES (?, ?, ?)
+				ON CONFLICT(alias) DO UPDATE SET model = excluded.model, created_at = excluded.created_at`,
+			)
+			.run(alias, model, new Date().toISOString());
+		// What pointed at the alias points at its target now.
+		this.db
+			.prepare("UPDATE model_aliases SET model = ? WHERE model = ?")
+			.run(model, alias);
+	}
+
+	/** Names with a probe vector, for telling a model under a new name. */
+	probedModels(): { model: string; dimension: number; probe: number[] }[] {
+		return this.db
+			.prepare(
+				"SELECT model, dimension, probe FROM embedding_dimensions WHERE probe IS NOT NULL",
+			)
+			.all()
+			.map((row) => ({
+				model: String(row.model),
+				dimension: Number(row.dimension),
+				probe: parseJson<number[]>(row.probe, []),
+			}))
+			.filter((row) => row.probe.length > 0);
+	}
+
+	/** How far an unfinished document got with this model, if it started. */
+	embeddingProgress(
+		documentId: number,
+		model: string,
+	):
+		| { dimension: number; chunksDone: number; lastChunkId: number }
+		| undefined {
+		const row = this.db
+			.prepare(
+				"SELECT dimension, chunks_done, last_chunk_id FROM embedding_progress WHERE document_id = ? AND model = ?",
+			)
+			.get(documentId, model);
+		return row
+			? {
+					dimension: Number(row.dimension),
+					chunksDone: Number(row.chunks_done),
+					lastChunkId: Number(row.last_chunk_id),
+				}
+			: undefined;
+	}
+
+	noteEmbeddingProgress(
+		documentId: number,
+		model: string,
+		dimension: number,
+		chunksDone: number,
+		lastChunkId: number,
+	): void {
+		this.db
+			.prepare(
+				`INSERT INTO embedding_progress(document_id, model, dimension, chunks_done, last_chunk_id, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?)
+				ON CONFLICT(document_id, model) DO UPDATE SET dimension = excluded.dimension,
+					chunks_done = excluded.chunks_done, last_chunk_id = excluded.last_chunk_id,
+					updated_at = excluded.updated_at`,
+			)
+			.run(
+				documentId,
+				model,
+				dimension,
+				chunksDone,
+				lastChunkId,
+				new Date().toISOString(),
+			);
+	}
+
+	clearEmbeddingProgress(documentId: number, model?: string): void {
+		if (model === undefined) {
+			this.db
+				.prepare("DELETE FROM embedding_progress WHERE document_id = ?")
+				.run(documentId);
+			return;
+		}
+		this.db
+			.prepare(
+				"DELETE FROM embedding_progress WHERE document_id = ? AND model = ?",
+			)
+			.run(documentId, model);
 	}
 
 	/** The documents marked as embedded with this model at this size. */
@@ -746,9 +870,9 @@ export class LibraryStore {
 
 	/** Totals, and how many documents have vectors for this model. */
 	counts(
-		model?: string,
-		dimension: number | undefined = model
-			? this.knownDimension(model)
+		named?: string,
+		dimension: number | undefined = named
+			? this.knownDimension(this.modelKey(named))
 			: undefined,
 	): {
 		collections: number;
@@ -756,6 +880,7 @@ export class LibraryStore {
 		chunks: number;
 		embeddedDocuments: number;
 	} {
+		const model = named ? this.modelKey(named) : undefined;
 		const one = (sql: string, ...args: unknown[]) =>
 			Number(this.db.prepare(sql).get(...args)?.n ?? 0);
 		return {

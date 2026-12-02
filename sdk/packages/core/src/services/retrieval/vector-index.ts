@@ -198,6 +198,17 @@ export class VectorIndex implements VectorSearcher {
 		await table?.delete(`document_id IN (${integers(documentIds)})`);
 	}
 
+	/** Delete some passages' vectors from one model's set. */
+	async deleteChunksIn(
+		model: string,
+		dimension: number,
+		chunkIds: readonly number[],
+	): Promise<void> {
+		if (chunkIds.length === 0) return;
+		const table = await this.table(model, dimension);
+		await table?.delete(`chunk_id IN (${integers(chunkIds)})`);
+	}
+
 	/** Every set of vectors there is: its table, the size of its vectors, and how many. */
 	async sets(): Promise<{ table: string; dimension: number; rows: number }[]> {
 		const sets: { table: string; dimension: number; rows: number }[] = [];

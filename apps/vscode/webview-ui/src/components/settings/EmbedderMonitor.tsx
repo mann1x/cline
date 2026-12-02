@@ -180,7 +180,7 @@ export function EmbedderMonitor({ ask }: { ask: (action: RetrievalAction) => Pro
 						: monitor.source === "xollama"
 							? `GPU ${Math.round(monitor.gpuUtil ?? 0)}% busy${monitor.modelLoaded ? "" : " (model not loaded: the busiest GPU)"}`
 							: monitor.reachable
-								? "not reported by this server (stock Ollama tells nothing); the speed below is the sign to read"
+								? "not reported by this server (it has neither llama.cpp's /metrics nor xOllama's /api/xollama/system; stock Ollama, for one, tells nothing); the speed below is the sign to read"
 								: `no answer${monitor.error ? `: ${monitor.error}` : ""}`}
 					{monitor.answerMs !== undefined ? ` · answered in ${monitor.answerMs} ms` : ""}
 				</div>
