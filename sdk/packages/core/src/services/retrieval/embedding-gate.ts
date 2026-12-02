@@ -257,6 +257,8 @@ interface LoadMonitor {
 	/** 0 (stressed: requests queued) to 1 (nobody else using it); undefined: unknown. */
 	room?: number;
 	last?: ServerLoad;
+	/** When a reading last counted (xOllama: one taken with nothing of ours running). */
+	cleanAt?: number;
 	failures: number;
 	/** Our pacing's share of the time, for telling our load from others'. */
 	ourDuty: () => number;
@@ -454,18 +456,23 @@ function startMonitor(
 			state.failures = 0;
 			state.last = load;
 			const gate = embedGateState(server);
-			// A GPU's use is averaged over the last moments: read just after a
-			// request of ours ended, it is still ours (pandorum, 2026-12-02:
-			// "GPU 66% busy" with nothing of ours in flight, read as others').
-			const justOurs =
-				gate?.lastEndedAt !== undefined &&
-				Date.now() - gate.lastEndedAt < RECENT_OURS_MS;
+			if (load.source === "xollama") {
+				// A GPU's use does not say whose it is. Read while a request of
+				// ours runs, or just after (the figure lags), it is skipped:
+				// counting it all as ours hid a benchmark at 99% (pandorum,
+				// 2026-12-02: three requests at Background beside Kombustor),
+				// counting it as others' throttled us on our own load. A paced
+				// run leaves gaps; the readings in them are the clean ones.
+				const ours =
+					(gate?.inFlight ?? 0) > 0 ||
+					(gate?.lastEndedAt !== undefined &&
+						Date.now() - gate.lastEndedAt < RECENT_OURS_MS);
+				if (ours) return;
+			}
+			state.cleanAt = Date.now();
 			const target = roomFromLoad(
 				load,
-				load.source === "llama.cpp"
-					? (gate?.inFlightTexts ?? 0)
-					: Math.max(gate?.inFlight ?? 0, justOurs ? 1 : 0),
-				state.ourDuty(),
+				load.source === "llama.cpp" ? (gate?.inFlightTexts ?? 0) : 0,
 			);
 			// Smooth: a moment's burst moves the pace a little, a lasting one all
 			// the way. Stress is followed faster than calm.
@@ -499,6 +506,10 @@ function startMonitor(
  */
 /** How long after a request of ours a GPU reading still counts as ours. */
 const RECENT_OURS_MS = 3000;
+/** Less room than this from the server's own figure: a paced run waits. */
+const HOLD_ROOM = 0.15;
+/** A paced run's GPU reading older than this: it pauses for a clean one. */
+const CLEAN_READING_MS = 60_000;
 /** Room enough for a paced run to use all its connections. */
 const ROOM_FOR_ALL = 0.8;
 
@@ -674,6 +685,7 @@ export function createEmbedPacer(
 		? startMonitor(server, baseUrl, options, () => dutyFor(current(), room()))
 		: undefined;
 	let disposed = false;
+	let held = false;
 	const sleep =
 		options.sleep ??
 		((ms: number, signal?: AbortSignal) =>
@@ -727,6 +739,23 @@ export function createEmbedPacer(
 				wake();
 			};
 			try {
+				// Others fill the embedder: a paced run stops until they are
+				// done (the Library yields; Memory has no pacer and goes on).
+				// Only the server's own figure holds it: our timings need our
+				// requests to move, so a hold on them would never lift.
+				// A run busy enough leaves no clean GPU reading: once a minute it
+				// pauses until one comes, so a benchmark started meanwhile is seen.
+				const stale = () =>
+					monitor?.last?.source === "xollama" &&
+					Date.now() - (monitor.cleanAt ?? 0) > CLEAN_READING_MS;
+				while (
+					current() !== "high" &&
+					((monitor?.room ?? 1) < HOLD_ROOM || stale())
+				) {
+					held = true;
+					await sleep(1000, signal);
+				}
+				held = false;
 				// Then the pace: the next request starts no sooner than the
 				// last finished one allows.
 				const wait = nextAt - Date.now();
@@ -745,6 +774,16 @@ export function createEmbedPacer(
 			const priority = current();
 			const name = priority[0].toUpperCase() + priority.slice(1);
 			if (priority === "high") return `${name}: unpaced`;
+			if (held && (monitor?.room ?? 1) >= HOLD_ROOM) {
+				return `${name}: pausing to read the embedder's GPU`;
+			}
+			if (held) {
+				const gpu =
+					monitor?.last?.source === "xollama"
+						? monitor.last.gpuUtil
+						: undefined;
+				return `${name}: waiting, ${gpu !== undefined ? `the embedder's GPU is ${Math.round(gpu)}% busy with other work` : "the embedder is full with other work"}`;
+			}
 			const now = room();
 			const duty = Math.round(dutyFor(priority, now) * 100);
 			if (now === undefined) return `${name}: sending ${duty}% of the time`;

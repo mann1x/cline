@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { embedTexts } from "./embedding-client";
 import {
 	__test__,
@@ -404,5 +404,47 @@ describe("pacing", () => {
 		one();
 		(await waiting)();
 		pacer.dispose();
+	});
+
+	it("holds a paced Library run while others fill the GPU, and goes on once they stop", async () => {
+		vi.useFakeTimers();
+		try {
+			let util = 99;
+			const fetch = (async (url: string) =>
+				url.endsWith("/api/xollama/system")
+					? new Response(
+							JSON.stringify({
+								devices: [{ id: "0", pci_id: "a", util_pct: util }],
+								models: [{ name: "m", devices: [{ id: "0" }] }],
+							}),
+						)
+					: new Response("no", {
+							status: 404,
+						})) as unknown as typeof globalThis.fetch;
+			const pacer = createEmbedPacer(
+				"http://hold-test:11434/v1",
+				"background",
+				{
+					fetch,
+					model: "m",
+				},
+			);
+			await vi.advanceTimersByTimeAsync(10);
+			let started = false;
+			const turn = pacer.turn().then((end) => {
+				started = true;
+				return end;
+			});
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect(started).toBe(false);
+			expect(pacer.describe()).toContain("99% busy with other work");
+			util = 3;
+			await vi.advanceTimersByTimeAsync(12_000);
+			expect(started).toBe(true);
+			(await turn)();
+			pacer.dispose();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
