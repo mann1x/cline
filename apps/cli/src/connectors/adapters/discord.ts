@@ -2,8 +2,6 @@ import {
 	createDiscordAdapter,
 	type DiscordAdapter,
 } from "@chat-adapter/discord";
-// Note: discord.js@14 declares undici ^6.27.0, but the root package.json
-// override ("undici": ">=7.29.0 <8") forces undici 7.x for CVE-2026-1525.
 import type { ChatStartSessionRequest } from "@cline/core";
 import {
 	createUserInstructionConfigService,
@@ -54,6 +52,9 @@ import {
 } from "../connector-questions";
 import { dispatchConnectorHook } from "../hooks";
 import { NEW_CARD_START_TOKEN } from "../new-card";
+// Note: discord.js@14 declares undici ^6.27.0, but the root package.json
+// override ("undici": ">=7.29.0 <8") forces undici 7.x for CVE-2026-1525.
+import { quietDiscordAdapter } from "../quiet-chats";
 import {
 	type PendingConnectorApproval,
 	truncateConnectorText,
@@ -1262,6 +1263,8 @@ class DiscordConnector extends ConnectorBase<
 			],
 			logger: consoleLogger,
 		}) as DiscordAdapter;
+		// A chat set to /quiet gets its messages without a notification.
+		quietDiscordAdapter(discord);
 		const bot = new Chat({
 			userName: options.userName,
 			adapters: { discord },

@@ -55,6 +55,7 @@ import {
 	takeNewCardDraft,
 	toolsOf,
 } from "./new-card";
+import { setChatQuiet, withNotification } from "./quiet-chats";
 import {
 	createConnectorRuntimeTurnStream,
 	formatConnectorApprovalPrompt,
@@ -1160,6 +1161,33 @@ export async function handleConnectorUserTurn<
 				return input.mentionFor
 					? "The approval bell is on: an approval that needs your answer mentions you, so it notifies you. Auto-approved tools do not ring."
 					: "The approval bell is on. Here every message from the bot already notifies you, so it adds nothing.";
+			},
+			quiet: async (args: string) => {
+				const current = await loadThreadState(
+					input.thread,
+					input.bindingsPath,
+					input.baseStartRequest,
+				);
+				const word = args.toLowerCase();
+				const next =
+					word === "on"
+						? true
+						: word === "off"
+							? false
+							: word === "toggle" || !word
+								? !current.quiet
+								: undefined;
+				if (next === undefined) return "Usage: /quiet [on|off]";
+				await persistMergedThreadState(
+					input.thread,
+					input.bindingsPath,
+					{ ...current, quiet: next || undefined } as TState,
+					input.errorLabel,
+				);
+				setChatQuiet(input.thread.id, next);
+				return next
+					? "Quiet: messages from this conversation arrive without a notification. Approvals and questions still notify. /quiet off to be notified again."
+					: "Notifications are back on for this conversation.";
 			},
 			async newConversation(args: string): Promise<boolean> {
 				const current = await loadThreadState(
@@ -2731,6 +2759,7 @@ function approvalDelayCard(approval: PendingConnectorApproval) {
  * platform has them, the text prompt (reply Y or N) everywhere and as the
  * fallback. `autoInSeconds`: the tool is auto-approved after that delay.
  */
+/** Notifies even in a quiet chat: it waits for the person. */
 export async function postConnectorApprovalPrompt<
 	TState extends ConnectorThreadState,
 >(
@@ -2738,6 +2767,19 @@ export async function postConnectorApprovalPrompt<
 	transport: string,
 	approval: PendingConnectorApproval,
 	options: { autoInSeconds?: number } = {},
+): Promise<void> {
+	await withNotification(thread.id, () =>
+		postConnectorApprovalPromptNow(thread, transport, approval, options),
+	);
+}
+
+async function postConnectorApprovalPromptNow<
+	TState extends ConnectorThreadState,
+>(
+	thread: Thread<TState>,
+	transport: string,
+	approval: PendingConnectorApproval,
+	options: { autoInSeconds?: number },
 ): Promise<void> {
 	const prompt = formatConnectorApprovalPrompt(approval);
 	if (BUTTON_TRANSPORTS.has(transport)) {
@@ -3065,9 +3107,20 @@ export async function maybeHandleConnectorApprovalReply<
  * The question: its options as buttons where the platform has them, numbered
  * in text everywhere and as the fallback. A question without options is text.
  */
+/** Notifies even in a quiet chat: it waits for the person. */
 export async function postConnectorQuestion<
 	TState extends ConnectorThreadState,
 >(
+	thread: Thread<TState>,
+	transport: string,
+	question: PendingConnectorQuestion,
+): Promise<void> {
+	await withNotification(thread.id, () =>
+		postConnectorQuestionNow(thread, transport, question),
+	);
+}
+
+async function postConnectorQuestionNow<TState extends ConnectorThreadState>(
 	thread: Thread<TState>,
 	transport: string,
 	question: PendingConnectorQuestion,

@@ -1,6 +1,7 @@
 import { markdownToFormattable } from "@gramio/format/markdown";
 import type { Thread } from "chat";
 import type { CliLoggerAdapter } from "../../logging/adapter";
+import { isChatQuiet } from "../quiet-chats";
 import type { ConnectorThreadState } from "../thread-bindings";
 
 const TELEGRAM_API_BASE = "https://api.telegram.org";
@@ -28,6 +29,7 @@ type TelegramSendMessagePayload = {
 	link_preview_options: {
 		is_disabled: true;
 	};
+	disable_notification?: boolean;
 };
 
 type TelegramApiResponse = {
@@ -145,6 +147,9 @@ function buildTelegramSendPayload(
 			: {}),
 		text: body,
 		...(entities.length > 0 ? { entities } : {}),
+		...(isChatQuiet(`telegram:${parsedThread.chatId}`)
+			? { disable_notification: true }
+			: {}),
 		link_preview_options: { is_disabled: true },
 	};
 }

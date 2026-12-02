@@ -49,6 +49,7 @@ import {
 } from "../connector-questions";
 import { dispatchConnectorHook } from "../hooks";
 import { NEW_CARD_START_TOKEN } from "../new-card";
+import { quietTelegramAdapter } from "../quiet-chats";
 import {
 	type PendingConnectorApproval,
 	truncateConnectorText,
@@ -955,6 +956,8 @@ class TelegramConnector extends ConnectorBase<
 			userName: options.botUsername,
 			logger,
 		});
+		// A chat set to /quiet gets its messages without a notification.
+		quietTelegramAdapter(telegram);
 		const bot = new Chat({
 			userName: options.botUsername,
 			adapters: { telegram },

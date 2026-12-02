@@ -1,5 +1,6 @@
 import type { SerializedThread, Thread } from "chat";
 import { readJsonFile, writeJsonFile } from "./common";
+import { setChatQuiet } from "./quiet-chats";
 
 export type ConnectorThreadState = {
 	sessionId?: string;
@@ -42,6 +43,8 @@ export type ConnectorThreadState = {
 	disabledMcpServers?: string[];
 	/** Approvals that need an answer ping the person (a mention). */
 	bell?: boolean;
+	/** Messages arrive without a notification; approvals and questions still notify. */
+	quiet?: boolean;
 	/** What this chat's last /new started with, the card's defaults. */
 	newDefaults?: import("./new-card").NewChoices;
 };
@@ -509,7 +512,9 @@ export async function loadThreadState<TState extends ConnectorThreadState>(
 		"Connector",
 		threadState?.participantKey,
 	);
-	return mergeThreadState(threadState, binding?.state, base);
+	const merged = mergeThreadState<TState>(threadState, binding?.state, base);
+	setChatQuiet(thread.id, merged.quiet === true);
+	return merged;
 }
 
 export function findBindingForParticipantKey<

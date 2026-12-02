@@ -67,6 +67,8 @@ export type ChatCommandContext = {
 	autoApprove?: (args: string) => Promise<string> | string;
 	/** The approval bell: on, off, toggle, or its state. */
 	bell?: (args: string) => Promise<string> | string;
+	/** Quiet: messages without a notification; on, off, or toggle. */
+	quiet?: (args: string) => Promise<string> | string;
 
 	fork?: () =>
 		| Promise<ForkSessionResult | undefined>
@@ -345,6 +347,11 @@ export const CONNECTOR_MENU_COMMANDS: ReadonlyArray<{
 		description: "Ping me when an approval needs an answer",
 	},
 	{
+		command: "quiet",
+		usage: "[on|off]",
+		description: "Messages without a notification (approvals still notify)",
+	},
+	{
 		command: "yolo",
 		usage: "[on|off|toggle]",
 		description: "Approve tool calls without asking",
@@ -503,6 +510,13 @@ function createDefaultChatCommandHost(): ChatCommandHost {
 			isAvailable: (context) => typeof context.autoApprove === "function",
 			run: async ({ args }, context) => {
 				await context.reply(await context.autoApprove!(args.join(" ").trim()));
+			},
+		})
+		.register("command", {
+			names: ["/quiet"],
+			isAvailable: (context) => typeof context.quiet === "function",
+			run: async ({ args }, context) => {
+				await context.reply(await context.quiet!(args.join(" ").trim()));
 			},
 		})
 		.register("command", {
