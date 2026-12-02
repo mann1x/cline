@@ -36,6 +36,7 @@ describe("the Hub card's other hubs", () => {
 			/>,
 		)
 		expect(screen.getByText("1234 5678")).toBeTruthy()
+		expect(screen.getByLabelText("Copy the pairing code")).toBeTruthy()
 		expect(screen.getByText(/this hub reaches it/)).toBeTruthy()
 		fireEvent.click(screen.getByTitle(/Remove solidpc/))
 		expect(run).toHaveBeenCalledWith({ op: "hub-mesh", verb: "remove", id: "p1" })

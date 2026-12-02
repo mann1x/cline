@@ -1,6 +1,7 @@
 import { StringRequest } from "@shared/proto/cline/common"
 import { VSCodeButton, VSCodeCheckbox, VSCodeDropdown, VSCodeOption, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 import { useCallback, useEffect, useState } from "react"
+import { CopyButton } from "@/components/common/CopyButton"
 import { StateServiceClient } from "@/services/grpc-client"
 import Section from "../Section"
 
@@ -670,6 +671,11 @@ export const HubMeshSection = ({
 					{mesh.pairCode && (
 						<span className="text-sm">
 							<span className="font-mono font-semibold tracking-wider">{mesh.pairCode.code}</span>
+							<CopyButton
+								ariaLabel="Copy the pairing code"
+								className="inline-flex align-middle"
+								textToCopy={mesh.pairCode.code}
+							/>
 							<span className="text-xs text-[var(--vscode-descriptionForeground)]">
 								{" "}
 								· enter it on the other hub; once, {minutesLeft} min left
