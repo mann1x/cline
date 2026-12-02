@@ -102,9 +102,18 @@ function startEmbedding(target: "library" | "memory", options: { auto?: boolean 
 	if (embedJobs[target]?.running) {
 		return undefined
 	}
-	const embedding = readEmbeddingEndpoint()
-	if (!embedding) {
+	const configured = readEmbeddingEndpoint()
+	if (!configured) {
 		throw new Error(describeEmbeddingEndpoint().problem ?? "No embedding model is set.")
+	}
+	// The connection limits follow the setting while the run goes: the gate
+	// reads them at each request, and a run kept the ones it started with
+	// (pandorum, 2026-12-02: 3 per service set, the run still held to 2).
+	const embedding = {
+		...configured,
+		get connections() {
+			return readEmbeddingEndpoint()?.connections ?? configured.connections
+		},
 	}
 	if (!options.auto) pausedByUser.delete(target)
 	const stop = new AbortController()
