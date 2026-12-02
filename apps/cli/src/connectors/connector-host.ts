@@ -6,7 +6,11 @@ import type {
 	HubSessionClient,
 	UserInstructionConfigService,
 } from "@cline/core";
-import { isUnusableSessionError } from "@cline/core";
+import {
+	isUnusableSessionError,
+	resolveDefaultMcpSettingsPath,
+	resolveMcpServerRegistrations,
+} from "@cline/core";
 import type { GeneratedMedia } from "@cline/shared";
 import type { SentMessage, Thread } from "chat";
 import { Actions, Button, Card, CardText } from "chat";
@@ -1161,6 +1165,11 @@ export async function handleConnectorUserTurn<
 					where: { kind: "hub" },
 					...(state.profile ? { profile: state.profile } : {}),
 					tools: toolsOf(state),
+					...(current.enableSpawn === false ? { agents: false } : {}),
+					...(current.enableTeams ? { teams: true } : {}),
+					...(current.disabledMcpServers?.length
+						? { mcpOff: current.disabledMcpServers }
+						: {}),
 				};
 				const start = async (
 					choices: NewChoices,
@@ -1277,6 +1286,11 @@ export async function handleConnectorUserTurn<
 							hostedBy: undefined,
 							pendingWindow: undefined,
 							newDefaults: choices,
+							enableSpawn: choices.agents !== false,
+							enableTeams: choices.teams === true,
+							disabledMcpServers: choices.mcpOff?.length
+								? choices.mcpOff
+								: undefined,
 						} as TState,
 						input.errorLabel,
 					);
@@ -1333,6 +1347,7 @@ export async function handleConnectorUserTurn<
 						running: row.status === "running" || row.status === "waiting",
 					})),
 					profiles: input.listProfiles ? await input.listProfiles() : [],
+					mcpServers: listEnabledMcpServers(),
 					hubFolder,
 				});
 				const message = await input.thread.post(renderNewCard(draft) as never);
@@ -2460,6 +2475,19 @@ async function settleCardMessage(
 
 /** The words of a message that only carried a picture or file. */
 export const ATTACHMENT_ONLY_TEXT = "(sent the attached file)";
+
+/** The MCP servers the settings enable: what a /new card can switch off. */
+function listEnabledMcpServers(): string[] {
+	try {
+		return resolveMcpServerRegistrations({
+			filePath: resolveDefaultMcpSettingsPath(),
+		})
+			.filter((registration) => registration.disabled !== true)
+			.map((registration) => registration.name);
+	} catch {
+		return [];
+	}
+}
 
 /** The chats that show the model's thinking behind a button. */
 const THINKING_TRANSPORTS = new Set(["telegram", "discord"]);

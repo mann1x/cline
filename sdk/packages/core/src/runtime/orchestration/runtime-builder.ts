@@ -396,6 +396,8 @@ async function loadConfiguredMcpTools(options: {
 	logger?: BasicLogger;
 	includeSettings: boolean;
 	agentPluginServers?: ReadonlyArray<AgentPluginPackageMcpServer>;
+	/** Left off for this session only (a chat's /new card). */
+	disabledServers?: readonly string[];
 }): Promise<{
 	tools: AgentTool[];
 	shutdown?: () => Promise<void>;
@@ -464,7 +466,10 @@ async function loadConfiguredMcpTools(options: {
 		return { tools: [] };
 	}
 
-	const enabled = registrations.filter((r) => r.disabled !== true);
+	const sessionOff = new Set(options.disabledServers ?? []);
+	const enabled = registrations.filter(
+		(r) => r.disabled !== true && !sessionOff.has(r.name),
+	);
 	const results = await Promise.allSettled(
 		enabled.map((r) =>
 			createMcpTools({
@@ -684,6 +689,7 @@ function normalizeConfig(
 		| "enableSpawnAgent"
 		| "enableAgentTeams"
 		| "disableMcpSettingsTools"
+		| "disabledMcpServers"
 		| "yolo"
 		| "missionLogIntervalSteps"
 		| "missionLogIntervalMs"
@@ -718,6 +724,7 @@ function normalizeConfig(
 				nodes: resolveSessionAgentNodes(config),
 			}) && config.enableAgentTeams === true,
 		disableMcpSettingsTools: config.disableMcpSettingsTools === true,
+		disabledMcpServers: config.disabledMcpServers ?? [],
 		yolo: config.yolo === true,
 		missionLogIntervalSteps:
 			typeof config.missionLogIntervalSteps === "number" &&
@@ -995,6 +1002,7 @@ export class DefaultRuntimeBuilder implements RuntimeBuilder {
 					logger: config.logger,
 					includeSettings: !normalized.disableMcpSettingsTools,
 					agentPluginServers: agentPluginMcpServers,
+					disabledServers: normalized.disabledMcpServers,
 				});
 				tools.push(...mcpRuntime.tools);
 				mcpShutdown = mcpRuntime.shutdown;

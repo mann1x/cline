@@ -37,6 +37,12 @@ export interface NewChoices {
 	/** Unset: the bot's own profile. */
 	profile?: string;
 	tools: NewTools;
+	/** Helper agents the model can start; unset is on. */
+	agents?: boolean;
+	/** Teammates; unset is off. */
+	teams?: boolean;
+	/** MCP servers left off for this conversation. */
+	mcpOff?: string[];
 }
 
 interface CardMessage {
@@ -49,8 +55,10 @@ interface NewCardDraft {
 	windows: string[];
 	joinable: JoinableConversation[];
 	profiles: string[];
+	/** The MCP servers the settings enable, by name. */
+	mcpServers: string[];
 	hubFolder: string;
-	view: "summary" | "where" | "profile" | "tools";
+	view: "summary" | "where" | "profile" | "tools" | "more";
 	message?: CardMessage;
 }
 
@@ -82,6 +90,14 @@ export function describeNewChoices(
 	} else if (choices.where.kind === "hub") {
 		lines.push(`Profile: ${choices.profile ?? "the bot's own"}`);
 		lines.push(`Tools: ${TOOLS_LABEL[choices.tools]}`);
+		if (choices.tools !== "off") {
+			lines.push(
+				`Agents: helpers ${choices.agents === false ? "off" : "on"}, teammates ${choices.teams ? "on" : "off"}`,
+			);
+			if (choices.mcpOff?.length) {
+				lines.push(`MCP off: ${choices.mcpOff.join(", ")}`);
+			}
+		}
 	} else {
 		lines.push("Profile and tools: the window's own");
 	}
@@ -171,6 +187,41 @@ export function renderNewCard(draft: NewCardDraft) {
 					]),
 				],
 			});
+		case "more": {
+			const off = new Set(draft.choices.mcpOff ?? []);
+			return Card({
+				title: "New conversation · more",
+				children: [
+					CardText(
+						draft.mcpServers.length > 0
+							? "Agents, and the MCP servers this conversation uses (✓ on, ✗ off). Servers off in the MCP settings are not listed."
+							: "Agents. No MCP server is on in the MCP settings.",
+					),
+					...rows([
+						button(
+							draft,
+							"a:agents",
+							`Helper agents: ${draft.choices.agents === false ? "off" : "on"}`,
+						),
+						button(
+							draft,
+							"a:teams",
+							`Teammates: ${draft.choices.teams ? "on" : "off"}`,
+						),
+						...draft.mcpServers
+							.slice(0, 17)
+							.map((name, index) =>
+								button(
+									draft,
+									`m:${index}`,
+									clip(`${off.has(name) ? "✗" : "✓"} ${name}`),
+								),
+							),
+						back,
+					]),
+				],
+			});
+		}
 		case "tools":
 			return Card({
 				title: "New conversation · tools",
@@ -196,6 +247,9 @@ export function renderNewCard(draft: NewCardDraft) {
 							? [
 									button(draft, "v:profile", "Profile"),
 									button(draft, "v:tools", "Tools"),
+									...(draft.choices.tools !== "off"
+										? [button(draft, "v:more", "More…")]
+										: []),
 								]
 							: []),
 						button(draft, "start", "Start", true),
@@ -215,6 +269,7 @@ export function createNewCardDraft(
 		windows: string[];
 		joinable?: JoinableConversation[];
 		profiles: string[];
+		mcpServers?: string[];
 		hubFolder: string;
 	},
 ): NewCardDraft {
@@ -236,10 +291,19 @@ export function createNewCardDraft(
 			...input.choices,
 			where,
 			...(profile ? { profile } : { profile: undefined }),
+			// A server since removed from the settings is not kept off.
+			...(input.choices.mcpOff
+				? {
+						mcpOff: input.choices.mcpOff.filter((name) =>
+							(input.mcpServers ?? []).includes(name),
+						),
+					}
+				: {}),
 		},
 		windows: input.windows,
 		joinable: input.joinable ?? [],
 		profiles: input.profiles,
+		mcpServers: input.mcpServers ?? [],
 		hubFolder: input.hubFolder,
 		view: "summary",
 	};
@@ -287,12 +351,33 @@ export function pressNewCard(
 	}
 	switch (op) {
 		case "v":
-			if (arg === "where" || arg === "profile" || arg === "tools")
+			if (
+				arg === "where" ||
+				arg === "profile" ||
+				arg === "tools" ||
+				arg === "more"
+			)
 				draft.view = arg;
 			return { kind: "redraw" };
 		case "back":
 			draft.view = "summary";
 			return { kind: "redraw" };
+		case "a":
+			// Toggles stay on the More view: several are usually changed at once.
+			if (arg === "agents")
+				draft.choices.agents = draft.choices.agents === false;
+			if (arg === "teams") draft.choices.teams = !draft.choices.teams;
+			return { kind: "redraw" };
+		case "m": {
+			const name = draft.mcpServers[Number(arg)];
+			if (name) {
+				const off = new Set(draft.choices.mcpOff ?? []);
+				if (off.has(name)) off.delete(name);
+				else off.add(name);
+				draft.choices.mcpOff = [...off];
+			}
+			return { kind: "redraw" };
+		}
 		case "j": {
 			const entry = draft.joinable[Number(arg)];
 			if (entry) {

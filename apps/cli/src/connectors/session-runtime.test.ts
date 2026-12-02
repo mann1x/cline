@@ -326,6 +326,20 @@ describe("buildThreadStartRequest", () => {
 		).toBe(false);
 	});
 
+	it("follows the chat's agents and MCP choices from the /new card", () => {
+		const request = buildThreadStartRequest(base, {
+			enableSpawn: false,
+			enableTeams: true,
+			disabledMcpServers: ["github"],
+		});
+		expect(request.enableSpawn).toBe(false);
+		expect(request.enableTeams).toBe(true);
+		expect(request.disabledMcpServers).toEqual(["github"]);
+		expect(
+			buildThreadStartRequest(base, {}).disabledMcpServers,
+		).toBeUndefined();
+	});
+
 	it("uses a chat's own prompt only for its own folder and the model it was written for", () => {
 		const start = { ...base, systemPrompt: "template prompt" };
 		const key = connectorPromptKey(start);

@@ -22,6 +22,8 @@ export interface ChatRuntimeConfig extends SessionPromptConfig {
 	enableSpawn?: boolean;
 	enableTeams?: boolean;
 	disableMcpSettingsTools?: boolean;
+	/** MCP servers this session leaves off, beside those the settings disable. */
+	disabledMcpServers?: string[];
 	/** Additional Agent Plugins package roots resolved by the hub runtime. */
 	agentPluginPaths?: string[];
 	autoApproveTools?: boolean;

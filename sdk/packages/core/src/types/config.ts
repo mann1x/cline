@@ -339,6 +339,8 @@ export interface CoreRuntimeFeatures {
 	 */
 	documentReader?: DocumentReaderSettings;
 	disableMcpSettingsTools?: boolean;
+	/** MCP servers this session leaves off, beside those the settings disable. */
+	disabledMcpServers?: string[];
 	yolo?: boolean;
 }
 

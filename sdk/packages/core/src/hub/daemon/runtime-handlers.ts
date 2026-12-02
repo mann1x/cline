@@ -116,6 +116,9 @@ export function createLocalHubScheduleRuntimeHandlers(
 					enableSpawnAgent: request.enableSpawn !== false,
 					enableAgentTeams: request.enableTeams !== false,
 					disableMcpSettingsTools: request.disableMcpSettingsTools,
+					...(request.disabledMcpServers?.length
+						? { disabledMcpServers: request.disabledMcpServers }
+						: {}),
 					agentPluginPaths: request.agentPluginPaths,
 					missionLogIntervalSteps: request.missionStepInterval,
 					missionLogIntervalMs: request.missionTimeIntervalMs,

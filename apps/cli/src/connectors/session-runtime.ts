@@ -301,10 +301,14 @@ export function buildThreadStartRequest<TState extends ConnectorThreadState>(
 					),
 				}
 			: {}),
-		enableSpawn: enableTools,
+		enableSpawn: enableTools !== false && state.enableSpawn !== false,
 		// Teammates are opt-in, as in VS Code and the CLI: tools alone do not
 		// bring the eighteen team tools into every connector request.
-		enableTeams: enableTools !== false && base.enableTeams === true,
+		enableTeams:
+			enableTools !== false && (state.enableTeams ?? base.enableTeams === true),
+		...(state.disabledMcpServers?.length
+			? { disabledMcpServers: state.disabledMcpServers }
+			: {}),
 		autoApproveTools: readOnly ? false : autoApproveTools,
 		cwd: state.cwd || base.cwd,
 		workspaceRoot: state.workspaceRoot || base.workspaceRoot,

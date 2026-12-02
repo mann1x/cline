@@ -433,6 +433,9 @@ export class HubSessionClient {
 				enableSpawnAgent: request.enableSpawn !== false,
 				enableAgentTeams: request.enableTeams === true,
 				disableMcpSettingsTools: request.disableMcpSettingsTools,
+				...(request.disabledMcpServers?.length
+					? { disabledMcpServers: request.disabledMcpServers }
+					: {}),
 				agentPluginPaths: request.agentPluginPaths,
 				missionLogIntervalSteps: request.missionStepInterval,
 				missionLogIntervalMs: request.missionTimeIntervalMs,
@@ -605,6 +608,9 @@ export class HubSessionClient {
 								enableSpawnAgent: request.enableSpawn !== false,
 								enableAgentTeams: request.enableTeams === true,
 								disableMcpSettingsTools: request.disableMcpSettingsTools,
+								...(request.disabledMcpServers?.length
+									? { disabledMcpServers: request.disabledMcpServers }
+									: {}),
 								agentPluginPaths: request.agentPluginPaths,
 								missionLogIntervalSteps: request.missionStepInterval,
 								missionLogIntervalMs: request.missionTimeIntervalMs,

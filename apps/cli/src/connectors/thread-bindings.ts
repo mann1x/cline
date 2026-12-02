@@ -34,6 +34,12 @@ export type ConnectorThreadState = {
 	 * before approving (0: at once), so a delayed one can still be denied.
 	 */
 	autoApprove?: Record<string, number>;
+	/** Helper agents (spawn): unset is on. */
+	enableSpawn?: boolean;
+	/** Teammates: unset follows the bot's setting. */
+	enableTeams?: boolean;
+	/** MCP servers this chat's conversations leave off. */
+	disabledMcpServers?: string[];
 	/** Approvals that need an answer ping the person (a mention). */
 	bell?: boolean;
 	/** What this chat's last /new started with, the card's defaults. */
