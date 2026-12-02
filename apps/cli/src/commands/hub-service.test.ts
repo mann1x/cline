@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	buildHubServiceConfig,
 	elevatedHostScript,
+	hubFirewallCommands,
 	parseScQc,
 	parseScQuery,
 	parseWhoamiSid,
@@ -86,6 +87,23 @@ describe("hub service", () => {
 		expect(script).toContain("-ArgumentList @('install', '--sid', 'S-1-5')");
 		expect(script).toContain("-Verb RunAs -Wait -PassThru");
 		expect(script).toContain("exit $p.ExitCode");
+	});
+
+	it("adds the firewall rule under the same prompt, keeping the host's exit code", () => {
+		const script = elevatedHostScript(
+			"C:\\h\\host.exe",
+			["install"],
+			hubFirewallCommands("C:\\d\\bin\\cline.exe"),
+		);
+		expect(script.match(/-Verb RunAs/g)?.length).toBe(1);
+		const encoded = /-EncodedCommand', '([^']+)'/.exec(script)?.[1] ?? "";
+		const inner = Buffer.from(encoded, "base64").toString("utf16le");
+		expect(inner.indexOf("& 'C:\\h\\host.exe' @('install')")).toBe(0);
+		expect(inner).toContain("$code = $LASTEXITCODE");
+		expect(inner).toContain(
+			"netsh advfirewall firewall add rule name='Cerebriline hub (other hubs)' dir=in action=allow program='C:\\d\\bin\\cline.exe' protocol=TCP profile=private",
+		);
+		expect(inner.endsWith("exit $code")).toBe(true);
 	});
 });
 

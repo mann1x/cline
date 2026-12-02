@@ -143,13 +143,51 @@ export function psQuote(value: string): string {
 }
 
 /** The PowerShell that runs `host args` elevated and exits with its code. */
-export function elevatedHostScript(hostPath: string, args: string[]): string {
+export function elevatedHostScript(
+	hostPath: string,
+	args: string[],
+	/** PowerShell run after the host under the same prompt; failures ignored. */
+	after: string[] = [],
+): string {
 	const list = args.map(psQuote).join(", ");
+	if (after.length === 0) {
+		return [
+			"$ErrorActionPreference = 'Stop'",
+			`$p = Start-Process -FilePath ${psQuote(hostPath)} -ArgumentList @(${list}) -Verb RunAs -Wait -PassThru -WindowStyle Hidden`,
+			"exit $p.ExitCode",
+		].join("; ");
+	}
+	// One administrator prompt for both: an elevated PowerShell runs the host,
+	// then the rest, and exits with the host's code.
+	const inner = [
+		`& ${psQuote(hostPath)} @(${list})`,
+		"$code = $LASTEXITCODE",
+		...after.map((line) => `try { ${line} } catch {}`),
+		"exit $code",
+	].join("; ");
+	const encoded = Buffer.from(inner, "utf16le").toString("base64");
 	return [
 		"$ErrorActionPreference = 'Stop'",
-		`$p = Start-Process -FilePath ${psQuote(hostPath)} -ArgumentList @(${list}) -Verb RunAs -Wait -PassThru -WindowStyle Hidden`,
+		`$p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-NonInteractive', '-EncodedCommand', '${encoded}') -Verb RunAs -Wait -PassThru -WindowStyle Hidden`,
 		"exit $p.ExitCode",
 	].join("; ");
+}
+
+/** The firewall rule that lets paired hubs reach this one (Private networks). */
+export const HUB_FIREWALL_RULE = "Cerebriline hub (other hubs)";
+
+/**
+ * Lets other hubs reach the hub's listener: Windows Firewall blocks a
+ * service's inbound connections and no prompt ever shows for it. Per program,
+ * so a changed port needs no new rule; Private networks only. Nothing
+ * listens unless "Let other hubs connect" is on.
+ */
+export function hubFirewallCommands(runtimePath: string): string[] {
+	const name = `name=${psQuote(HUB_FIREWALL_RULE)}`;
+	return [
+		`netsh advfirewall firewall delete rule ${name} | Out-Null`,
+		`netsh advfirewall firewall add rule ${name} dir=in action=allow program=${psQuote(runtimePath)} protocol=TCP profile=private | Out-Null`,
+	];
 }
 
 interface RunResult {
@@ -328,12 +366,11 @@ export async function installHubService(
 		"Windows asks once for administrator rights to register the service.",
 	);
 	const elevated = await powershell(
-		elevatedHostScript(paths.hostPath, [
-			"install",
-			"--sid",
-			sid,
-			...(autoStart ? ["--auto"] : []),
-		]),
+		elevatedHostScript(
+			paths.hostPath,
+			["install", "--sid", sid, ...(autoStart ? ["--auto"] : [])],
+			hubFirewallCommands(paths.runtimePath),
+		),
 	);
 	if (elevated.code !== 0) {
 		const detail = elevated.stderr.trim().split(/\r?\n/)[0] ?? "";

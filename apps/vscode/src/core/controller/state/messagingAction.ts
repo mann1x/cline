@@ -1,6 +1,11 @@
 import { spawn } from "node:child_process"
 import path from "node:path"
-import { buildConnectorConnectArgs, CONNECTOR_PLATFORMS, type ConnectorChannelsResponse } from "@cline/shared"
+import {
+	buildConnectorConnectArgs,
+	CONNECTOR_PLATFORMS,
+	type ConnectorChannelsResponse,
+	type HubCommandName,
+} from "@cline/shared"
 import {
 	connectorSecretKey,
 	ensureHubWorkspace,
@@ -74,6 +79,8 @@ interface MessagingStatus {
 	hubFolder?: string
 	/** Whether hub sessions are confined, and their extra writable folders. */
 	hubSandbox?: { enabled: boolean; extraFolders: string[] }
+	/** Other hubs: the hub's mesh.status (absent from a hub without the mesh). */
+	hubMesh?: Record<string, unknown>
 }
 
 /**
@@ -123,6 +130,8 @@ async function status(cli: string | undefined, hub: HubEndpoint | undefined): Pr
 			| { supervised?: unknown[] }
 			| undefined
 		out.supervised = supervised?.supervised ?? []
+		const mesh = await messagingHubCommand(hub, "mesh.status").catch(() => undefined)
+		if (mesh && typeof mesh === "object") out.hubMesh = mesh as Record<string, unknown>
 	}
 	out.platform = process.platform
 	out.hubFolder = resolveHubWorkspace()
@@ -263,6 +272,42 @@ export async function messagingAction(_controller: Controller, request: StringRe
 					(unlabelError ? ` Some folders kept their write label: ${unlabelError}` : ""),
 				...(await status(cli.executable, hub)),
 			})
+		}
+		if (op === "hub-mesh") {
+			const verb = typeof action.verb === "string" ? action.verb : "status"
+			const commands: Record<string, HubCommandName> = {
+				status: "mesh.status",
+				set: "mesh.set",
+				code: "mesh.pair_code",
+				pair: "mesh.pair",
+				remove: "mesh.remove",
+			}
+			const command = commands[verb]
+			if (!command) return answer({ ok: false, error: `Unknown mesh command "${verb}".` })
+			const payload: Record<string, unknown> = {}
+			for (const key of ["enabled", "port", "name", "host", "code", "id"] as const) {
+				if (action[key] !== undefined) payload[key] = action[key]
+			}
+			try {
+				await messagingHubCommand(hub, command, payload)
+				const messages: Record<string, string> = {
+					set: "Saved.",
+					code: "Enter this code on the other hub, under Add a hub. It works once, for 10 minutes.",
+					pair: "Paired.",
+					remove: "Removed: its token no longer works, both ways.",
+				}
+				return answer({
+					ok: true,
+					...(messages[verb] ? { message: messages[verb] } : {}),
+					...(await status(cli.executable, hub)),
+				})
+			} catch (error) {
+				return answer({
+					ok: false,
+					error: error instanceof Error ? error.message : String(error),
+					...(await status(cli.executable, hub)),
+				})
+			}
 		}
 		if (op === "hub-folder") {
 			const folder = writeHubWorkspace(typeof action.folder === "string" ? action.folder : "")

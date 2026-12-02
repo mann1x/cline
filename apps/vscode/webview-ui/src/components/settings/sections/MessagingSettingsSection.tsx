@@ -117,6 +117,7 @@ interface Status {
 	hubFolder?: string
 	/** Whether hub sessions are confined, and the extra folders they may write. */
 	hubSandbox?: { enabled: boolean; extraFolders: string[] }
+	hubMesh?: HubMeshStatus
 }
 
 /** The service's words on each system: what it is, and what each switch does there. */
@@ -595,6 +596,151 @@ export const HubSandbox = ({
 	)
 }
 
+export interface HubMeshStatus {
+	enabled: boolean
+	listening: boolean
+	port: number
+	name: string
+	id: string
+	problem?: string
+	pairCode?: { code: string; expiresAt: number }
+	peers: Array<{
+		id: string
+		name: string
+		address?: string
+		port?: number
+		inbound: boolean
+		outbound: boolean
+		addedAt: string
+	}>
+}
+
+/** "host" or "host:port" as typed; the port is the default when left out. */
+export function parseHubAddress(typed: string): { host: string; port?: number } | undefined {
+	const text = typed.trim()
+	if (!text) return undefined
+	const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(text)
+	if (bracketed) return { host: bracketed[1], ...(bracketed[2] ? { port: Number(bracketed[2]) } : {}) }
+	const parts = text.split(":")
+	if (parts.length === 2 && /^\d+$/.test(parts[1])) return { host: parts[0], port: Number(parts[1]) }
+	return { host: text }
+}
+
+/**
+ * Other hubs: this hub's listener, a pairing code to show, the form to pair
+ * with another hub, and the peers. Typed fields are drafts of their own: a
+ * status refresh never writes into them.
+ */
+export const HubMeshSection = ({
+	mesh,
+	busy,
+	run,
+}: {
+	mesh: HubMeshStatus
+	busy: boolean
+	run: (action: Record<string, unknown>) => Promise<boolean>
+}) => {
+	const [address, setAddress] = useState("")
+	const [code, setCode] = useState("")
+	const minutesLeft = mesh.pairCode ? Math.max(0, Math.ceil((mesh.pairCode.expiresAt - Date.now()) / 60_000)) : 0
+	const target = parseHubAddress(address)
+	return (
+		<div className="flex flex-col gap-1 mt-1">
+			<VSCodeCheckbox
+				checked={mesh.enabled}
+				disabled={busy}
+				onChange={(event) => {
+					const want = (event.target as HTMLInputElement).checked
+					if (want !== mesh.enabled) run({ op: "hub-mesh", verb: "set", enabled: want })
+				}}>
+				Let other hubs connect
+			</VSCodeCheckbox>
+			<span className="text-xs text-[var(--vscode-descriptionForeground)] ml-6">
+				{mesh.problem
+					? mesh.problem
+					: mesh.listening
+						? `Listening on port ${mesh.port} as "${mesh.name}", for paired hubs only. A paired hub can list, join and start conversations here.`
+						: "Off: no other hub can reach this one. This hub can still pair with others below."}
+			</span>
+			{mesh.listening && (
+				<div className="flex items-center gap-2 ml-6 flex-wrap">
+					<VSCodeButton appearance="secondary" disabled={busy} onClick={() => run({ op: "hub-mesh", verb: "code" })}>
+						Pair code
+					</VSCodeButton>
+					{mesh.pairCode && (
+						<span className="text-sm">
+							<span className="font-mono font-semibold tracking-wider">{mesh.pairCode.code}</span>
+							<span className="text-xs text-[var(--vscode-descriptionForeground)]">
+								{" "}
+								· enter it on the other hub; once, {minutesLeft} min left
+							</span>
+						</span>
+					)}
+				</div>
+			)}
+			<span className="text-xs mt-2 font-semibold">Add a hub</span>
+			<div className="flex gap-2 flex-wrap items-center">
+				<VSCodeTextField
+					disabled={busy}
+					onInput={(event) => setAddress((event.target as HTMLInputElement).value)}
+					placeholder="192.168.1.20 or host:38117"
+					value={address}>
+					Address
+				</VSCodeTextField>
+				<VSCodeTextField
+					disabled={busy}
+					onInput={(event) => setCode((event.target as HTMLInputElement).value)}
+					placeholder="1234 5678"
+					value={code}>
+					Code shown there
+				</VSCodeTextField>
+				<VSCodeButton
+					appearance="secondary"
+					className="self-end"
+					disabled={busy || !target || code.replace(/[\s-]/g, "").length !== 8}
+					onClick={async () => {
+						if (!target) return
+						if (await run({ op: "hub-mesh", verb: "pair", host: target.host, port: target.port, code })) {
+							setAddress("")
+							setCode("")
+						}
+					}}>
+					Pair
+				</VSCodeButton>
+			</div>
+			<span className="text-xs text-[var(--vscode-descriptionForeground)]">
+				On the other hub turn on "Let other hubs connect" and press Pair code. Its certificate is checked against the
+				code, so nothing in between can pose as it.
+			</span>
+			{mesh.peers.length > 0 && (
+				<div className="flex flex-col gap-1 mt-1">
+					{mesh.peers.map((peer) => (
+						<div className="flex items-center gap-2 text-sm" key={peer.id}>
+							<span className="font-semibold">{peer.name}</span>
+							<span className="text-xs text-[var(--vscode-descriptionForeground)]">
+								{[
+									peer.address ? `${peer.address}${peer.port ? `:${peer.port}` : ""}` : undefined,
+									peer.outbound ? "this hub reaches it" : undefined,
+									peer.inbound ? "it reaches this hub" : undefined,
+								]
+									.filter(Boolean)
+									.join(" · ")}
+							</span>
+							<VSCodeButton
+								appearance="icon"
+								disabled={busy}
+								onClick={() => run({ op: "hub-mesh", verb: "remove", id: peer.id })}
+								title={`Remove ${peer.name}: its token stops working`}>
+								Remove
+							</VSCodeButton>
+						</div>
+					))}
+				</div>
+			)}
+		</div>
+	)
+}
+
 const HubPanel = ({
 	status,
 	busy,
@@ -619,6 +765,7 @@ const HubPanel = ({
 			</p>
 			<HubFolder busy={busy} folder={status.hubFolder} run={run} />
 			<HubSandbox busy={busy} platform={status.platform} run={run} sandbox={status.hubSandbox} />
+			{status.hubMesh && <HubMeshSection busy={busy} mesh={status.hubMesh} run={run} />}
 			<div className="flex gap-2 flex-wrap">
 				{up ? (
 					<>
