@@ -88,10 +88,25 @@ function name(cn: string): Buffer {
 	return seq(set(seq(oid("2.5.4.3"), tlv(0x0c, Buffer.from(cn)))));
 }
 
+/**
+ * Virtual interfaces no other hub dials: container bridges (Docker, libvirt)
+ * and Windows' Hyper-V/WSL switches. Their addresses change with every
+ * network made, and each change would reissue the certificate.
+ */
+export function isVirtualInterface(name: string): boolean {
+	return (
+		/^(docker|br-|veth|virbr|cni|flannel|cali|podman|lxc|lxd)/i.test(name) ||
+		/^vEthernet \((WSL|Default Switch)/i.test(name)
+	);
+}
+
 /** The names a hub's certificate carries: its own, the host's, loopback and every LAN IPv4 address. */
-export function localHubNames(): { dns: string[]; ips: string[] } {
+export function localHubNames(
+	interfaces: ReturnType<typeof networkInterfaces> = networkInterfaces(),
+): { dns: string[]; ips: string[] } {
 	const ips = new Set<string>(["127.0.0.1"]);
-	for (const entries of Object.values(networkInterfaces())) {
+	for (const [name, entries] of Object.entries(interfaces)) {
+		if (isVirtualInterface(name)) continue;
 		for (const entry of entries ?? []) {
 			if (entry.family === "IPv4" && !entry.internal) ips.add(entry.address);
 		}
@@ -218,13 +233,12 @@ export function loadOrCreateHubIdentity(
 		const certPem = readFileSync(certPath, "utf8");
 		const keyPem = readFileSync(keyPath, "utf8");
 		const have = certificateNames(certPem);
-		const covered =
-			names.ips.every((ip) => have.ips.includes(ip)) &&
-			names.dns.every((n) => have.dns.includes(n));
-		if (covered) {
+		const same = (a: string[], b: string[]) =>
+			a.length === b.length && a.every((v) => b.includes(v));
+		if (same(names.ips, have.ips) && same(names.dns, have.dns)) {
 			return { certPem, keyPem, fingerprint: certificateFingerprint(certPem) };
 		}
-		// An address moved: same key, so peers still know this hub.
+		// Its addresses changed: same key, so peers still know this hub.
 		const reissued = createHubIdentity(new Date(), { keyPem, names });
 		writeFileSync(certPath, reissued.certPem);
 		return reissued;

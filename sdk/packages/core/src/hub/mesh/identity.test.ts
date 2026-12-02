@@ -10,6 +10,7 @@ import {
 	createHubIdentity,
 	HUB_TLS_NAME,
 	loadOrCreateHubIdentity,
+	localHubNames,
 } from "./identity";
 
 describe("the hub's identity", () => {
@@ -75,9 +76,39 @@ describe("the hub's identity", () => {
 		// Unchanged addresses keep the certificate as it is.
 		expect(
 			loadOrCreateHubIdentity(mesh, {
-				dns: [HUB_TLS_NAME],
-				ips: ["192.168.178.31"],
+				dns: [HUB_TLS_NAME, "pandorum"],
+				ips: ["192.168.178.31", "127.0.0.1"],
 			}).certPem,
 		).toBe(moved.certPem);
+		// One gone (a bridge filtered out): reissued without it, same key.
+		const fewer = loadOrCreateHubIdentity(mesh, {
+			dns: [HUB_TLS_NAME, "pandorum"],
+			ips: ["127.0.0.1"],
+		});
+		expect(certificateNames(fewer.certPem).ips).toEqual(["127.0.0.1"]);
+		expect(fewer.fingerprint).toBe(first.fingerprint);
+	});
+
+	it("leaves container bridges and the WSL switch out of its addresses", () => {
+		const entry = (address: string, internal = false) => ({
+			address,
+			netmask: "255.255.255.0",
+			family: "IPv4" as const,
+			mac: "00:00:00:00:00:00",
+			internal,
+			cidr: null,
+		});
+		const names = localHubNames({
+			lo: [entry("127.0.0.1", true)],
+			eno1: [entry("192.168.178.2")],
+			docker0: [entry("172.17.0.1")],
+			"br-1a2b3c": [entry("172.18.0.1")],
+			veth9f: [entry("169.254.1.1")],
+			virbr0: [entry("192.168.122.1")],
+			"vEthernet (WSL (Hyper-V firewall))": [entry("172.30.0.1")],
+			"vEthernet (Default Switch)": [entry("172.31.0.1")],
+			Ethernet: [entry("192.168.178.30")],
+		});
+		expect(names.ips).toEqual(["127.0.0.1", "192.168.178.2", "192.168.178.30"]);
 	});
 });
