@@ -1439,6 +1439,7 @@ function spawnAndCollect(
 		};
 		config.onInput({
 			write: writeInput,
+			processId: async () => childPid,
 			key: async (name) => {
 				if (name === "ctrl-c") {
 					// A pipe carries no Ctrl+C. On POSIX the command runs in its own

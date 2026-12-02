@@ -38,6 +38,8 @@ export interface CommandInputWriter {
 	write(text: string): void;
 	/** A named key; the executor maps it to what its process understands. */
 	key(name: CommandKey): void | Promise<void>;
+	/** The process the command runs in (a shell, for a terminal): for its windows. */
+	processId?(): Promise<number | undefined>;
 }
 
 /** The byte sequences a key stands for on a pipe or a terminal. */
@@ -156,6 +158,9 @@ export interface RunningCommand {
 	idleTimer?: NodeJS.Timeout;
 	/** Bumped by output and completion, so a wait wakes promptly. */
 	wake: Set<() => void>;
+	/** When its windows were last looked for, and what was said of them. */
+	windowsCheckedAt?: number;
+	windowsNoted?: string;
 }
 
 export interface WaitPolicy {

@@ -244,6 +244,7 @@ export interface ForegroundCommandIo {
 interface TerminalInputWriter {
 	write(text: string): void
 	key(name: string): void | Promise<void>
+	processId?(): Promise<number | undefined>
 }
 
 /** A terminal is a real console: keys go in as the bytes a keyboard sends. */
@@ -265,6 +266,8 @@ function terminalInputWriter(
 	terminalInfo: Parameters<VscodeTerminalManager["sendInterrupt"]>[0],
 ): TerminalInputWriter {
 	return {
+		// The terminal's shell: the command and what it starts are under it.
+		processId: async () => await terminalInfo.terminal.processId,
 		write: (text) => terminalInfo.terminal.sendText(text, false),
 		key: (name) => {
 			if (name === "ctrl-c") {

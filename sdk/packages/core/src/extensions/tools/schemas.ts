@@ -655,6 +655,31 @@ export const RunCommandsToolInputSchema = RunCommandsInputSchema.extend({
 				.describe(
 					"Also return an image of the terminal screen as a person sees it (colours, menus, full-screen programs), if you can see images.",
 				),
+			window: z
+				.object({
+					handle: z
+						.string()
+						.optional()
+						.describe("Which window, as listed; default the first."),
+					click: z
+						.array(z.number())
+						.optional()
+						.describe("[x, y] in the window's picture, in pixels."),
+					double: z.boolean().optional().describe("Double-click."),
+					right: z.boolean().optional().describe("Right-click."),
+					text: z.string().optional().describe("Type this into the window."),
+					keys: z
+						.array(z.string())
+						.optional()
+						.describe(
+							"Then press these: enter, tab, escape, space, backspace, delete, up, down, left, right, home, end, alt-f4, ctrl-a, ctrl-c, ctrl-s.",
+						),
+					close: z.boolean().optional().describe("Close the window."),
+				})
+				.optional()
+				.describe(
+					"A window the command opened (a game, an installer, an error box): {} lists them with a picture of the first; click, text/keys and close act on one, and the picture after comes back.",
+				),
 		})
 		.optional()
 		.describe(

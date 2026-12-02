@@ -17,6 +17,11 @@ import {
 	zodToJsonSchema,
 } from "@cline/shared";
 import { captureRunCommandsTimeout } from "../../services/telemetry/core-events";
+import {
+	noteCommandWindows,
+	runWindowRequest,
+	type WindowRequest,
+} from "./command-windows";
 import { CommandExitError, CommandTerminationError } from "./executors/bash";
 import { MAX_LINE_COUNT_SCAN } from "./executors/file-read";
 import {
@@ -27,6 +32,7 @@ import {
 	MAX_SEARCH_OUTPUT_CHARS,
 } from "./executors/output-limits";
 import { MAX_TEXT_STREAM_BYTES } from "./executors/whole-file";
+import { windowDriver } from "./gui-windows";
 import {
 	abandonedWriteMessage,
 	applySharedReadOptions,
@@ -1120,6 +1126,7 @@ const RUN_COMMANDS_INTERACTION =
 	"Output is plain text: colour and cursor codes are removed (the entry says so when there were some) and a line redrawn in place, such as a progress bar, shows only its last state; UTF-8 text is left as it is. " +
 	'"colors": true, on the call or in "input", keeps the codes, written out as \\e[31m, to check what a program emits. ' +
 	'{"input": {"id": "cmd-1", "screenshot": true}} also returns an image of the terminal screen as a person sees it (colours, menus, full-screen programs) when you can see images, and the screen as text otherwise. ' +
+	'A command that opens a window of its own (a game, an installer, an error box waiting for a click) is said so in its still-running result; {"input": {"id": "cmd-1", "window": {}}} returns a picture of it, and "click": [x, y], "text", "keys" or "close": true inside "window" act on it. ' +
 	"Each command is first checked with the shell's own parser; one that cannot parse (an unclosed quote or bracket) is not run, and the entry says where the parser stopped. ";
 
 /**
@@ -1278,6 +1285,36 @@ export function createShellTool(
 				fields.input !== undefined &&
 				fields.commands === undefined
 			) {
+				const request =
+					fields.input !== null && typeof fields.input === "object"
+						? (fields.input as Record<string, unknown>)
+						: undefined;
+				if (
+					request?.window !== undefined &&
+					request.window !== null &&
+					typeof request.window === "object" &&
+					typeof request.id === "string"
+				) {
+					const target = running.get(request.id);
+					if (!target || target.done) {
+						return [
+							{
+								query: `${request.id} window`,
+								result: "",
+								error: `No running command "${request.id}". {"input": {"list": true}} lists them.`,
+								success: false,
+							},
+						];
+					}
+					return (await runWindowRequest(
+						target,
+						request.window as WindowRequest,
+						{
+							driver: await windowDriver(),
+							seesImages: context.metadata?.modelSupportsImages === true,
+						},
+					)) as unknown as ToolOperationResult[];
+				}
 				let entry: RunningCommand | undefined;
 				const result = await continueRunningCommand(fields.input, {
 					running,
@@ -1292,7 +1329,11 @@ export function createShellTool(
 					typeof fields.input === "object" &&
 					(fields.input as Record<string, unknown>).screenshot === true;
 				if (!asked || !entry) {
-					return [result];
+					return await noteCommandWindows(
+						[result],
+						(id) => running.get(id),
+						windowDriver,
+					);
 				}
 				return (await withScreenshot(result, entry, {
 					driver: config.createRenderDriver
@@ -1309,7 +1350,7 @@ export function createShellTool(
 				normalizeRunCommandsInput(input),
 			);
 
-			return executeShellCommands(commands, {
+			const started = await executeShellCommands(commands, {
 				executor,
 				cwd,
 				context,
@@ -1323,6 +1364,12 @@ export function createShellTool(
 				waitSeconds: fields?.wait_seconds,
 				colors: fields?.colors === true,
 			});
+			// A command still running with a window up says so.
+			return await noteCommandWindows(
+				started,
+				(id) => running.get(id),
+				windowDriver,
+			);
 		},
 	});
 
