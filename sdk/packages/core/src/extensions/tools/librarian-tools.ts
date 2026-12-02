@@ -28,6 +28,10 @@ import {
 	TRASH_DAYS,
 } from "../../services/retrieval/catalogue";
 import {
+	createEmbedPacer,
+	EmbedHeldError,
+} from "../../services/retrieval/embedding-gate";
+import {
 	fingerprintSimilarity,
 	textFingerprint,
 } from "../../services/retrieval/fingerprint";
@@ -528,6 +532,18 @@ function placeFor(
 	};
 }
 
+/** How long adding a book waits for a busy embedder before answering. */
+const BOOK_HOLD_LIMIT_MS = 10_000;
+/** The catch-up running per library, so adding books starts only one. */
+const catchingUp = new Map<Library, Promise<unknown>>();
+/** The held pacer behind an embed error, wrapped or not. */
+function heldError(error: unknown): EmbedHeldError | undefined {
+	for (let e: unknown = error; e; e = (e as { cause?: unknown }).cause) {
+		if (e instanceof EmbedHeldError) return e;
+	}
+	return undefined;
+}
+
 async function embedNew(
 	library: Library,
 	config: LibraryToolsConfig,
@@ -536,28 +552,66 @@ async function embedNew(
 	signal?: AbortSignal,
 ): Promise<string | undefined> {
 	if (!config.embedding) return undefined;
+	const embedding = config.embedding;
+	// Paced like the Library's own runs, at its priority: unpaced, each book
+	// added embedded at full speed beside a GPU benchmark, and started one
+	// more catch-up of the whole Library (pandorum, 2026-12-02: Kombustor at
+	// 100% and several running). The book gives up after a short hold, so
+	// the task answers; the catch-up waits as long as it takes.
+	const pacer = (holdLimitMs?: number) =>
+		createEmbedPacer(embedding.baseUrl, config.settings.embeddingPriority, {
+			model: embedding.model,
+			parallel: () => embedding.connections?.perService ?? 1,
+			...(embedding.apiKey
+				? { headers: { Authorization: `Bearer ${embedding.apiKey}` } }
+				: {}),
+			...(holdLimitMs !== undefined ? { holdLimitMs } : {}),
+		});
+	const startCatchUp = () => {
+		// One at a time: a second book added meanwhile is in the same catch-up.
+		if (catchingUp.has(library)) return;
+		const catchUpPacer = pacer();
+		const run = library
+			.catchUpEmbeddings({
+				embedding,
+				settings: config.settings,
+				pacer: catchUpPacer,
+			})
+			.catch((error) =>
+				options.onError?.("[library] catching up stopped", error),
+			)
+			.finally(() => {
+				catchUpPacer.dispose();
+				catchingUp.delete(library);
+			});
+		catchingUp.set(library, run);
+	};
+	const bookPacer = pacer(BOOK_HOLD_LIMIT_MS);
 	try {
 		const embedded = await library.embedPending({
-			embedding: config.embedding,
+			embedding,
 			settings: config.settings,
 			collectionIds,
+			pacer: bookPacer,
 			...(signal ? { signal } : {}),
 		});
 		// The book first, for the answer; then whatever else is missing
 		// vectors for this model, in the background: a model changed since
 		// the rest was embedded leaves it all to do, not only this book.
-		const embedding = config.embedding;
-		void library
-			.catchUpEmbeddings({ embedding, settings: config.settings })
-			.catch((error) =>
-				options.onError?.("[library] catching up stopped", error),
-			);
+		startCatchUp();
 		return embedded.skipped
 			? `Not embedded: ${embedded.skipped} Search is by keyword until it is.`
 			: `Embedded ${plural(embedded.chunks, "passage")} with ${config.embedding.model}, for search by meaning.`;
 	} catch (error) {
+		const held = heldError(error);
+		if (held) {
+			startCatchUp();
+			return `Not embedded yet: ${held.message}. The book is searchable by keyword now and is embedded once the embedder is free.`;
+		}
 		options.onError?.("[library] embedding failed", error);
 		return `Embedding stopped (${errorText(error)}). The book is searchable by keyword; the rest is embedded the next time something is added.`;
+	} finally {
+		bookPacer.dispose();
 	}
 }
 

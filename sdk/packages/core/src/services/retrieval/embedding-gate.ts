@@ -618,6 +618,18 @@ export function pacedWait(tookMs: number, duty: number): number {
 	);
 }
 
+/** A paced turn gave up: others kept the embedder busy past its hold limit. */
+export class EmbedHeldError extends Error {
+	constructor(readonly gpuUtil?: number) {
+		super(
+			gpuUtil !== undefined
+				? `the embedder's GPU is ${Math.round(gpuUtil)}% busy with other work`
+				: "the embedder is full with other work",
+		);
+		this.name = "EmbedHeldError";
+	}
+}
+
 export interface EmbedPacer {
 	/** The priority now (it may follow a setting). */
 	readonly priority: EmbedPriority;
@@ -660,6 +672,12 @@ export function createEmbedPacer(
 		 * unset.
 		 */
 		parallel?: () => number;
+		/**
+		 * How long a turn may wait while others fill the embedder before it
+		 * gives up with `EmbedHeldError`: for a task that must answer, not
+		 * wait for a game to end. Unset: as long as it takes.
+		 */
+		holdLimitMs?: number;
 		sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 	} = {},
 ): EmbedPacer {
@@ -769,10 +787,22 @@ export function createEmbedPacer(
 				const stale = () =>
 					monitor?.last?.source === "xollama" &&
 					Date.now() - (monitor.cleanAt ?? 0) > CLEAN_READING_MS;
+				const heldSince = Date.now();
 				while (
 					current() !== "high" &&
 					((monitor?.room ?? 1) < HOLD_ROOM || stale())
 				) {
+					if (
+						options.holdLimitMs !== undefined &&
+						(monitor?.room ?? 1) < HOLD_ROOM &&
+						Date.now() - heldSince >= options.holdLimitMs
+					) {
+						throw new EmbedHeldError(
+							monitor?.last?.source === "xollama"
+								? monitor.last.gpuUtil
+								: undefined,
+						);
+					}
 					held = true;
 					await sleep(1000, signal);
 				}

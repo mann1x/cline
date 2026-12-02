@@ -75,6 +75,7 @@ import {
 	getOrCreateSessionId,
 	resolveConnectorSystemPrompt,
 } from "./session-runtime";
+import { postStreamInParts, REPLY_PART_LIMITS } from "./split-reply";
 import {
 	CONNECTOR_THINK_ACTION,
 	createThinkingView,
@@ -230,7 +231,9 @@ async function postConnectorRuntimeReply<TState extends ConnectorThreadState>(
 	hasNonTextReply?: () => boolean,
 ): Promise<void> {
 	if (transport !== "telegram" && !postFinalReply && !resolveFallbackText) {
-		await thread.post(stream);
+		const limit = REPLY_PART_LIMITS[transport];
+		if (limit) await postStreamInParts(thread, stream, limit);
+		else await thread.post(stream);
 		return;
 	}
 

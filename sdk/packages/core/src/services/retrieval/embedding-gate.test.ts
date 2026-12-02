@@ -451,4 +451,36 @@ describe("pacing", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("gives up a held turn after its hold limit, for a task that must answer", async () => {
+		vi.useFakeTimers();
+		try {
+			const fetch = (async (url: string) =>
+				url.endsWith("/api/xollama/system")
+					? new Response(
+							JSON.stringify({
+								devices: [{ id: "0", pci_id: "a", util_pct: 100 }],
+								models: [{ name: "m", devices: [{ id: "0" }] }],
+							}),
+						)
+					: new Response("no", {
+							status: 404,
+						})) as unknown as typeof globalThis.fetch;
+			const pacer = createEmbedPacer("http://limit-test:11434/v1", "normal", {
+				fetch,
+				model: "m",
+				holdLimitMs: 5000,
+			});
+			await vi.advanceTimersByTimeAsync(10);
+			const outcome = pacer.turn().then(
+				() => "sent",
+				(error: Error) => error.name,
+			);
+			await vi.advanceTimersByTimeAsync(8000);
+			expect(await outcome).toBe("EmbedHeldError");
+			pacer.dispose();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
