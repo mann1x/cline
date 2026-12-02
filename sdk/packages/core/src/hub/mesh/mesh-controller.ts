@@ -8,6 +8,7 @@ import type { IncomingMessage } from "node:http";
 import { hostname } from "node:os";
 import type { Duplex } from "node:stream";
 import {
+	DEFAULT_HUB_MESH_PORT,
 	deleteConnectorSecret,
 	type HubMeshSettings,
 	readConnectorSecret,
@@ -17,7 +18,7 @@ import {
 	writeHubMesh,
 } from "@cline/shared/storage";
 import { type HubIdentity, loadOrCreateHubIdentity } from "./identity";
-import { pairWithHub, pinnedTls } from "./mesh-client";
+import { freshPeerCertificate, pairWithHub, pinnedTls } from "./mesh-client";
 import { type MeshServer, startMeshServer } from "./mesh-server";
 import {
 	createPairCode,
@@ -231,6 +232,28 @@ export interface ReachablePeer {
 	url: string;
 	token: string;
 	tls: { ca: string; servername: string };
+}
+
+/**
+ * Re-pins a peer whose certificate no longer names the address it is dialled
+ * at (it moved and reissued, same key). Returns the peer as reachable now,
+ * or undefined when it presents another key or cannot be read.
+ */
+export async function refreshReachablePeer(
+	id: string,
+	dir = resolveHubMeshDir(),
+): Promise<ReachablePeer | undefined> {
+	const peer = readHubPeers(dir).find((p) => p.id === id);
+	if (!peer?.address) return undefined;
+	const cert = await freshPeerCertificate(
+		peer.certPem,
+		peer.id,
+		peer.address,
+		peer.port ?? DEFAULT_HUB_MESH_PORT,
+	).catch(() => undefined);
+	if (!cert) return undefined;
+	if (cert !== peer.certPem) upsertHubPeer(dir, { ...peer, certPem: cert });
+	return listReachablePeers(dir).find((p) => p.id === id);
 }
 
 export function listReachablePeers(dir = resolveHubMeshDir()): ReachablePeer[] {

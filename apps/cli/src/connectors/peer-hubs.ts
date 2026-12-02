@@ -10,6 +10,7 @@ import {
 	HubSessionClient,
 	listReachablePeers,
 	type ReachablePeer,
+	refreshReachablePeer,
 } from "@cline/core";
 import type { ListedSession } from "./session-directory";
 import { listWindowSessions } from "./window-sessions";
@@ -47,7 +48,8 @@ export function peerHubClient(
 	if (
 		pooled &&
 		pooled.peer.url === peer.url &&
-		pooled.peer.token === peer.token
+		pooled.peer.token === peer.token &&
+		pooled.peer.tls.ca === peer.tls.ca
 	)
 		return pooled;
 	pooled?.client.close?.();
@@ -87,18 +89,35 @@ export async function listPeerSessions(clientId: string): Promise<PeerListing> {
 			const pooled = peerHubClient(peer.id, clientId);
 			if (!pooled) return [];
 			let failure: string | undefined;
+			const listOnce = async (client: HubSessionClient) => {
+				const [hub, windows] = await Promise.all([
+					client.listSessions({ limit: 100 }),
+					listWindowSessions(client),
+				]);
+				const hosted = new Set(windows.map((row) => row.sessionId));
+				const rows: ListedSession[] = [
+					...windows,
+					...hub.filter((row) => !hosted.has(row.sessionId)),
+				];
+				return rows;
+			};
 			const listed = await withTimeout(
 				(async () => {
-					const [hub, windows] = await Promise.all([
-						pooled.client.listSessions({ limit: 100 }),
-						listWindowSessions(pooled.client),
-					]);
-					const hosted = new Set(windows.map((row) => row.sessionId));
-					const rows: ListedSession[] = [
-						...windows,
-						...hub.filter((row) => !hosted.has(row.sessionId)),
-					];
-					return rows;
+					try {
+						return await listOnce(pooled.client);
+					} catch (error) {
+						// It may have moved and reissued its certificate (same key):
+						// re-pin once and try again.
+						if (!/TLS|certificate|handshake/i.test(String(error))) throw error;
+						if (!(await refreshReachablePeer(peer.id))) {
+							throw new Error(
+								"it presents a different certificate key than when paired: pair again",
+							);
+						}
+						const again = peerHubClient(peer.id, clientId);
+						if (!again) throw error;
+						return await listOnce(again.client);
+					}
 				})().catch((error: unknown) => {
 					failure = error instanceof Error ? error.message : String(error);
 					return undefined;

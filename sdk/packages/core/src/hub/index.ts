@@ -57,6 +57,7 @@ export {
 	listReachablePeers,
 	MESH_VAULT_CHANNEL,
 	type ReachablePeer,
+	refreshReachablePeer,
 } from "./mesh/mesh-controller";
 export * from "./server";
 export * from "./server/browser-websocket";

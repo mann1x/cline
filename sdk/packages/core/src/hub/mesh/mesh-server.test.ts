@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { WebSocket } from "ws";
-import { createHubIdentity } from "./identity";
-import { pairWithHub, pinnedTls } from "./mesh-client";
+import { type ClientOptions, WebSocket } from "ws";
+import { createHubIdentity, HUB_TLS_NAME } from "./identity";
+import { freshPeerCertificate, pairWithHub, pinnedTls } from "./mesh-client";
 import { startMeshServer } from "./mesh-server";
 import { createPairCode, type PairCode, readHubPeers } from "./pairing";
 
@@ -70,10 +70,13 @@ describe("the mesh listener", () => {
 
 		const status = (token: string) =>
 			new Promise<string>((resolve) => {
+				// Top level for node's ws, nested for Bun's (as the hub client does).
+				const pinned = pinnedTls(paired.peer.certPem);
 				const ws = new WebSocket(`wss://127.0.0.1:${t.server.port}/hub`, {
-					...pinnedTls(paired.peer.certPem),
+					...pinned,
+					tls: pinned,
 					headers: { Authorization: `Bearer ${token}` },
-				});
+				} as unknown as ClientOptions);
 				ws.on("unexpected-response", (_req, res) =>
 					resolve(String(res.statusCode)),
 				);
@@ -84,6 +87,42 @@ describe("the mesh listener", () => {
 		await status(paired.token);
 		expect(t.accepted).toEqual(["pandorum"]);
 		expect(await status("not-a-token")).toBe("401");
+	});
+
+	it("re-pins a hub that reissued its certificate with the same key, and nothing else", async () => {
+		const t = await target();
+		// What a peer kept from before the hub's address moved: same key, no 127.0.0.1.
+		const before = createHubIdentity(new Date(), {
+			keyPem: t.identity.keyPem,
+			names: { dns: [HUB_TLS_NAME], ips: [] },
+		});
+		expect(before.fingerprint).toBe(t.identity.fingerprint);
+		expect(
+			await freshPeerCertificate(
+				before.certPem,
+				t.identity.fingerprint,
+				"127.0.0.1",
+				t.server.port,
+			),
+		).toBe(t.identity.certPem);
+		// Another key at that address is not taken.
+		expect(
+			await freshPeerCertificate(
+				before.certPem,
+				createHubIdentity().fingerprint,
+				"127.0.0.1",
+				t.server.port,
+			),
+		).toBeUndefined();
+		// A kept certificate that names the address is used as it is.
+		expect(
+			await freshPeerCertificate(
+				t.identity.certPem,
+				t.identity.fingerprint,
+				"127.0.0.1",
+				1,
+			),
+		).toBe(t.identity.certPem);
 	});
 
 	it("refuses a wrong code and keeps nothing", async () => {

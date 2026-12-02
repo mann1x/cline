@@ -1,15 +1,19 @@
 /**
- * A hub's identity for other hubs: a self-signed ECDSA P-256 certificate,
- * made once and kept with its key in `<data>/hub/mesh/`. Its SHA-256
- * fingerprint is the hub's id. Written without a library (Windows hosts
- * have no openssl): a small DER writer and `crypto.sign`.
+ * A hub's identity for other hubs: an ECDSA P-256 key, made once and kept
+ * in `<data>/hub/mesh/`, and a self-signed certificate for it. The SHA-256
+ * of the public key is the hub's id. Written without a library (Windows
+ * hosts have no openssl): a small DER writer and `crypto.sign`.
  *
- * Peers pin the certificate itself (`tls: { ca, servername: HUB_TLS_NAME }`),
- * so the name in it is fixed and the address a peer dials may change.
+ * The certificate names the hub's own addresses (Bun 1.4 checks the address
+ * dialled against it and ignores `servername`), so it is reissued with the
+ * same key when they change; peers pin the key, not the certificate.
  */
 import {
 	createHash,
+	createPrivateKey,
+	createPublicKey,
 	generateKeyPairSync,
+	type KeyObject,
 	randomBytes,
 	sign,
 	X509Certificate,
@@ -21,6 +25,7 @@ import {
 	readFileSync,
 	writeFileSync,
 } from "node:fs";
+import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 
 /** The name every hub certificate carries, and peers ask for. */
@@ -29,7 +34,7 @@ export const HUB_TLS_NAME = "cerebriline-hub";
 export interface HubIdentity {
 	certPem: string;
 	keyPem: string;
-	/** SHA-256 of the certificate's DER, hex: the hub's id. */
+	/** SHA-256 of the public key (SPKI DER), hex: the hub's id. */
 	fingerprint: string;
 }
 
@@ -83,11 +88,67 @@ function name(cn: string): Buffer {
 	return seq(set(seq(oid("2.5.4.3"), tlv(0x0c, Buffer.from(cn)))));
 }
 
-/** A new certificate and key, valid from yesterday for twenty years. */
-export function createHubIdentity(now = new Date()): HubIdentity {
-	const { publicKey, privateKey } = generateKeyPairSync("ec", {
-		namedCurve: "prime256v1",
-	});
+/** The names a hub's certificate carries: its own, the host's, loopback and every LAN IPv4 address. */
+export function localHubNames(): { dns: string[]; ips: string[] } {
+	const ips = new Set<string>(["127.0.0.1"]);
+	for (const entries of Object.values(networkInterfaces())) {
+		for (const entry of entries ?? []) {
+			if (entry.family === "IPv4" && !entry.internal) ips.add(entry.address);
+		}
+	}
+	const host = hostname().trim();
+	const dns = [HUB_TLS_NAME];
+	if (host && /^[A-Za-z0-9.-]+$/.test(host)) dns.push(host.toLowerCase());
+	return { dns, ips: [...ips] };
+}
+
+function ipBytes(ip: string): Buffer {
+	return Buffer.from(ip.split(".").map(Number));
+}
+
+/** The DNS names and IP addresses a certificate names. */
+export function certificateNames(certPem: string): {
+	dns: string[];
+	ips: string[];
+} {
+	const san = new X509Certificate(certPem).subjectAltName ?? "";
+	const dns: string[] = [];
+	const ips: string[] = [];
+	for (const part of san.split(/,\s*/)) {
+		if (part.startsWith("DNS:")) dns.push(part.slice(4).toLowerCase());
+		else if (part.startsWith("IP Address:")) ips.push(part.slice(11));
+	}
+	return { dns, ips };
+}
+
+/** Whether a certificate names this host or address. */
+export function certificateNamesHost(certPem: string, host: string): boolean {
+	const names = certificateNames(certPem);
+	return names.ips.includes(host) || names.dns.includes(host.toLowerCase());
+}
+
+/** SHA-256 of a public key's SPKI DER, hex. */
+function keyId(publicKey: KeyObject): string {
+	return createHash("sha256")
+		.update(publicKey.export({ type: "spki", format: "der" }))
+		.digest("hex");
+}
+
+/**
+ * A certificate for a key (a new one unless given), naming `names`, valid
+ * from yesterday for twenty years.
+ */
+export function createHubIdentity(
+	now = new Date(),
+	options: { keyPem?: string; names?: { dns: string[]; ips: string[] } } = {},
+): HubIdentity {
+	const { publicKey, privateKey } = options.keyPem
+		? (() => {
+				const privateKey = createPrivateKey(options.keyPem as string);
+				return { privateKey, publicKey: createPublicKey(privateKey) };
+			})()
+		: generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+	const names = options.names ?? localHubNames();
 	const serial = randomBytes(16);
 	serial[0] &= 0x7f;
 	const notBefore = new Date(now.getTime() - 24 * 3600_000);
@@ -103,10 +164,16 @@ export function createHubIdentity(now = new Date()): HubIdentity {
 				tlv(0x01, Buffer.from([0xff])),
 				tlv(0x04, seq(tlv(0x01, Buffer.from([0xff])))),
 			),
-			// Subject alternative name: DNS HUB_TLS_NAME.
+			// Subject alternative name: the hub's names and addresses.
 			seq(
 				oid("2.5.29.17"),
-				tlv(0x04, seq(tlv(0x82, Buffer.from(HUB_TLS_NAME)))),
+				tlv(
+					0x04,
+					seq(
+						...names.dns.map((n) => tlv(0x82, Buffer.from(n))),
+						...names.ips.map((ip) => tlv(0x87, ipBytes(ip))),
+					),
+				),
 			),
 		),
 	);
@@ -128,32 +195,42 @@ export function createHubIdentity(now = new Date()): HubIdentity {
 	const body = der.toString("base64").replace(/.{64}/g, "$&\n").trimEnd();
 	return {
 		certPem: `-----BEGIN CERTIFICATE-----\n${body}\n-----END CERTIFICATE-----\n`,
-		keyPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-		fingerprint: createHash("sha256").update(der).digest("hex"),
+		keyPem:
+			options.keyPem ??
+			privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+		fingerprint: keyId(publicKey),
 	};
 }
 
-/** SHA-256 of a PEM certificate's DER, hex. */
+/** A hub's id from its certificate: SHA-256 of the public key, hex. */
 export function certificateFingerprint(certPem: string): string {
-	return createHash("sha256")
-		.update(new X509Certificate(certPem).raw)
-		.digest("hex");
+	return keyId(new X509Certificate(certPem).publicKey);
 }
 
 /** The hub's identity in `dir`, made on first use. */
-export function loadOrCreateHubIdentity(dir: string): HubIdentity {
+export function loadOrCreateHubIdentity(
+	dir: string,
+	names: { dns: string[]; ips: string[] } = localHubNames(),
+): HubIdentity {
 	const certPath = join(dir, "hub-cert.pem");
 	const keyPath = join(dir, "hub-key.pem");
 	if (existsSync(certPath) && existsSync(keyPath)) {
 		const certPem = readFileSync(certPath, "utf8");
-		return {
-			certPem,
-			keyPem: readFileSync(keyPath, "utf8"),
-			fingerprint: certificateFingerprint(certPem),
-		};
+		const keyPem = readFileSync(keyPath, "utf8");
+		const have = certificateNames(certPem);
+		const covered =
+			names.ips.every((ip) => have.ips.includes(ip)) &&
+			names.dns.every((n) => have.dns.includes(n));
+		if (covered) {
+			return { certPem, keyPem, fingerprint: certificateFingerprint(certPem) };
+		}
+		// An address moved: same key, so peers still know this hub.
+		const reissued = createHubIdentity(new Date(), { keyPem, names });
+		writeFileSync(certPath, reissued.certPem);
+		return reissued;
 	}
 	mkdirSync(dir, { recursive: true });
-	const identity = createHubIdentity();
+	const identity = createHubIdentity(new Date(), { names });
 	writeFileSync(keyPath, identity.keyPem, { mode: 0o600 });
 	try {
 		chmodSync(keyPath, 0o600);

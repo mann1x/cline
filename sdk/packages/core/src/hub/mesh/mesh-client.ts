@@ -1,14 +1,17 @@
 /**
  * The joining side of pairing, and the pinned TLS options a peer is reached
  * with. Bun ignores `checkServerIdentity`, so a peer is pinned by trusting
- * its certificate alone (`ca`) under the fixed name every hub certificate
- * carries (`servername`), which works by IP (tested 2026-12-02).
+ * its certificate alone (`ca`). Bun 1.4 also ignores `servername` and checks
+ * the address dialled, so the certificate names the hub's addresses and is
+ * reissued (same key) when they change: `freshPeerCertificate` takes the new
+ * one only when it carries the key the peer was paired with.
  */
 import { X509Certificate } from "node:crypto";
 import https from "node:https";
 import tls from "node:tls";
 import {
 	certificateFingerprint,
+	certificateNamesHost,
 	HUB_TLS_NAME,
 	type HubIdentity,
 } from "./identity";
@@ -24,6 +27,22 @@ import {
 /** TLS options that accept only this peer's certificate. */
 export function pinnedTls(certPem: string): { ca: string; servername: string } {
 	return { ca: certPem, servername: HUB_TLS_NAME };
+}
+
+/**
+ * The certificate to pin for a peer at `host`: the stored one when it names
+ * `host`; otherwise the one the peer presents now, if it carries the same key
+ * (its id). Undefined when the peer presents another key.
+ */
+export async function freshPeerCertificate(
+	stored: string,
+	id: string,
+	host: string,
+	port: number,
+): Promise<string | undefined> {
+	if (certificateNamesHost(stored, host)) return stored;
+	const live = await readHubCertificate(host, port);
+	return certificateFingerprint(live) === id ? live : undefined;
 }
 
 /** Reads a hub's certificate without trusting it: the first step of pairing. */
