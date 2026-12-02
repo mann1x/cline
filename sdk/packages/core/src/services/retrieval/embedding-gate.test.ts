@@ -6,6 +6,7 @@ import {
 	createEmbedPacer,
 	dutyFor,
 	embedGateState,
+	LatencyRoom,
 	pacedWait,
 	readServerLoad,
 	roomFromLoad,
@@ -102,6 +103,7 @@ describe("the embedder's load", () => {
 						JSON.stringify([{ id: 0 }, { id: 1 }, { id: 2 }]),
 					)) as unknown as typeof globalThis.fetch;
 		expect(await readServerLoad("http://e:38092/v1", { fetch })).toEqual({
+			source: "llama.cpp",
 			processing: 2,
 			deferred: 0,
 			slots: 3,
@@ -116,12 +118,80 @@ describe("the embedder's load", () => {
 		expect(await readServerLoad("http://e", { fetch })).toBeUndefined();
 	});
 
-	it("counts only the others' requests against the room", () => {
-		expect(roomFromLoad({ processing: 1, deferred: 0, slots: 3 }, 1)).toBe(1);
+	it("reads xOllama's GPU use where the model sits", async () => {
+		const fetch = (async (url: string) =>
+			url.endsWith("/api/xollama/system")
+				? new Response(
+						JSON.stringify({
+							devices: [
+								{ id: "0", pci_id: "a", util_pct: 85 },
+								{ id: "1", pci_id: "b", util_pct: 5 },
+							],
+							models: [
+								{ name: "qwen3-embedding:0.6b", devices: [{ id: "1" }] },
+							],
+						}),
+					)
+				: new Response("not found", {
+						status: 404,
+					})) as unknown as typeof globalThis.fetch;
 		expect(
-			roomFromLoad({ processing: 3, deferred: 0, slots: 3 }, 1),
+			await readServerLoad("http://x:11434/v1", {
+				fetch,
+				model: "qwen3-embedding:0.6b",
+			}),
+		).toEqual({ source: "xollama", gpuUtil: 5, loaded: true });
+		// Not loaded: the busiest GPU is the cautious guess.
+		expect(
+			await readServerLoad("http://x:11434/v1", { fetch, model: "bge-m3" }),
+		).toEqual({ source: "xollama", gpuUtil: 85, loaded: false });
+	});
+
+	it("is not told by stock Ollama", async () => {
+		const fetch = (async (url: string) =>
+			new Response(url.endsWith("/api/ps") ? "{}" : "404 page not found", {
+				status: url.endsWith("/api/ps") ? 200 : 404,
+			})) as unknown as typeof globalThis.fetch;
+		expect(await readServerLoad("http://o:11434", { fetch })).toBeUndefined();
+	});
+
+	it("takes our own share off a busy GPU", () => {
+		const load = { source: "xollama" as const, gpuUtil: 60, loaded: true };
+		// With a request of ours running, its whole use is ours.
+		expect(roomFromLoad(load, 1, 0.5)).toBe(1);
+		// Between requests, our duty's share: 60 - 20 = 40% others'.
+		expect(roomFromLoad(load, 0, 0.2)).toBeCloseTo(50 / 80);
+		expect(roomFromLoad({ ...load, gpuUtil: 99 }, 0, 0)).toBe(0);
+	});
+
+	it("reads room from our own timings when the server tells nothing", () => {
+		const timings = new LatencyRoom();
+		for (let i = 0; i < 3; i += 1) timings.note(100, 1000);
+		expect(timings.room).toBe(1);
+		for (let i = 0; i < 10; i += 1) timings.note(300, 1000);
+		expect(timings.room).toBe(0);
+		expect(timings.slowdown).toBeGreaterThan(2.5);
+	});
+
+	it("counts only the others' requests against the room", () => {
+		expect(
+			roomFromLoad(
+				{ source: "llama.cpp", processing: 1, deferred: 0, slots: 3 },
+				1,
+			),
+		).toBe(1);
+		expect(
+			roomFromLoad(
+				{ source: "llama.cpp", processing: 3, deferred: 0, slots: 3 },
+				1,
+			),
 		).toBeCloseTo(1 / 3);
-		expect(roomFromLoad({ processing: 3, deferred: 2, slots: 3 }, 1)).toBe(0);
+		expect(
+			roomFromLoad(
+				{ source: "llama.cpp", processing: 3, deferred: 2, slots: 3 },
+				1,
+			),
+		).toBe(0);
 	});
 });
 

@@ -80,6 +80,7 @@ function startEmbedding(target: "library" | "memory", options: { auto?: boolean 
 	const pacer =
 		target === "library"
 			? createEmbedPacer(embedding.baseUrl, () => readLibrarySettings().embeddingPriority, {
+					model: embedding.model,
 					...(embedding.apiKey ? { headers: { Authorization: `Bearer ${embedding.apiKey}` } } : {}),
 				})
 			: undefined

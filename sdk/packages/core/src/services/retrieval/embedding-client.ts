@@ -276,7 +276,11 @@ export async function embedTexts(
 			}
 			// The wait comes after the slot is given back: another service
 			// may use the server meanwhile.
-			await options.pacer?.after(Date.now() - startedAt, options.signal);
+			await options.pacer?.after(
+				Date.now() - startedAt,
+				options.signal,
+				input.reduce((sum, text) => sum + text.length, 0),
+			);
 			const answer = raw as {
 				model?: string;
 				data?: { index?: number; embedding?: number[] }[];

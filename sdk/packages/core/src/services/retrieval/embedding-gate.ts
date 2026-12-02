@@ -164,14 +164,28 @@ export function embedGateState(server: string):
 // Load
 
 /** What a server says of its load. */
-export interface ServerLoad {
-	/** Requests it is working on, ours included. */
-	processing: number;
-	/** Requests waiting for a slot. */
-	deferred: number;
-	/** How many it works on at once, when it says. */
-	slots?: number;
-}
+export type ServerLoad =
+	| {
+			/** llama.cpp (and the opencoti embedders): its request counters. */
+			source: "llama.cpp";
+			/** Requests it is working on, ours included. */
+			processing: number;
+			/** Requests waiting for a slot. */
+			deferred: number;
+			/** How many it works on at once, when it says. */
+			slots?: number;
+	  }
+	| {
+			/**
+			 * xOllama: how busy the GPUs the model sits on are. Ollama keeps its
+			 * queue to itself, so this is the nearest it tells.
+			 */
+			source: "xollama";
+			/** The busiest of the model's GPUs, 0 to 100. */
+			gpuUtil: number;
+			/** False: the model is not loaded (the first request loads it). */
+			loaded: boolean;
+	  };
 
 const LOAD_PROBE_MS = 5000;
 
@@ -182,6 +196,8 @@ interface LoadMonitor {
 	room?: number;
 	last?: ServerLoad;
 	failures: number;
+	/** Our pacing's share of the time, for telling our load from others'. */
+	ourDuty: () => number;
 }
 
 const monitors = new Map<string, LoadMonitor>();
@@ -198,17 +214,23 @@ function metric(text: string, name: string): number | undefined {
 	return match ? Number(match[1]) : undefined;
 }
 
-/** llama.cpp's /metrics (and /slots for the slot count). Undefined: not told. */
-export async function readServerLoad(
-	baseUrl: string,
-	options: { fetch?: typeof fetch; headers?: Record<string, string> } = {},
+function sameModel(a: string, b: string): boolean {
+	const plain = (name: string) =>
+		name
+			.trim()
+			.toLowerCase()
+			.replace(/:latest$/, "");
+	return plain(a) === plain(b);
+}
+
+async function readLlamaCppLoad(
+	root: string,
+	send: typeof fetch,
+	headers: Record<string, string> | undefined,
 ): Promise<ServerLoad | undefined> {
-	const send = options.fetch ?? fetch;
-	const root = serverRoot(baseUrl);
-	const signal = AbortSignal.timeout(2000);
 	const response = await send(`${root}/metrics`, {
-		headers: options.headers,
-		signal,
+		headers,
+		signal: AbortSignal.timeout(2000),
 	}).catch(() => undefined);
 	if (!response?.ok) return undefined;
 	const text = await response.text().catch(() => "");
@@ -217,22 +239,108 @@ export async function readServerLoad(
 	if (processing === undefined || deferred === undefined) return undefined;
 	let slots: number | undefined;
 	const slotsAnswer = await send(`${root}/slots`, {
-		headers: options.headers,
+		headers,
 		signal: AbortSignal.timeout(2000),
 	}).catch(() => undefined);
 	if (slotsAnswer?.ok) {
 		const list = (await slotsAnswer.json().catch(() => undefined)) as unknown;
 		if (Array.isArray(list) && list.length > 0) slots = list.length;
 	}
-	return { processing, deferred, ...(slots ? { slots } : {}) };
+	return {
+		source: "llama.cpp",
+		processing,
+		deferred,
+		...(slots ? { slots } : {}),
+	};
+}
+
+interface XollamaSystem {
+	devices?: { id?: string; pci_id?: string; util_pct?: number | null }[];
+	models?: { name?: string; devices?: { id?: string; pci_id?: string }[] }[];
+}
+
+async function readXollamaLoad(
+	root: string,
+	model: string | undefined,
+	send: typeof fetch,
+	headers: Record<string, string> | undefined,
+): Promise<ServerLoad | undefined> {
+	const response = await send(`${root}/api/xollama/system`, {
+		headers,
+		signal: AbortSignal.timeout(2000),
+	}).catch(() => undefined);
+	if (!response?.ok) return undefined;
+	const system = (await response.json().catch(() => undefined)) as
+		| XollamaSystem
+		| undefined;
+	const devices = (system?.devices ?? []).filter(
+		(device) => typeof device.util_pct === "number",
+	);
+	if (devices.length === 0) return undefined;
+	const loaded = model
+		? system?.models?.find(
+				(entry) => entry.name !== undefined && sameModel(entry.name, model),
+			)
+		: undefined;
+	// The model's own GPUs when it is loaded; otherwise every GPU, since it
+	// is loaded where there is room and the busiest is the cautious guess.
+	const placed = loaded?.devices?.length
+		? devices.filter((device) =>
+				loaded.devices?.some(
+					(at) =>
+						(at.id !== undefined && at.id === device.id) ||
+						(at.pci_id !== undefined && at.pci_id === device.pci_id),
+				),
+			)
+		: devices;
+	const pool = placed.length > 0 ? placed : devices;
+	const gpuUtil = Math.max(...pool.map((device) => device.util_pct ?? 0));
+	return { source: "xollama", gpuUtil, loaded: Boolean(loaded) };
 }
 
 /**
- * How much room the server has for us, 0 to 1, from its load and what we
- * have in flight ourselves: requests queued is none; slots busy with others'
- * work take their share.
+ * What the server says of its load, where it says it: llama.cpp's /metrics
+ * (and /slots), or xOllama's /api/xollama/system. Stock Ollama tells nothing
+ * (its /api/ps lists loaded models, not requests): the pacer's own timings
+ * are all there is for it. Undefined: not told.
  */
-export function roomFromLoad(load: ServerLoad, ours: number): number {
+export async function readServerLoad(
+	baseUrl: string,
+	options: {
+		fetch?: typeof fetch;
+		headers?: Record<string, string>;
+		/** The embedding model, to find its GPUs on xOllama. */
+		model?: string;
+	} = {},
+): Promise<ServerLoad | undefined> {
+	const send = options.fetch ?? fetch;
+	const root = serverRoot(baseUrl);
+	return (
+		(await readLlamaCppLoad(root, send, options.headers)) ??
+		(await readXollamaLoad(root, options.model, send, options.headers))
+	);
+}
+
+/**
+ * How much room the server has for us, 0 to 1, from its load and our own
+ * part in it: requests queued is none; slots, or GPU time, taken by others'
+ * work take their share. `ours` is our requests in flight at the reading,
+ * `ourDuty` the share of the time our run sends.
+ */
+export function roomFromLoad(
+	load: ServerLoad,
+	ours: number,
+	ourDuty = 0,
+): number {
+	if (load.source === "xollama") {
+		// A GPU busy only with us reads as busy: our part is taken off before
+		// the rest counts as others' (all of it while a request of ours runs,
+		// else our duty's share of the sampling window).
+		const ourShare = ours > 0 ? 100 : ourDuty * 100;
+		const others = Math.max(0, load.gpuUtil - ourShare);
+		// Under 10% is idle; 90% and more is a GPU with no room.
+		return Math.max(0, Math.min(1, (90 - others) / 80));
+	}
 	if (load.deferred > 0) return 0;
 	const others = Math.max(0, load.processing - ours);
 	const slots = load.slots ?? Math.max(1, load.processing);
@@ -242,14 +350,20 @@ export function roomFromLoad(load: ServerLoad, ours: number): number {
 function startMonitor(
 	server: string,
 	baseUrl: string,
-	options: { fetch?: typeof fetch; headers?: Record<string, string> },
+	options: {
+		fetch?: typeof fetch;
+		headers?: Record<string, string>;
+		model?: string;
+	},
+	ourDuty: () => number,
 ): LoadMonitor {
 	let monitor = monitors.get(server);
 	if (!monitor) {
-		monitor = { users: 0, failures: 0 };
+		monitor = { users: 0, failures: 0, ourDuty };
 		monitors.set(server, monitor);
 	}
 	monitor.users += 1;
+	monitor.ourDuty = ourDuty;
 	if (!monitor.timer) {
 		const state = monitor;
 		const probe = async () => {
@@ -264,7 +378,11 @@ function startMonitor(
 			}
 			state.failures = 0;
 			state.last = load;
-			const target = roomFromLoad(load, embedGateState(server)?.inFlight ?? 0);
+			const target = roomFromLoad(
+				load,
+				embedGateState(server)?.inFlight ?? 0,
+				state.ourDuty(),
+			);
 			// Smooth: a moment's burst moves the pace a little, a lasting one all
 			// the way. Stress is followed faster than calm.
 			const previous = state.room ?? target;
@@ -282,6 +400,51 @@ function startMonitor(
 		(state.timer as { unref?: () => void }).unref?.();
 	}
 	return monitor;
+}
+
+// ---------------------------------------------------------------------------
+// Our own timings
+
+/**
+ * Room read from how long our own requests take, for any server, stock
+ * Ollama included: the time per character against the best seen in this
+ * run. As fast as the best is full room; two and a half times as slow, none.
+ * The best creeps up slowly (0.2% a request, so a lasting crowd is not
+ * taken for the norm within a run), and a run that started on a crowded
+ * server learns what fast is once it is quiet.
+ */
+export class LatencyRoom {
+	private best?: number;
+	private recent?: number;
+	private samples = 0;
+
+	note(tookMs: number, size: number): void {
+		if (!(tookMs > 0) || !(size > 0)) return;
+		const perUnit = tookMs / size;
+		this.samples += 1;
+		this.best =
+			this.best === undefined ? perUnit : Math.min(this.best * 1.002, perUnit);
+		this.recent =
+			this.recent === undefined
+				? perUnit
+				: this.recent + (perUnit - this.recent) * 0.3;
+	}
+
+	/** 0 to 1; undefined until a few requests are timed. */
+	get room(): number | undefined {
+		if (this.samples < 3 || !this.best || this.recent === undefined) {
+			return undefined;
+		}
+		const slower = this.recent / this.best;
+		return Math.max(0, Math.min(1, (2.5 - slower) / 1.5));
+	}
+
+	/** How much slower than its best the server answers now. */
+	get slowdown(): number | undefined {
+		return this.best && this.recent !== undefined
+			? this.recent / this.best
+			: undefined;
+	}
 }
 
 function stopMonitor(server: string) {
@@ -338,8 +501,12 @@ export function pacedWait(tookMs: number, duty: number): number {
 export interface EmbedPacer {
 	/** The priority now (it may follow a setting). */
 	readonly priority: EmbedPriority;
-	/** Waits after a request, by its duration; aborted with the signal. */
-	after(tookMs: number, signal?: AbortSignal): Promise<void>;
+	/**
+	 * Waits after a request, by its duration; aborted with the signal. `size`
+	 * (the characters sent) lets the pacer read the server's load from how
+	 * long requests take.
+	 */
+	after(tookMs: number, signal?: AbortSignal, size?: number): Promise<void>;
 	/** Where the pace stands, in words, for the panel. */
 	describe(): string;
 	/** Stops reading the server's load. */
@@ -353,6 +520,8 @@ export function createEmbedPacer(
 	options: {
 		fetch?: typeof fetch;
 		headers?: Record<string, string>;
+		/** The embedding model, to find its GPUs on xOllama. */
+		model?: string;
 		/** For tests: no load monitor. */
 		monitor?: boolean;
 		sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -362,7 +531,19 @@ export function createEmbedPacer(
 	const current = () =>
 		typeof priorityOf === "function" ? priorityOf() : priorityOf;
 	const watched = priorityOf !== "high" && options.monitor !== false;
-	const monitor = watched ? startMonitor(server, baseUrl, options) : undefined;
+	const latency = new LatencyRoom();
+	// The server's word where it gives one, and our timings always: the
+	// tighter of the two decides.
+	const room = (): number | undefined => {
+		const told = monitor?.room;
+		const timed = latency.room;
+		if (told === undefined) return timed;
+		if (timed === undefined) return told;
+		return Math.min(told, timed);
+	};
+	const monitor = watched
+		? startMonitor(server, baseUrl, options, () => dutyFor(current(), room()))
+		: undefined;
 	let disposed = false;
 	const sleep =
 		options.sleep ??
@@ -386,24 +567,33 @@ export function createEmbedPacer(
 		get priority() {
 			return current();
 		},
-		async after(tookMs, signal) {
-			const wait = pacedWait(tookMs, dutyFor(current(), monitor?.room));
+		async after(tookMs, signal, size) {
+			if (size) latency.note(tookMs, size);
+			const wait = pacedWait(tookMs, dutyFor(current(), room()));
 			if (wait > 0) await sleep(wait, signal);
 		},
 		describe() {
 			const priority = current();
 			const name = priority[0].toUpperCase() + priority.slice(1);
 			if (priority === "high") return `${name}: unpaced`;
-			const room = monitor?.room;
-			const duty = Math.round(dutyFor(priority, room) * 100);
-			if (room === undefined) return `${name}: sending ${duty}% of the time`;
+			const now = room();
+			const duty = Math.round(dutyFor(priority, now) * 100);
+			if (now === undefined) return `${name}: sending ${duty}% of the time`;
 			const last = monitor?.last;
-			const state =
-				last && last.deferred > 0
+			const slowdown = latency.slowdown;
+			const told =
+				last?.source === "llama.cpp" && last.deferred > 0
 					? `the embedder has ${last.deferred} request${last.deferred === 1 ? "" : "s"} queued`
-					: room > 0.8
+					: last?.source === "xollama" && (monitor?.room ?? 1) < 0.8
+						? `the embedder's GPU is ${Math.round(last.gpuUtil)}% busy`
+						: undefined;
+			const state =
+				told ??
+				(latency.room !== undefined && latency.room < 0.8 && slowdown
+					? `the embedder answers ${slowdown.toFixed(1)}× slower than its best`
+					: now > 0.8
 						? "the embedder is idle"
-						: `the embedder is ${Math.round((1 - room) * 100)}% busy with other work`;
+						: `the embedder is ${Math.round((1 - now) * 100)}% busy with other work`);
 			return `${name}: sending ${duty}% of the time, ${state}`;
 		},
 		dispose() {
