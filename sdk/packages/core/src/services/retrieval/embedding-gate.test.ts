@@ -202,9 +202,13 @@ describe("the embedder's load", () => {
 	it("does not read our own parallel requests as a slower embedder", () => {
 		const timings = new LatencyRoom();
 		for (let i = 0; i < 3; i += 1) timings.note(100, 1000, 1);
-		// Three of ours together: each takes about three times as long.
-		for (let i = 0; i < 10; i += 1) timings.note(300, 1000, 3);
+		// Three of ours together: each takes longer, though not three times.
+		for (let i = 0; i < 10; i += 1) timings.note(220, 1000, 3);
 		expect(timings.room).toBeCloseTo(1);
+		// Back to one alone, as fast as before: no slowdown read from the three.
+		for (let i = 0; i < 3; i += 1) timings.note(100, 1000, 1);
+		expect(timings.room).toBeCloseTo(1);
+		expect(timings.slowdown).toBeCloseTo(1);
 	});
 
 	it("counts only the others' requests against the room", () => {

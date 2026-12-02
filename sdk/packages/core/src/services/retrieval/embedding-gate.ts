@@ -514,43 +514,56 @@ const CLEAN_READING_MS = 60_000;
 const ROOM_FOR_ALL = 0.8;
 
 export class LatencyRoom {
-	private best?: number;
-	private recent?: number;
-	private samples = 0;
+	/** Per number of our requests that ran together: their timings. */
+	private levels = new Map<
+		number,
+		{ best: number; recent: number; samples: number }
+	>();
+	private last?: number;
 
 	/**
-	 * `overlap`: how many of our requests shared the server while this one
-	 * ran. A GPU embeds them together, so each takes longer while the work
-	 * done per second is the same; counted per request, our own parallel
-	 * requests read as a slower, busy embedder (pandorum, 2026-12-02: 3 in
-	 * flight read "1.9× slower than its best" and Normal fell to 3%).
+	 * `overlap`: how many of our requests ran together with this one. Each is
+	 * compared only with requests sent the same way: a GPU batches parallel
+	 * requests, so they are neither as fast as one alone nor `overlap` times
+	 * slower. One best for all read our own parallel requests as a busy
+	 * embedder (pandorum, 2026-12-02: "1.9× slower than its best"); divided by
+	 * the overlap, a best learned from three together left one alone forever
+	 * "2.4× slower" on an idle GPU, and the run never got its connections back.
 	 */
 	note(tookMs: number, size: number, overlap = 1): void {
 		if (!(tookMs > 0) || !(size > 0)) return;
-		const perUnit = tookMs / size / Math.max(1, overlap);
-		this.samples += 1;
-		this.best =
-			this.best === undefined ? perUnit : Math.min(this.best * 1.002, perUnit);
-		this.recent =
-			this.recent === undefined
-				? perUnit
-				: this.recent + (perUnit - this.recent) * 0.3;
+		const perUnit = tookMs / size;
+		const key = Math.max(1, Math.round(overlap));
+		const level = this.levels.get(key);
+		this.levels.set(
+			key,
+			level
+				? {
+						best: Math.min(level.best * 1.002, perUnit),
+						recent: level.recent + (perUnit - level.recent) * 0.3,
+						samples: level.samples + 1,
+					}
+				: { best: perUnit, recent: perUnit, samples: 1 },
+		);
+		this.last = key;
 	}
 
-	/** 0 to 1; undefined until a few requests are timed. */
+	private current() {
+		return this.last === undefined ? undefined : this.levels.get(this.last);
+	}
+
+	/** 0 to 1; undefined until a few requests are timed the same way. */
 	get room(): number | undefined {
-		if (this.samples < 3 || !this.best || this.recent === undefined) {
-			return undefined;
-		}
-		const slower = this.recent / this.best;
+		const level = this.current();
+		if (!level || level.samples < 3) return undefined;
+		const slower = level.recent / level.best;
 		return Math.max(0, Math.min(1, (2.5 - slower) / 1.5));
 	}
 
 	/** How much slower than its best the server answers now. */
 	get slowdown(): number | undefined {
-		return this.best && this.recent !== undefined
-			? this.recent / this.best
-			: undefined;
+		const level = this.current();
+		return level ? level.recent / level.best : undefined;
 	}
 }
 
@@ -674,8 +687,16 @@ export function createEmbedPacer(
 	};
 	// The server's word where it gives one, and our timings always: the
 	// tighter of the two decides.
+	const gpuDecides = () =>
+		monitor?.room !== undefined &&
+		monitor.last?.source === "xollama" &&
+		Date.now() - (monitor.cleanAt ?? 0) <= CLEAN_READING_MS;
 	const room = (): number | undefined => {
 		const told = monitor?.room;
+		// xOllama's GPU figure, read with nothing of ours running, is the
+		// direct measure: our timings only stand in where the server does
+		// not tell, or its last clean reading is old.
+		if (gpuDecides()) return told;
 		const timed = latency.room;
 		if (told === undefined) return timed;
 		if (timed === undefined) return told;
@@ -797,7 +818,10 @@ export function createEmbedPacer(
 						: undefined;
 			const state =
 				told ??
-				(latency.room !== undefined && latency.room < 0.8 && slowdown
+				(!gpuDecides() &&
+				latency.room !== undefined &&
+				latency.room < 0.8 &&
+				slowdown
 					? `the embedder answers ${slowdown.toFixed(1)}× slower than its best`
 					: now > 0.8
 						? "the embedder is idle"
