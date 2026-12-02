@@ -71,7 +71,7 @@ export async function listWindowSessions(
 	} catch {
 		return [];
 	}
-	return clients
+	const rows = clients
 		.filter((entry) => entry.clientType === SESSION_HOST_CLIENT_TYPE)
 		.flatMap((entry) =>
 			readHostedSessions(
@@ -90,6 +90,16 @@ export async function listWindowSessions(
 				}),
 			),
 		);
+	// Windows of one app share their history: a conversation is listed once,
+	// by the window that has it open if one does.
+	const byId = new Map<string, ListedSession>();
+	for (const row of rows) {
+		const seen = byId.get(row.sessionId);
+		if (!seen || (seen.status === "closed" && row.status !== "closed")) {
+			byId.set(row.sessionId, row);
+		}
+	}
+	return [...byId.values()];
 }
 
 /** The hub's conversations and the windows', without duplicates. */
@@ -107,7 +117,53 @@ export async function findWindowHost(
 	sessionId: string,
 ): Promise<string | undefined> {
 	const rows = await listWindowSessions(client);
-	return rows.find((row) => row.sessionId === sessionId)?.hostClientId;
+	return rows.find(
+		(row) => row.sessionId === sessionId && row.status !== "closed",
+	)?.hostClientId;
+}
+
+/** A window whose history has the conversation, not open now. */
+export async function findClosedWindowHost(
+	client: WindowSessionClient,
+	sessionId: string,
+): Promise<{ hostClientId: string; label: string } | undefined> {
+	const row = (await listWindowSessions(client)).find(
+		(entry) => entry.sessionId === sessionId && entry.status === "closed",
+	);
+	return row?.hostClientId
+		? { hostClientId: row.hostClientId, label: row.host ?? "VS Code" }
+		: undefined;
+}
+
+/** Shows a closed conversation in the window again; resolves once it is open. */
+export async function openInWindow(
+	client: WindowSessionClient,
+	input: { sessionId: string; hostClientId: string },
+): Promise<void> {
+	await client.requestCapability({
+		sessionId: input.sessionId,
+		capabilityName: SESSION_HOST_CAPABILITY,
+		targetClientId: input.hostClientId,
+		payload: { action: "open" },
+		timeoutMs: 90_000,
+	});
+}
+
+/**
+ * The window hosting a conversation, reopening it from a window's history
+ * when no window has it open. Throws with the window's reason when it
+ * cannot (a task runs there).
+ */
+export async function ensureWindowHost(
+	client: WindowSessionClient,
+	sessionId: string,
+): Promise<{ hostClientId: string; reopened?: string } | undefined> {
+	const open = await findWindowHost(client, sessionId);
+	if (open) return { hostClientId: open };
+	const closed = await findClosedWindowHost(client, sessionId);
+	if (!closed) return undefined;
+	await openInWindow(client, { sessionId, hostClientId: closed.hostClientId });
+	return { hostClientId: closed.hostClientId, reopened: closed.label };
 }
 
 /**
@@ -266,4 +322,4 @@ export async function abortWindowTurn(
 
 /** What a chat bound to a closed window's conversation is told. */
 export const WINDOW_CLOSED_TEXT =
-	"That conversation was open in a VS Code window that has closed or reloaded. Reopen it there, then send again; /sessions lists the open ones, /new starts one here.";
+	"That conversation is not open in a VS Code window, and no open window has it in its recent history. Open it from the history in VS Code, then send again; /sessions lists what can be reached, /new starts one here.";

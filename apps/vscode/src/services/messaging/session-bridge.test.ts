@@ -1,7 +1,7 @@
 import { HOSTED_SESSIONS_METADATA_KEY, type HubEventEnvelope, SESSION_HOST_CAPABILITY } from "@cline/shared"
 import type { ClineMessage, TurnPhase, TurnState } from "@shared/ExtensionMessage"
 import { describe, expect, it, vi } from "vitest"
-import { type AgentEventLike, type BridgeSnapshot, describeApprovalAsk, SessionBridge } from "./session-bridge"
+import { type AgentEventLike, type BridgePanel, type BridgeSnapshot, describeApprovalAsk, SessionBridge } from "./session-bridge"
 
 function harness() {
 	const snapshot: BridgeSnapshot = {
@@ -19,36 +19,34 @@ function harness() {
 	const respond = vi.fn(async (_type: string, _text?: string) => {})
 	const cancel = vi.fn(async () => {})
 	const newTask = vi.fn(async (_prompt: string) => {})
-	const bridge = new SessionBridge(
-		{
-			snapshot: () => snapshot,
-			onTurnPhase: (listener) => {
-				phaseListeners.add(listener)
-				return () => phaseListeners.delete(listener)
-			},
-			onAgentEvent: (listener) => {
-				agentListeners.add(listener)
-				return () => agentListeners.delete(listener)
-			},
-			respond,
-			cancel,
-			newTask,
+	const panel: BridgePanel = {
+		snapshot: () => snapshot,
+		onTurnPhase: (listener) => {
+			phaseListeners.add(listener)
+			return () => phaseListeners.delete(listener)
 		},
-		{
-			clientId: () => "window-1",
-			command: async (command, payload, sessionId) => {
-				commands.push({ command, payload, sessionId })
-				if (command === "approval.request" || command === "capability.request") {
-					return await new Promise((resolve) => replies.set(command, (p) => resolve({ payload: p })))
-				}
-				return { payload: {} }
-			},
-			subscribe: (listener) => {
-				hubListeners.add(listener)
-				return () => hubListeners.delete(listener)
-			},
+		onAgentEvent: (listener) => {
+			agentListeners.add(listener)
+			return () => agentListeners.delete(listener)
 		},
-	)
+		respond,
+		cancel,
+		newTask,
+	}
+	const bridge = new SessionBridge(panel as never, {
+		clientId: () => "window-1",
+		command: async (command, payload, sessionId) => {
+			commands.push({ command, payload, sessionId })
+			if (command === "approval.request" || command === "capability.request") {
+				return await new Promise((resolve) => replies.set(command, (p) => resolve({ payload: p })))
+			}
+			return { payload: {} }
+		},
+		subscribe: (listener) => {
+			hubListeners.add(listener)
+			return () => hubListeners.delete(listener)
+		},
+	})
 	const setPhase = (phase: TurnPhase, anchorTs?: number) => {
 		snapshot.phase = phase
 		snapshot.anchorTs = anchorTs
@@ -69,7 +67,22 @@ function harness() {
 	const of = (command: string) => commands.filter((entry) => entry.command === command)
 	const replyTo = (requestId: string) =>
 		commands.find((entry) => entry.command === "capability.respond" && entry.payload.requestId === requestId)?.payload
-	return { bridge, snapshot, setPhase, request, hubEvent, agent, commands, of, replies, respond, cancel, newTask, replyTo }
+	return {
+		bridge,
+		panel,
+		snapshot,
+		setPhase,
+		request,
+		hubEvent,
+		agent,
+		commands,
+		of,
+		replies,
+		respond,
+		cancel,
+		newTask,
+		replyTo,
+	}
 }
 
 describe("SessionBridge", () => {
@@ -369,6 +382,32 @@ describe("describeApprovalAsk", () => {
 		const first = h.replyTo("w2")?.payload as Record<string, unknown>
 		h.request("a2", { action: "attach", turnId: first.turnId })
 		await vi.waitFor(() => expect(h.of("approval.request")).toHaveLength(1))
+	})
+
+	it("lists its recent conversations as closed and opens one on request", async () => {
+		const h = harness()
+		const recent = [
+			{ sessionId: "s1", title: "open one" },
+			{ sessionId: "old", title: "Fix the build", updatedAt: 5 },
+		]
+		const open = vi.fn(async (id: string) => {
+			h.snapshot.sessionId = id
+		})
+		Object.assign(h.panel, { recent: () => recent, open })
+		h.bridge.start()
+		const listed = h.bridge.hostedSessions()
+		expect(listed.map((entry) => [entry.sessionId, entry.status])).toEqual([
+			["s1", "idle"],
+			["old", "closed"],
+		])
+		h.request("o1", { action: "open" }, "old")
+		await vi.waitFor(() => expect(h.replyTo("o1")).toBeDefined())
+		expect(open).toHaveBeenCalledWith("old")
+		expect(h.replyTo("o1")?.payload).toEqual({ opened: true })
+		// Not in the history: refused.
+		h.request("o2", { action: "open" }, "nowhere")
+		await vi.waitFor(() => expect(h.replyTo("o2")).toBeDefined())
+		expect(h.replyTo("o2")?.ok).toBe(false)
 	})
 
 	it("lists a real time for the conversation's last change", async () => {

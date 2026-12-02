@@ -25,8 +25,12 @@ export interface HostedSession {
 	sessionId: string;
 	title?: string;
 	workspaceRoot?: string;
-	/** `running` while a turn runs, `waiting` on an approval or a question. */
-	status: "running" | "waiting" | "idle";
+	/**
+	 * `running` while a turn runs, `waiting` on an approval or a question;
+	 * `closed`: a recent conversation of the window, not open now (`open`
+	 * shows it there again).
+	 */
+	status: "running" | "waiting" | "idle" | "closed";
 	updatedAt?: number;
 	mode?: string;
 }
@@ -56,6 +60,8 @@ export type SessionHostRequest =
 	  }
 	/** Reports a started turn from its start; the reply is its end. */
 	| { action: "attach"; turnId: string }
+	/** Shows a recent (closed) conversation in the window's panel again. */
+	| { action: "open" }
 	/**
 	 * Waits for a turn begun in the window itself; the reply is `{ started,
 	 * sessionId, turnId, prompt }`, `{ closed }` when the window moved to
@@ -112,7 +118,9 @@ export function readHostedSessions(
 			return [];
 		}
 		const status =
-			entry.status === "running" || entry.status === "waiting"
+			entry.status === "running" ||
+			entry.status === "waiting" ||
+			entry.status === "closed"
 				? entry.status
 				: "idle";
 		return [

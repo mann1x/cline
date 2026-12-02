@@ -9,6 +9,7 @@ import { formatSessionListing, pickListedSession } from "./session-directory";
 import {
 	abortWindowTurn,
 	attachWindowTurn,
+	ensureWindowHost,
 	findWindowHost,
 	listWindowSessions,
 	mergeListedSessions,
@@ -123,6 +124,52 @@ describe("window sessions", () => {
 		expect(hub.requestCapability).toHaveBeenLastCalledWith(
 			expect.objectContaining({ payload: { action: "abort" } }),
 		);
+	});
+});
+
+describe("a closed window conversation", () => {
+	it("is listed once, by the window that has it open if any", async () => {
+		const hub = client([
+			windowClient("w1", [
+				{ sessionId: "old", status: "closed", title: "Old" },
+			]),
+			windowClient("w2", [
+				{ sessionId: "old", status: "idle", title: "Old" },
+				{ sessionId: "older", status: "closed" },
+			]),
+			windowClient("w3", [{ sessionId: "older", status: "closed" }]),
+		]);
+		const rows = await listWindowSessions(hub);
+		expect(
+			rows.map((row) => [row.sessionId, row.status, row.hostClientId]),
+		).toEqual([
+			["old", "idle", "w2"],
+			["older", "closed", "w2"],
+		]);
+		// Only an open conversation has a host to send to.
+		expect(await findWindowHost(hub, "older")).toBeUndefined();
+	});
+
+	it("is reopened in a window that has it in its history before a message goes", async () => {
+		const hub = client([
+			windowClient("w1", [
+				{ sessionId: "now", status: "idle" },
+				{ sessionId: "old", status: "closed" },
+			]),
+		]);
+		expect(await ensureWindowHost(hub, "old")).toEqual({
+			hostClientId: "w1",
+			reopened: "VS Code · repo",
+		});
+		expect(hub.requestCapability).toHaveBeenCalledWith(
+			expect.objectContaining({
+				sessionId: "old",
+				targetClientId: "w1",
+				payload: { action: "open" },
+			}),
+		);
+		expect(await ensureWindowHost(hub, "now")).toEqual({ hostClientId: "w1" });
+		expect(await ensureWindowHost(hub, "unknown")).toBeUndefined();
 	});
 });
 

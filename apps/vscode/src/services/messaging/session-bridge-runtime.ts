@@ -9,6 +9,7 @@ import { NodeHubClient } from "@cline/core"
 import { type HubCommandName, SESSION_HOST_CAPABILITY, SESSION_HOST_CLIENT_TYPE } from "@cline/shared"
 import type { Controller } from "@core/controller"
 import { askResponse } from "@core/controller/task/askResponse"
+import { StateManager } from "@core/storage/StateManager"
 import { AskResponseRequest } from "@shared/proto/cline/task"
 import * as vscode from "vscode"
 import { Logger } from "@/shared/services/Logger"
@@ -39,6 +40,22 @@ function panelFor(controller: Controller): BridgePanel {
 			)
 		},
 		cancel: () => controller.cancelTask(),
+		recent: () => {
+			const history = StateManager.get().getGlobalStateKey("taskHistory") ?? []
+			return [...history]
+				.filter((item) => item.id && item.task)
+				.sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0))
+				.slice(0, 12)
+				.map((item) => ({
+					sessionId: item.id,
+					title: item.task.replace(/\s+/g, " ").trim().slice(0, 80),
+					...(item.ts ? { updatedAt: item.ts } : {}),
+					...(item.cwdOnTaskInitialization ? { workspaceRoot: item.cwdOnTaskInitialization } : {}),
+				}))
+		},
+		open: async (sessionId) => {
+			await controller.showTaskWithId(sessionId)
+		},
 		newTask: async (prompt, media) => {
 			await controller.clearTask()
 			// Runs to the turn's end; the bridge follows it through its events.

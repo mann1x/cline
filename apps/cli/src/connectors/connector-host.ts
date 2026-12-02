@@ -98,10 +98,12 @@ import {
 import {
 	abortWindowTurn,
 	attachWindowTurn,
+	ensureWindowHost,
 	findWindowHost,
 	listWindowSessions,
 	listWindows,
 	mergeListedSessions,
+	openInWindow,
 	sendToWindow,
 	startInWindow,
 	WINDOW_CLOSED_TEXT,
@@ -1338,14 +1340,17 @@ export async function handleConnectorUserTurn<
 					windows: (await listWindows(input.client)).map(
 						(entry) => entry.label,
 					),
-					joinable: (await listWindowSessions(input.client)).map((row) => ({
-						sessionId: row.sessionId,
-						label: row.host ?? "VS Code",
-						title:
-							(typeof row.metadata?.title === "string" && row.metadata.title) ||
-							"untitled",
-						running: row.status === "running" || row.status === "waiting",
-					})),
+					joinable: (await listWindowSessions(input.client))
+						.filter((row) => row.status !== "closed")
+						.map((row) => ({
+							sessionId: row.sessionId,
+							label: row.host ?? "VS Code",
+							title:
+								(typeof row.metadata?.title === "string" &&
+									row.metadata.title) ||
+								"untitled",
+							running: row.status === "running" || row.status === "waiting",
+						})),
 					profiles: input.listProfiles ? await input.listProfiles() : [],
 					mcpServers: listEnabledMcpServers(),
 					hubFolder,
@@ -1425,6 +1430,17 @@ export async function handleConnectorUserTurn<
 					input.baseStartRequest,
 				);
 				if (picked.session.hostClientId) {
+					if (picked.session.status === "closed") {
+						// In a window's history: shown in that window again first.
+						try {
+							await openInWindow(input.client, {
+								sessionId: picked.session.sessionId,
+								hostClientId: picked.session.hostClientId,
+							});
+						} catch (error) {
+							return `Could not reopen it in ${picked.session.host ?? "VS Code"}: ${error instanceof Error ? error.message : String(error)}`;
+						}
+					}
 					// Open in a VS Code window: the window keeps its own folder.
 					await persistMergedThreadState(
 						input.thread,
@@ -2002,10 +2018,29 @@ async function runWindowTurn<TState extends ConnectorThreadState>(params: {
 	windowFiles?: { images: string[]; files: string[] };
 }): Promise<void> {
 	const { input, runtimeInput, turnKey, currentState, sessionId } = params;
-	const hostClientId = await findWindowHost(input.client, sessionId);
-	if (!hostClientId) {
+	// Not open in any window: reopened from a window's history when one has it.
+	let host: Awaited<ReturnType<typeof ensureWindowHost>>;
+	try {
+		host = await ensureWindowHost(input.client, sessionId);
+	} catch (error) {
+		await postConnectorText(
+			input.thread,
+			input.transport,
+			`Your message was not sent: the conversation is not open in its VS Code window and could not be reopened (${error instanceof Error ? error.message : String(error)}).`,
+		);
+		return;
+	}
+	if (!host) {
 		await postConnectorText(input.thread, input.transport, WINDOW_CLOSED_TEXT);
 		return;
+	}
+	const hostClientId = host.hostClientId;
+	if (host.reopened) {
+		await postConnectorText(
+			input.thread,
+			input.transport,
+			`🖥 Reopened the conversation in ${host.reopened}.`,
+		);
 	}
 	followWindowConversation(input, sessionId, turnKey);
 	const running = Array.from(input.activeTurns?.values() ?? []).some(

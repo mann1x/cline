@@ -79,6 +79,10 @@ export interface BridgePanel {
 	cancel(): Promise<void>
 	/** Clears the open conversation and begins a new one with `prompt` (not awaited to its end). */
 	newTask(prompt: string, media?: BridgeMedia): Promise<void>
+	/** The window's recent conversations, newest first (its task history). */
+	recent?(): Array<{ sessionId: string; title?: string; updatedAt?: number; workspaceRoot?: string }>
+	/** Shows a conversation from the history in the panel. */
+	open?(sessionId: string): Promise<void>
 }
 
 /** What the bridge needs of the hub connection. */
@@ -185,6 +189,8 @@ interface Watcher {
 /** Progress kept for a turn nobody reports yet; past it, the oldest go. */
 const MAX_BUFFERED = 2000
 /** How long a fresh conversation may take to get its id. */
+/** How many recent conversations a window lists besides the open one. */
+const RECENT_LISTED = 10
 const FRESH_START_MS = 60_000
 
 /** What the user said last: a desk turn's prompt, as the chat shows it. */
@@ -313,7 +319,17 @@ export class SessionBridge {
 	/** The listing, as client metadata. */
 	hostedSessions(): HostedSession[] {
 		const snapshot = this.panel.snapshot()
-		if (!snapshot.sessionId) return []
+		const closed: HostedSession[] = (this.panel.recent?.() ?? [])
+			.filter((entry) => entry.sessionId !== snapshot.sessionId)
+			.slice(0, RECENT_LISTED)
+			.map((entry) => ({
+				sessionId: entry.sessionId,
+				status: "closed" as const,
+				...(entry.title ? { title: entry.title } : {}),
+				...(entry.workspaceRoot ? { workspaceRoot: entry.workspaceRoot } : {}),
+				...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
+			}))
+		if (!snapshot.sessionId) return closed
 		return [
 			{
 				sessionId: snapshot.sessionId,
@@ -325,6 +341,7 @@ export class SessionBridge {
 				updatedAt: this.lastActivity,
 				mode: snapshot.mode,
 			},
+			...closed,
 		]
 	}
 
@@ -392,6 +409,9 @@ export class SessionBridge {
 		if (request.action === "start" && request.fresh === true) {
 			return await this.startFresh(prompt, requesterClientId, media)
 		}
+		if (request.action === "open") {
+			return await this.openConversation(sessionId)
+		}
 		if (!sessionId || snapshot.sessionId !== sessionId) {
 			throw new Error("That conversation is no longer open in its VS Code window.")
 		}
@@ -429,6 +449,28 @@ export class SessionBridge {
 			return { sessionId, turnId: turn.turnId }
 		}
 		return await this.runTurn(requestId, sessionId, prompt, request)
+	}
+
+	/** A recent conversation shown in the panel again; replies once it is open. */
+	private async openConversation(sessionId: string): Promise<Record<string, unknown>> {
+		const snapshot = this.panel.snapshot()
+		if (snapshot.sessionId === sessionId) return { opened: true }
+		if (!this.panel.open || !this.panel.recent?.().some((entry) => entry.sessionId === sessionId)) {
+			throw new Error("That conversation is not in this VS Code window's history.")
+		}
+		if (this.turn || TURN_PHASES.has(snapshot.phase) || WAITING_PHASES.has(snapshot.phase)) {
+			throw new Error("A task is running in that VS Code window. Wait for it, or stop it there, then try again.")
+		}
+		await this.panel.open(sessionId)
+		const deadline = Date.now() + FRESH_START_MS
+		while (this.panel.snapshot().sessionId !== sessionId) {
+			if (Date.now() > deadline) {
+				throw new Error("The conversation did not open in the VS Code window.")
+			}
+			await new Promise((resolve) => setTimeout(resolve, 100))
+		}
+		void this.publish()
+		return { opened: true }
 	}
 
 	/** A new conversation in this window, begun with `prompt`; replies with its id. */

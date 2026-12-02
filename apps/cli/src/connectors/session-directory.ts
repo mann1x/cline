@@ -84,6 +84,8 @@ function statusMark(status: string | undefined): string {
 			return "⏸ waiting";
 		case "idle":
 			return "idle";
+		case "closed":
+			return "closed";
 		case undefined:
 		case "":
 			return "?";
