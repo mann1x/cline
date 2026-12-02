@@ -227,6 +227,41 @@ const EmbeddingTab = () => {
 				<span className="font-medium">API key</span>
 			</DebouncedTextField>
 
+			{useProvider ? null : (
+				<>
+					<div className="flex gap-3">
+						<DebouncedTextField
+							className="w-1/2"
+							initialValue={String(stored.embedding.connectionsPerService)}
+							numeric
+							onChange={(value) => {
+								const number = Number.parseInt(value, 10)
+								if (Number.isFinite(number) && number >= 1) saveEmbedding({ connectionsPerService: number })
+							}}
+							placeholder="1">
+							<span className="font-medium">Connections per service</span>
+						</DebouncedTextField>
+						<DebouncedTextField
+							className="w-1/2"
+							initialValue={String(stored.embedding.maxConnections)}
+							numeric
+							onChange={(value) => {
+								const number = Number.parseInt(value, 10)
+								if (Number.isFinite(number) && number >= 1) saveEmbedding({ maxConnections: number })
+							}}
+							placeholder="2">
+							<span className="font-medium">Most connections</span>
+						</DebouncedTextField>
+					</div>
+					<p className="text-xs -mt-2 text-(--vscode-descriptionForeground)">
+						How many requests the endpoint is sent at once. The Library, Memory and the code index each get at most
+						the first; all of them together, with a task's searches, at most the second. With 1 and 2, the Library
+						catching up never takes the whole embedder and Memory always has a connection. Not used on the session's
+						provider.
+					</p>
+				</>
+			)}
+
 			{waitingLine ? <p className="text-xs text-(--vscode-descriptionForeground)">{waitingLine}</p> : null}
 
 			<div>

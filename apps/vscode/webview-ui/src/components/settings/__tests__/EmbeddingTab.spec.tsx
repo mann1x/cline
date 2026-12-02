@@ -76,7 +76,7 @@ describe("the Embedding tab", () => {
 		fireEvent.click(screen.getByText("Use a reranking model"))
 		await waitFor(() => expect(updateSettings).toHaveBeenCalled())
 		expect(lastSaved()).toEqual({
-			embedding: { baseUrl: "http://h", model: "m" },
+			embedding: { baseUrl: "http://h", model: "m", connectionsPerService: 1, maxConnections: 2 },
 			reranking: { baseUrl: "", model: "", enabled: true },
 		})
 	})

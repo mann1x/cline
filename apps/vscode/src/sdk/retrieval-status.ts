@@ -1,6 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { basename } from "node:path"
 import {
+	createEmbedPacer,
+	type EmbedPacer,
 	lanceDbStatus,
 	memoryWorkspaceKey,
 	resolveLanceDbRuntimeDirectory,
@@ -45,6 +47,8 @@ import {
  */
 
 const embedJobs: { library?: RetrievalEmbedJob; memory?: RetrievalEmbedJob } = {}
+/** The running Library job's pacer, for the panel's line on its pace. */
+const embedPacers: { library?: EmbedPacer } = {}
 /** The running jobs' stops, for Pause. */
 const embedStops: { library?: AbortController; memory?: AbortController } = {}
 /** Paused from the panel: Automatic indexing leaves them until Embed is pressed. */
@@ -72,13 +76,22 @@ function startEmbedding(target: "library" | "memory", options: { auto?: boolean 
 	embedStops[target] = stop
 	const job: RetrievalEmbedJob = { target, running: true, done: 0, total: 0, ...(options.auto ? { auto: true } : {}) }
 	embedJobs[target] = job
+	const librarySettings = readLibrarySettings()
+	const pacer =
+		target === "library"
+			? createEmbedPacer(embedding.baseUrl, () => readLibrarySettings().embeddingPriority, {
+					...(embedding.apiKey ? { headers: { Authorization: `Bearer ${embedding.apiKey}` } } : {}),
+				})
+			: undefined
+	if (target === "library") embedPacers.library = pacer
 	const run =
 		target === "library"
 			? sharedLibrary().embedPending({
 					embedding,
-					settings: readLibrarySettings(),
+					settings: librarySettings,
 					probe: true,
 					signal: stop.signal,
+					...(pacer ? { pacer } : {}),
 					onProgress: (progress) => {
 						job.done = progress.documentIndex + 1
 						job.total = progress.documentCount
@@ -115,6 +128,8 @@ function startEmbedding(target: "library" | "memory", options: { auto?: boolean 
 		.finally(() => {
 			job.running = false
 			if (embedStops[target] === stop) embedStops[target] = undefined
+			pacer?.dispose()
+			if (target === "library" && embedPacers.library === pacer) embedPacers.library = undefined
 		})
 	return undefined
 }
@@ -204,7 +219,17 @@ export async function readRetrievalStatus(): Promise<RetrievalStatus> {
 			embeddedNotes: memoryCounts.embeddedNotes,
 			vectorSets: memoryVectorSets,
 		},
-		embedJobs: { ...embedJobs },
+		embedJobs: {
+			...embedJobs,
+			...(embedJobs.library
+				? {
+						library: {
+							...embedJobs.library,
+							...(embedJobs.library.running && embedPacers.library ? { pace: embedPacers.library.describe() } : {}),
+						},
+					}
+				: {}),
+		},
 		catalogue: await readLibraryCatalogue(),
 		scrape: readScrapeState(),
 		codeIndex: readCodeIndexStatus(path),

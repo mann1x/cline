@@ -81,6 +81,8 @@ export interface RetrievalEmbedJob {
 	total: number
 	/** Paused from the panel: not started again by itself until Embed is pressed. */
 	paused?: boolean
+	/** How the run is paced, in words (the Library's priority and the embedder's load). */
+	pace?: string
 	/** Started by itself (Automatic indexing), not from the button. */
 	auto?: boolean
 	/** How the last run ended, when it has. */

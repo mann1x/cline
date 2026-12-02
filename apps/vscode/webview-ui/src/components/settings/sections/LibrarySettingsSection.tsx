@@ -246,6 +246,10 @@ const LibrarySettingsSection = ({ renderSectionHeader }: LibrarySettingsSectionP
 						<RetrievalEngineStatus
 							autoIndex={{ checked: settings.autoIndex, onChange: (checked) => void save({ autoIndex: checked }) }}
 							kind="library"
+							priority={{
+								value: settings.embeddingPriority,
+								onChange: (value) => void save({ embeddingPriority: value }),
+							}}
 							retrieval={retrieval}
 						/>
 

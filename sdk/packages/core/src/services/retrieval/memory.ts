@@ -476,7 +476,11 @@ export class Memory {
 
 	constructor(options: LibraryOptions = {}) {
 		this.directory = options.directory ?? resolveMemoryDirectory();
-		this.library = new Library({ ...options, directory: this.directory });
+		this.library = new Library({
+			...options,
+			directory: this.directory,
+			service: "memory",
+		});
 	}
 
 	// ── The memories ────────────────────────────────────────────────────

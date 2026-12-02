@@ -191,6 +191,7 @@ export class CodeIndex {
 	constructor(options: CodeIndexOptions = {}) {
 		this.library = new Library({
 			directory: options.directory ?? resolveCodeIndexDirectory(),
+			service: "code",
 			...(options.runtimeDirectory
 				? { runtimeDirectory: options.runtimeDirectory }
 				: {}),

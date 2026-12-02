@@ -81,6 +81,7 @@ export function readEmbeddingEndpoint(): RetrievalEndpoint | undefined {
 		baseUrl: ensureBaseUrlScheme(stored.embedding.baseUrl),
 		model: stored.embedding.model,
 		...(typedKey ? { apiKey: typedKey } : {}),
+		connections: { perService: stored.embedding.connectionsPerService, max: stored.embedding.maxConnections },
 	}
 }
 

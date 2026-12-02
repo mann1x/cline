@@ -1963,6 +1963,16 @@ export {
 	resolveRetrievalBaseUrl,
 } from "./services/retrieval/embedding-client";
 export {
+	type ConnectionLimits,
+	createEmbedPacer,
+	DEFAULT_CONNECTION_LIMITS,
+	type EmbedPacer,
+	type EmbedPriority,
+	type EmbedService,
+	embedGateState,
+	readServerLoad,
+} from "./services/retrieval/embedding-gate";
+export {
 	crawlSite,
 	htmlToMarkdown,
 	mapSite,

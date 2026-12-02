@@ -16,6 +16,12 @@
  */
 
 import { withoutPastedRoute } from "../../extensions/tools/media-endpoint";
+import {
+	acquireEmbedSlot,
+	type ConnectionLimits,
+	type EmbedPacer,
+	type EmbedService,
+} from "./embedding-gate";
 
 export interface RetrievalEndpoint {
 	/** With or without a trailing `/v1`; `/v1` is added when the path has none. */
@@ -23,6 +29,11 @@ export interface RetrievalEndpoint {
 	model: string;
 	apiKey?: string;
 	headers?: Record<string, string>;
+	/**
+	 * Requests in flight to this server, per service and in all (the
+	 * Embedding tab's connections). Unset: only `concurrency` limits them.
+	 */
+	connections?: ConnectionLimits;
 }
 
 export interface EmbedOptions {
@@ -41,6 +52,10 @@ export interface EmbedOptions {
 	maxAttempts?: number;
 	/** First wait between attempts, doubled each time. Default 500. */
 	retryDelayMs?: number;
+	/** Who asks, for the endpoint's connection limits. Default "query". */
+	service?: EmbedService;
+	/** Paces a long run: a wait after each request (embedding-gate.ts). */
+	pacer?: EmbedPacer;
 }
 
 export interface EmbedResult {
@@ -239,12 +254,30 @@ export async function embedTexts(
 		options.concurrency ?? 4,
 		async (index) => {
 			const input = batches[index];
-			const answer = (await postJson(
-				url,
-				endpoint,
-				{ model: endpoint.model, input },
-				options,
-			)) as {
+			const release = endpoint.connections
+				? await acquireEmbedSlot(
+						resolveRetrievalBaseUrl(endpoint.baseUrl).replace(/\/v1$/, ""),
+						options.service ?? "query",
+						endpoint.connections,
+						options.signal,
+					)
+				: undefined;
+			const startedAt = Date.now();
+			let raw: unknown;
+			try {
+				raw = await postJson(
+					url,
+					endpoint,
+					{ model: endpoint.model, input },
+					options,
+				);
+			} finally {
+				release?.();
+			}
+			// The wait comes after the slot is given back: another service
+			// may use the server meanwhile.
+			await options.pacer?.after(Date.now() - startedAt, options.signal);
+			const answer = raw as {
 				model?: string;
 				data?: { index?: number; embedding?: number[] }[];
 				usage?: { prompt_tokens?: number };

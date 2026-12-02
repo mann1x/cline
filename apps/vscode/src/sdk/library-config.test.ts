@@ -39,7 +39,7 @@ describe("the Embedding tab's record", () => {
 	it("reads an empty or broken record as an empty tab", () => {
 		for (const raw of [undefined, "", "not json", "[1,2]", "null"]) {
 			expect(parseRetrievalEndpoints(raw)).toEqual({
-				embedding: { baseUrl: "", model: "" },
+				embedding: { baseUrl: "", model: "", connectionsPerService: 1, maxConnections: 2 },
 				reranking: { baseUrl: "", model: "" },
 			})
 		}
@@ -101,6 +101,7 @@ describe("the Library's configuration", () => {
 			baseUrl: "http://127.0.0.1:11434",
 			model: "snowflake-arctic-embed2",
 			apiKey: "sk-embed",
+			connections: { perService: 1, max: 2 },
 		})
 	})
 
@@ -117,7 +118,7 @@ describe("the Library's configuration", () => {
 
 	it("falls back to the typed endpoint when the session's provider has no address", () => {
 		store({ useProvider: true, embedding: { baseUrl: "http://typed:1", model: "m" } })
-		expect(readEmbeddingEndpoint()).toEqual({ baseUrl: "http://typed:1", model: "m" })
+		expect(readEmbeddingEndpoint()).toEqual({ baseUrl: "http://typed:1", model: "m", connections: { perService: 1, max: 2 } })
 		store({ useProvider: true, embedding: { model: "m" } })
 		expect(readEmbeddingEndpoint()).toBeUndefined()
 	})
@@ -185,7 +186,7 @@ describe("Memory's configuration", () => {
 				hydeProfile: "cheap cloud",
 				noteTtlDays: 0,
 			},
-			embedding: { baseUrl: "http://h:1", model: "bge-m3" },
+			embedding: { baseUrl: "http://h:1", model: "bge-m3", connections: { perService: 1, max: 2 } },
 			reranker: { baseUrl: "http://r:2", model: "rr" },
 		})
 	})

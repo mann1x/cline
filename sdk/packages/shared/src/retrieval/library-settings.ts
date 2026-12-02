@@ -21,6 +21,12 @@ export interface LibrarySettings {
 	 * after a restart, a model change, or new documents. Off: only the button.
 	 */
 	autoIndex: boolean;
+	/**
+	 * How hard the Library's embedding runs press the embedder. High is
+	 * unpaced; Normal and Low send part of the time and slow down on a busy
+	 * embedder; Background follows its load from idle to almost High.
+	 */
+	embeddingPriority: "background" | "low" | "normal" | "high";
 	/** Texts per embedding request. */
 	embeddingBatchSize: number;
 	/** Embedding requests in flight at once. 0 is no limit of ours. */
@@ -62,6 +68,7 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
 	chunkOverlap: 100,
 	chunkMinSize: 0,
 	autoIndex: true,
+	embeddingPriority: "normal",
 	embeddingBatchSize: 64,
 	embeddingConcurrency: 4,
 	embeddingQueryPrefix: "",
@@ -116,6 +123,12 @@ export function resolveLibrarySettings(
 		),
 		chunkMinSize: integer(s.chunkMinSize, d.chunkMinSize, 0, chunkSize),
 		autoIndex: flag(s.autoIndex, d.autoIndex),
+		embeddingPriority:
+			s.embeddingPriority === "background" ||
+			s.embeddingPriority === "low" ||
+			s.embeddingPriority === "high"
+				? s.embeddingPriority
+				: "normal",
 		embeddingBatchSize: integer(
 			s.embeddingBatchSize,
 			d.embeddingBatchSize,

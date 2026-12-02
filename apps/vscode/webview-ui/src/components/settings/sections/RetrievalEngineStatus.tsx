@@ -51,6 +51,18 @@ interface RetrievalEngineStatusProps {
 	kind: "library" | "memory"
 	/** The Library's Automatic indexing box, beside the Embed button. */
 	autoIndex?: { checked: boolean; onChange: (checked: boolean) => void }
+	/** The Library's embedding priority, as a slider under the button. */
+	priority?: { value: EmbedPriorityName; onChange: (value: EmbedPriorityName) => void }
+}
+
+type EmbedPriorityName = "background" | "low" | "normal" | "high"
+const PRIORITIES: EmbedPriorityName[] = ["background", "low", "normal", "high"]
+const PRIORITY_TEXT: Record<EmbedPriorityName, string> = {
+	background:
+		"Background: follows the embedder's load. Almost as fast as High on an embedder nobody else uses, nearly stopped on one with requests queued.",
+	low: "Low: sends a quarter of the time, and less as the embedder gets busy with other work.",
+	normal: "Normal: sends half the time, and less as the embedder gets busy with other work.",
+	high: "High: as fast as the connections allow, whatever else the embedder is doing.",
 }
 
 /**
@@ -59,7 +71,7 @@ interface RetrievalEngineStatusProps {
  * With a button to download it, because ticking "Use an embedding model" is
  * the only other thing that does, and that box is on another panel.
  */
-const RetrievalEngineStatus = ({ retrieval, kind, autoIndex }: RetrievalEngineStatusProps) => {
+const RetrievalEngineStatus = ({ retrieval, kind, autoIndex, priority }: RetrievalEngineStatusProps) => {
 	const { status, busy, run } = retrieval
 	const [confirmDelete, setConfirmDelete] = useState<string>()
 	if (!status) {
@@ -117,6 +129,7 @@ const RetrievalEngineStatus = ({ retrieval, kind, autoIndex }: RetrievalEngineSt
 				<div>
 					Embedding with {embeddingModel}
 					{job.auto ? " (automatic)" : ""}: {job.total > 0 ? `${job.done} of ${job.total} ${things}s` : "starting"}…
+					{job.pace ? <div className="text-(--vscode-descriptionForeground)">{job.pace}</div> : null}
 				</div>
 			) : null}
 			{showControls || autoIndex ? (
@@ -144,6 +157,30 @@ const RetrievalEngineStatus = ({ retrieval, kind, autoIndex }: RetrievalEngineSt
 							</SettingsCheckbox>
 						) : null}
 					</div>
+					{priority ? (
+						<div className="mt-2 flex flex-col gap-1">
+							<label className="flex items-center gap-2">
+								<span>Priority</span>
+								<input
+									aria-label="Embedding priority"
+									className="flex-1 max-w-64"
+									max={3}
+									min={0}
+									onChange={(event) => {
+										const next = PRIORITIES[Number(event.target.value)]
+										if (next) priority.onChange(next)
+									}}
+									step={1}
+									type="range"
+									value={PRIORITIES.indexOf(priority.value)}
+								/>
+								<span className="w-20">{priority.value[0].toUpperCase() + priority.value.slice(1)}</span>
+							</label>
+							<div className="text-(--vscode-descriptionForeground)">
+								{PRIORITY_TEXT[priority.value]} A change applies at once, to a run already going too.
+							</div>
+						</div>
+					) : null}
 					{canEmbed ? (
 						<p className="mt-1 text-(--vscode-descriptionForeground)">
 							{waiting === total

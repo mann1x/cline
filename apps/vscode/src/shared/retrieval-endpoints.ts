@@ -13,10 +13,38 @@ export interface RetrievalEndpointSettings {
 export interface RetrievalEndpoints {
 	/** Embed on the session's own provider (Ollama, opencoti, any OpenAI-compatible server). */
 	useProvider?: boolean
-	/** `POST <endpoint>/embeddings`. */
-	embedding: RetrievalEndpointSettings
+	/** `POST <endpoint>/embeddings`, with how many requests it is sent at once. */
+	embedding: RetrievalEndpointSettings & EmbeddingConnections
 	/** `POST <endpoint>/rerank`. Off unless `enabled`. */
 	reranking: RetrievalEndpointSettings & { enabled?: boolean }
+}
+
+/**
+ * Requests in flight to the typed embedding endpoint: per service (Library,
+ * Memory, code index) and in all. Not used on the session's provider.
+ */
+export interface EmbeddingConnections {
+	connectionsPerService: number
+	maxConnections: number
+}
+
+export const DEFAULT_EMBEDDING_CONNECTIONS: EmbeddingConnections = { connectionsPerService: 1, maxConnections: 2 }
+
+const count = (value: unknown, fallback: number) => {
+	const number = Number(value)
+	return Number.isFinite(number) && number >= 1 ? Math.min(64, Math.round(number)) : fallback
+}
+
+function connections(raw: unknown): EmbeddingConnections {
+	const record = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>
+	const maxConnections = count(record.maxConnections, DEFAULT_EMBEDDING_CONNECTIONS.maxConnections)
+	return {
+		maxConnections,
+		connectionsPerService: Math.min(
+			maxConnections,
+			count(record.connectionsPerService, DEFAULT_EMBEDDING_CONNECTIONS.connectionsPerService),
+		),
+	}
 }
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "")
@@ -45,7 +73,7 @@ export function parseRetrievalEndpoints(raw: string | undefined): RetrievalEndpo
 	>
 	return {
 		...(parsed.useProvider === true ? { useProvider: true } : {}),
-		embedding: endpoint(parsed.embedding),
+		embedding: { ...endpoint(parsed.embedding), ...connections(parsed.embedding) },
 		reranking: { ...endpoint(parsed.reranking), ...(reranking.enabled === true ? { enabled: true } : {}) },
 	}
 }

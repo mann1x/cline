@@ -14,6 +14,7 @@ import { resolveClineDataDir } from "@cline/shared/storage";
 import { Catalogue } from "./catalogue";
 import { chunkText } from "./chunker";
 import { embedTexts, type RetrievalEndpoint } from "./embedding-client";
+import type { EmbedPacer, EmbedService } from "./embedding-gate";
 import {
 	ensureLanceDb,
 	isLanceDbInstalled,
@@ -63,6 +64,8 @@ export interface LibraryOptions {
 	/** Where LanceDB is installed. @default <data dir>/runtimes/lancedb */
 	runtimeDirectory?: string;
 	fetch?: typeof fetch;
+	/** Who it is to the embedder's connection limits. @default "library" */
+	service?: EmbedService;
 }
 
 export interface LibraryDocumentText {
@@ -99,6 +102,8 @@ export interface EmbedPendingOptions {
 	 */
 	probe?: boolean;
 	signal?: AbortSignal;
+	/** Paces the run (the Library's priority); unpaced without one. */
+	pacer?: EmbedPacer;
 }
 
 export interface EmbedPendingResult {
@@ -151,6 +156,7 @@ export class Library {
 	readonly directory: string;
 	private readonly runtimeDirectory: string;
 	private readonly fetch?: typeof fetch;
+	private readonly service: EmbedService;
 	private index?: Promise<VectorIndex>;
 	private shelves?: Catalogue;
 	/** Documents a run is embedding now, by model: another run leaves them to it. */
@@ -169,6 +175,7 @@ export class Library {
 		this.runtimeDirectory =
 			options.runtimeDirectory ?? resolveLanceDbRuntimeDirectory();
 		this.fetch = options.fetch;
+		this.service = options.service ?? "library";
 		mkdirSync(this.directory, { recursive: true });
 		this.store = new LibraryStore(join(this.directory, "library.db"));
 	}
@@ -383,6 +390,8 @@ export class Library {
 						prefix: settings.embeddingDocumentPrefix || undefined,
 						signal: options.signal,
 						fetch: this.fetch,
+						service: this.service,
+						...(options.pacer ? { pacer: options.pacer } : {}),
 					},
 				);
 				dimension = embedded.dimension;
