@@ -199,6 +199,72 @@ export interface MemoryNoteView {
 	}
 }
 
+/** The embedding server as it stands now: the Embedding tab's monitor. */
+export interface RetrievalEmbedderMonitor {
+	/** Where requests go and with which model; undefined: no embedding model set. */
+	baseUrl?: string
+	model?: string
+	/** Answered at all (the load, or failing that its model list). */
+	reachable: boolean
+	/** What the server told of its load: llama.cpp's counters, xOllama's GPUs, or nothing. */
+	source: "llama.cpp" | "xollama" | "none"
+	/** llama.cpp: texts being embedded and texts waiting, all clients together; its slots. */
+	processing?: number
+	deferred?: number
+	slots?: number
+	/** xOllama: the busiest GPU holding the model (any GPU while it is not loaded), 0-100. */
+	gpuUtil?: number
+	modelLoaded?: boolean
+	/** How long the load reading took, a rough round trip. */
+	answerMs?: number
+	/** This window's own requests to it, through the connection limits. */
+	ours: {
+		inFlight: number
+		texts: number
+		queued: number
+		byService: Partial<Record<"library" | "memory" | "code" | "query", number>>
+	}
+	/** The connection limits in use; undefined on the session's provider (none). */
+	limits?: { perService: number; max: number }
+	/** The Library's run, when one goes: how far, and how it is paced. */
+	library?: { done: number; total: number; pace?: string; auto?: boolean }
+	/** This window's last requests to it, oldest first, and what they add up to. */
+	requests: RetrievalEmbedRequest[]
+	performance?: RetrievalEmbedPerformance
+	error?: string
+}
+
+export interface RetrievalEmbedRequest {
+	at: number
+	service: "library" | "memory" | "code" | "query"
+	texts: number
+	chars: number
+	waitedMs: number
+	tookMs: number
+	ok: boolean
+	tokens?: number
+	error?: string
+}
+
+/** The recent requests summed up: is the embedder slow, failing, or held back by our limits? */
+export interface RetrievalEmbedPerformance {
+	/** Requests in the summary (the last few minutes, at most 60). */
+	count: number
+	failed: number
+	/** Sent to answered: the middle one and the slowest tenth. */
+	medianMs: number
+	p90Ms: number
+	/** The embedder's speed per request: characters (and tokens, when told) a second. */
+	charsPerSecond: number
+	tokensPerSecond?: number
+	/** Texts embedded a second over the span, waits and pacing included: the real throughput. */
+	textsPerSecond: number
+	/** Waiting for a connection before sending, on average: our limits holding requests back. */
+	meanWaitMs: number
+	/** The span the summary covers. */
+	spanMs: number
+}
+
 export interface RetrievalActionResult {
 	ok: boolean
 	/** What happened, for the panel to show. */
@@ -213,6 +279,8 @@ export interface RetrievalActionResult {
 	books?: LibraryBookView[]
 	book?: LibraryBookDetails
 	notes?: MemoryNoteView[]
+	/** What the embedder monitor answered with. */
+	embedder?: RetrievalEmbedderMonitor
 	status: RetrievalStatus
 }
 
@@ -220,6 +288,8 @@ export type RetrievalAction =
 	| { action: "status" }
 	| { action: "installVectors" }
 	| { action: "embeddingModels" }
+	/** The embedding server's load and this window's requests to it; cheap, for polling. */
+	| { action: "embedderMonitor" }
 	| { action: "checkEmbedding" }
 	| { action: "checkReranking" }
 	| { action: "imageSupport" }

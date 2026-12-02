@@ -9,11 +9,13 @@ import {
 	LatencyRoom,
 	pacedWait,
 	readServerLoad,
+	recentEmbedRequests,
 	roomFromLoad,
 } from "./embedding-gate";
 
 afterEach(() => {
 	__test__.gates.clear();
+	__test__.recent.clear();
 });
 
 const limits = { perService: 1, max: 2 };
@@ -89,6 +91,14 @@ describe("the connection gate", () => {
 		);
 		expect(result.vectors).toHaveLength(4);
 		expect(peak).toBe(1);
+		const records = recentEmbedRequests("http://e");
+		expect(records).toHaveLength(4);
+		expect(records[0]).toMatchObject({
+			service: "library",
+			texts: 1,
+			chars: 1,
+			ok: true,
+		});
 	});
 });
 

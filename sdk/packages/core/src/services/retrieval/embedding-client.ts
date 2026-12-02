@@ -21,6 +21,7 @@ import {
 	type ConnectionLimits,
 	type EmbedPacer,
 	type EmbedService,
+	noteEmbedRequest,
 } from "./embedding-gate";
 
 export interface RetrievalEndpoint {
@@ -257,9 +258,15 @@ export async function embedTexts(
 		options.concurrency ?? 4,
 		async (index) => {
 			const input = batches[index];
+			const server = resolveRetrievalBaseUrl(endpoint.baseUrl).replace(
+				/\/v1$/,
+				"",
+			);
+			const chars = input.reduce((sum, text) => sum + text.length, 0);
+			const askedAt = Date.now();
 			const release = endpoint.connections
 				? await acquireEmbedSlot(
-						resolveRetrievalBaseUrl(endpoint.baseUrl).replace(/\/v1$/, ""),
+						server,
 						options.service ?? "query",
 						endpoint.connections,
 						options.signal,
@@ -275,16 +282,39 @@ export async function embedTexts(
 					{ model: endpoint.model, input },
 					options,
 				);
+				const tokens = (
+					raw as { usage?: { prompt_tokens?: number } } | undefined
+				)?.usage?.prompt_tokens;
+				noteEmbedRequest(server, {
+					at: Date.now(),
+					service: options.service ?? "query",
+					texts: input.length,
+					chars,
+					waitedMs: startedAt - askedAt,
+					tookMs: Date.now() - startedAt,
+					ok: true,
+					...(typeof tokens === "number" ? { tokens } : {}),
+				});
+			} catch (error) {
+				if (!options.signal?.aborted) {
+					noteEmbedRequest(server, {
+						at: Date.now(),
+						service: options.service ?? "query",
+						texts: input.length,
+						chars,
+						waitedMs: startedAt - askedAt,
+						tookMs: Date.now() - startedAt,
+						ok: false,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
+				throw error;
 			} finally {
 				release?.();
 			}
 			// The wait comes after the slot is given back: another service
 			// may use the server meanwhile.
-			await options.pacer?.after(
-				Date.now() - startedAt,
-				options.signal,
-				input.reduce((sum, text) => sum + text.length, 0),
-			);
+			await options.pacer?.after(Date.now() - startedAt, options.signal, chars);
 			const answer = raw as {
 				model?: string;
 				data?: { index?: number; embedding?: number[] }[];

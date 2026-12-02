@@ -171,6 +171,49 @@ export function embedGateState(server: string):
 }
 
 // ---------------------------------------------------------------------------
+// Recent requests
+
+/** One embedding request, as it went. */
+export interface EmbedRequestRecord {
+	/** When it was answered (or failed), ms since the epoch. */
+	at: number;
+	service: EmbedService;
+	texts: number;
+	chars: number;
+	/** Waiting for a connection before it was sent. */
+	waitedMs: number;
+	/** Sent to answered. */
+	tookMs: number;
+	ok: boolean;
+	/** The server's token count, when it gave one. */
+	tokens?: number;
+	error?: string;
+}
+
+const RECENT_REQUESTS = 60;
+const recent = new Map<string, EmbedRequestRecord[]>();
+
+/** Notes a request to `server` (its root, no /v1); the last 60 are kept. */
+export function noteEmbedRequest(
+	server: string,
+	record: EmbedRequestRecord,
+): void {
+	let list = recent.get(server);
+	if (!list) {
+		list = [];
+		recent.set(server, list);
+	}
+	list.push(record);
+	if (list.length > RECENT_REQUESTS)
+		list.splice(0, list.length - RECENT_REQUESTS);
+}
+
+/** The last requests to `server`, oldest first. */
+export function recentEmbedRequests(server: string): EmbedRequestRecord[] {
+	return [...(recent.get(server) ?? [])];
+}
+
+// ---------------------------------------------------------------------------
 // Load
 
 /** What a server says of its load. */
@@ -622,4 +665,4 @@ export function createEmbedPacer(
 	};
 }
 
-export const __test__ = { gates, monitors, serverRoot };
+export const __test__ = { gates, monitors, serverRoot, recent };

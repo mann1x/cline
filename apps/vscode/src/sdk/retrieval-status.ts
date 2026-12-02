@@ -3,9 +3,13 @@ import { basename } from "node:path"
 import {
 	createEmbedPacer,
 	type EmbedPacer,
+	embedGateState,
 	lanceDbStatus,
 	memoryWorkspaceKey,
+	readServerLoad,
+	recentEmbedRequests,
 	resolveLanceDbRuntimeDirectory,
+	resolveRetrievalBaseUrl,
 	sharedCodeIndex,
 	sharedLibrary,
 	sharedMemory,
@@ -14,7 +18,10 @@ import type {
 	MemoryNoteView,
 	RetrievalAction,
 	RetrievalActionResult,
+	RetrievalEmbedderMonitor,
 	RetrievalEmbedJob,
+	RetrievalEmbedPerformance,
+	RetrievalEmbedRequest,
 	RetrievalStatus,
 } from "@shared/retrieval-status"
 import { Logger } from "@shared/services/Logger"
@@ -197,6 +204,110 @@ export function startAutoIndexing(): { dispose(): void } {
 	}
 }
 
+/** What the requests of the last five minutes add up to; undefined with none. */
+export function summarizeEmbedRequests(
+	requests: readonly RetrievalEmbedRequest[],
+	now: number = Date.now(),
+): RetrievalEmbedPerformance | undefined {
+	const window = requests.filter((request) => now - request.at <= 5 * 60_000)
+	if (window.length === 0) return undefined
+	const done = window.filter((request) => request.ok)
+	const times = done.map((request) => request.tookMs).sort((a, b) => a - b)
+	const at = (share: number) => times[Math.min(times.length - 1, Math.floor(share * times.length))] ?? 0
+	const busyMs = done.reduce((sum, request) => sum + request.tookMs, 0)
+	const chars = done.reduce((sum, request) => sum + request.chars, 0)
+	const told = done.filter((request) => request.tokens !== undefined)
+	const tokens = told.reduce((sum, request) => sum + (request.tokens ?? 0), 0)
+	const toldMs = told.reduce((sum, request) => sum + request.tookMs, 0)
+	const first = window[0]
+	const spanMs = Math.max(1, now - (first.at - first.tookMs))
+	return {
+		count: window.length,
+		failed: window.length - done.length,
+		medianMs: at(0.5),
+		p90Ms: at(0.9),
+		charsPerSecond: busyMs > 0 ? Math.round((chars * 1000) / busyMs) : 0,
+		...(told.length > 0 && toldMs > 0 ? { tokensPerSecond: Math.round((tokens * 1000) / toldMs) } : {}),
+		textsPerSecond: Math.round((done.reduce((sum, request) => sum + request.texts, 0) * 1000 * 10) / spanMs) / 10,
+		meanWaitMs: Math.round(window.reduce((sum, request) => sum + request.waitedMs, 0) / window.length),
+		spanMs,
+	}
+}
+
+/** The embedding server as it stands now, for the Embedding tab's monitor. */
+export async function readEmbedderMonitor(fetcher: typeof fetch = fetch): Promise<RetrievalEmbedderMonitor> {
+	const embedding = readEmbeddingEndpoint()
+	const job = embedJobs.library
+	const library =
+		job?.running === true
+			? {
+					done: job.done,
+					total: job.total,
+					...(embedPacers.library ? { pace: embedPacers.library.describe() } : {}),
+					...(job.auto ? { auto: true } : {}),
+				}
+			: undefined
+	if (!embedding) {
+		return {
+			reachable: false,
+			source: "none",
+			ours: { inFlight: 0, texts: 0, queued: 0, byService: {} },
+			requests: [],
+			error: describeEmbeddingEndpoint().problem ?? "No embedding model is set.",
+		}
+	}
+	const server = resolveRetrievalBaseUrl(embedding.baseUrl).replace(/\/v1$/, "")
+	const gate = embedGateState(server)
+	const requests = recentEmbedRequests(server)
+	const performance = summarizeEmbedRequests(requests)
+	const headers = embedding.apiKey ? { Authorization: `Bearer ${embedding.apiKey}` } : undefined
+	const startedAt = Date.now()
+	const load = await readServerLoad(embedding.baseUrl, {
+		fetch: fetcher,
+		model: embedding.model,
+		...(headers ? { headers } : {}),
+	}).catch(() => undefined)
+	const answerMs = Date.now() - startedAt
+	let reachable = load !== undefined
+	let error: string | undefined
+	if (!load) {
+		// Not telling its load is not the same as not answering.
+		const answer = await fetcher(`${server}/v1/models`, { headers, signal: AbortSignal.timeout(3000) }).catch(
+			(cause: unknown) => {
+				error = cause instanceof Error ? cause.message : String(cause)
+				return undefined
+			},
+		)
+		reachable = answer !== undefined
+		if (answer && !answer.ok) error = `answered ${answer.status}`
+	}
+	return {
+		baseUrl: server,
+		model: embedding.model,
+		reachable,
+		source: load?.source ?? "none",
+		...(load?.source === "llama.cpp"
+			? { processing: load.processing, deferred: load.deferred, ...(load.slots ? { slots: load.slots } : {}) }
+			: {}),
+		...(load?.source === "xollama" ? { gpuUtil: load.gpuUtil, modelLoaded: load.loaded } : {}),
+		...(load ? { answerMs } : {}),
+		ours: {
+			inFlight: gate?.inFlight ?? 0,
+			texts: gate?.inFlightTexts ?? 0,
+			queued: gate?.queued ?? 0,
+			byService: gate?.byService ?? {},
+		},
+		...(embedding.connections ? { limits: embedding.connections } : {}),
+		...(library ? { library } : {}),
+		requests: requests.slice(-30),
+		...(performance ? { performance } : {}),
+		...(error ? { error } : {}),
+	}
+}
+
+/** The last status read, for actions polled too often to read it again. */
+let lastStatus: RetrievalStatus | undefined
+
 export async function readRetrievalStatus(): Promise<RetrievalStatus> {
 	const path = await getCwd()
 	const embedding = readEmbeddingEndpoint()
@@ -212,7 +323,7 @@ export async function readRetrievalStatus(): Promise<RetrievalStatus> {
 			.catch(() => []),
 		memory.vectorSets(embedding?.model).catch(() => []),
 	])
-	return {
+	const status: RetrievalStatus = {
 		lancedb: {
 			...lanceDbStatus({ directory: resolveLanceDbRuntimeDirectory() }),
 			installing: install.installing,
@@ -262,11 +373,16 @@ export async function readRetrievalStatus(): Promise<RetrievalStatus> {
 					.pop() ?? "",
 		},
 	}
+	lastStatus = status
+	return status
 }
 
 const fileName = (name: string) => `${name.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "") || "memory"}.memory.json`
 
-type Outcome = Pick<RetrievalActionResult, "models" | "check" | "books" | "book" | "imageSupport" | "imageModels" | "notes">
+type Outcome = Pick<
+	RetrievalActionResult,
+	"models" | "check" | "books" | "book" | "imageSupport" | "imageModels" | "notes" | "embedder"
+>
 
 /** A memory's notes for the panel, newest first. */
 function noteViews(memory: ReturnType<typeof sharedMemory>, name: string): MemoryNoteView[] {
@@ -311,6 +427,9 @@ async function act(request: RetrievalAction, outcome: Outcome, host: RetrievalHo
 			return undefined
 		case "embeddingModels":
 			outcome.models = await listConfiguredEmbeddingModels()
+			return undefined
+		case "embedderMonitor":
+			outcome.embedder = await readEmbedderMonitor()
 			return undefined
 		case "imageSupport":
 			outcome.imageSupport = await readImageSupport()
@@ -485,6 +604,8 @@ export async function runRetrievalAction(raw: string, host: RetrievalHost = {}):
 		...(message ? { message } : {}),
 		...(error ? { error } : {}),
 		...outcome,
-		status: await readRetrievalStatus(),
+		// The monitor is polled every few seconds: the status (which opens
+		// LanceDB to list its vector sets) is the last one read.
+		status: outcome.embedder && lastStatus !== undefined ? lastStatus : await readRetrievalStatus(),
 	}
 }

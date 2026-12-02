@@ -1968,9 +1968,11 @@ export {
 	DEFAULT_CONNECTION_LIMITS,
 	type EmbedPacer,
 	type EmbedPriority,
+	type EmbedRequestRecord,
 	type EmbedService,
 	embedGateState,
 	readServerLoad,
+	recentEmbedRequests,
 } from "./services/retrieval/embedding-gate";
 export {
 	crawlSite,

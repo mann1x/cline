@@ -7,6 +7,7 @@ import { useExtensionState } from "@/context/ExtensionStateContext"
 import { StateServiceClient } from "@/services/grpc-client"
 import { DebouncedTextField } from "./common/DebouncedTextField"
 import { SettingsCheckbox } from "./common/SettingsCheckbox"
+import { EmbedderMonitor } from "./EmbedderMonitor"
 import { useRetrievalStatus } from "./utils/useRetrievalStatus"
 
 /** The dropdown's entry for "none of these: let me type it". */
@@ -280,6 +281,8 @@ const EmbeddingTab = () => {
 				</p>
 				<CheckResult check={embeddingCheck} />
 			</div>
+
+			<EmbedderMonitor ask={retrieval.ask} />
 
 			<div className="mt-2 pt-3 border-t border-(--vscode-panel-border)">
 				<SettingsCheckbox checked={rerankingOn} onChange={(checked) => saveReranking({ enabled: checked })}>
