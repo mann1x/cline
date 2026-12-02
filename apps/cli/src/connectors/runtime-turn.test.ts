@@ -57,6 +57,50 @@ describe("createConnectorRuntimeTurnStream", () => {
 		expect(receivedMedia).toEqual([media]);
 	});
 
+	it("stops the thinking clock when a tool asks for approval", async () => {
+		let handlers: StreamHandlers | undefined;
+		const order: string[] = [];
+		const client = {
+			streamEvents: (_request: unknown, callbacks: StreamHandlers) => {
+				handlers = callbacks;
+				return () => {};
+			},
+			sendRuntimeSession: async () => {
+				handlers?.onEvent({
+					eventType: "runtime.chat.reasoning_delta",
+					payload: { text: "run it" },
+				});
+				handlers?.onEvent({
+					eventType: "approval.requested",
+					payload: {
+						approvalId: "a1",
+						toolCallId: "t1",
+						toolName: "run_commands",
+						inputJson: "{}",
+					},
+				});
+				return { result: { text: "", finishReason: "stop", iterations: 1 } };
+			},
+		};
+		for await (const _chunk of createConnectorRuntimeTurnStream({
+			client: client as never,
+			sessionId: "session-1",
+			request: { config: {} as never, prompt: "go" },
+			clientId: "client-1",
+			logger: { core: {} } as unknown as CliLoggerAdapter,
+			transport: "telegram",
+			conversationId: "thread-1",
+			onReasoning: () => order.push("reasoning"),
+			onThinkingEnd: () => order.push("thinking-end"),
+			onApprovalRequested: async () => {
+				order.push("approval");
+			},
+		})) {
+			// nothing streamed
+		}
+		expect(order).toEqual(["reasoning", "thinking-end", "approval"]);
+	});
+
 	it("hands this client's questions to the chat, and refuses them where none answers", async () => {
 		const capability = {
 			requestId: "capreq_1",

@@ -142,8 +142,13 @@ export function createThinkingView(io: ThinkingViewIo): ThinkingView {
 	return {
 		reasoning(text) {
 			if (!text) return;
-			view.text = (view.text + text).slice(-KEPT_CHARS);
 			const resumed = !view.thinking;
+			// Each spell of thinking its own paragraph: they ran together
+			// ("…both outputs.First call completed.") and a numbered list
+			// went on counting across them.
+			const gap =
+				resumed && view.text && !/\n\s*$/.test(view.text) ? "\n\n" : "";
+			view.text = (view.text + gap + text).slice(-KEPT_CHARS);
 			if (resumed) {
 				view.thinking = true;
 				view.since = now();

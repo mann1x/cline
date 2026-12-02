@@ -84,6 +84,20 @@ describe("the thinking view", () => {
 		expect(h.edits.at(-1)).toContain("hmm");
 	});
 
+	it("starts each spell of thinking on its own paragraph", async () => {
+		const h = harness();
+		h.view.reasoning("Plan: two calls.");
+		await h.tick(1000);
+		await h.view.pause();
+		h.view.reasoning("First call done.");
+		await h.tick(1000);
+		await h.view.end();
+		expect(await pressThinking(h.value())).toBe(true);
+		const shown = h.edits.at(-1) ?? "";
+		expect(shown).toContain("Plan: two calls.\\n\\nFirst call done.");
+		expect(shown).not.toContain("calls.First");
+	});
+
 	it("refuses a press for a view it no longer keeps", async () => {
 		expect(await pressThinking("zz:show")).toBe(false);
 	});

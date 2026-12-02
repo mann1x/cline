@@ -284,6 +284,10 @@ export function createConnectorRuntimeTurnStream(input: {
 							if (!approvalId || !toolCallId || !toolName) {
 								return;
 							}
+							// Waiting for the person is not thinking: the view's
+							// clock counted every approval (pandorum, 2026-12-02:
+							// "Thought for 53 s" over two Get-Date approvals).
+							input.onThinkingEnd?.();
 							void input.onApprovalRequested?.({
 								approvalId,
 								sessionId: input.sessionId,
