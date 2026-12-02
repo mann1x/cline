@@ -255,7 +255,7 @@ describe("pacing", () => {
 		expect(dutyFor("low", 0)).toBeLessThan(0.05);
 	});
 
-	it("reads a priority that follows a setting at each wait", async () => {
+	it("reads a priority that follows a setting at each turn", async () => {
 		let priority: "high" | "normal" = "high";
 		const waits: number[] = [];
 		const pacer = createEmbedPacer("http://e", () => priority, {
@@ -264,11 +264,43 @@ describe("pacing", () => {
 				waits.push(ms);
 			},
 		});
-		await pacer.after(400);
+		(await pacer.turn())();
+		pacer.after(400);
+		(await pacer.turn())();
 		priority = "normal";
-		await pacer.after(400);
-		expect(waits).toEqual([400]);
+		pacer.after(400);
+		(await pacer.turn())();
+		expect(waits).toHaveLength(1);
+		expect(waits[0]).toBeGreaterThan(300);
 		expect(pacer.describe()).toMatch(/^Normal: sending 50%/);
+		pacer.dispose();
+	});
+
+	it("paces a run's workers together, not each for itself", async () => {
+		// pandorum, 2026-12-02: four workers each waited after their own
+		// request while the next one sent; Normal ran back to back.
+		const events: string[] = [];
+		const pacer = createEmbedPacer("http://e", "normal", {
+			monitor: false,
+			sleep: async (ms) => {
+				events.push(`wait ${ms > 0 ? "yes" : "no"}`);
+			},
+		});
+		const fetch = (async (_url: string, init: RequestInit) => {
+			events.push("send");
+			await new Promise((r) => setTimeout(r, 20));
+			const input = JSON.parse(String(init.body)).input as string[];
+			return new Response(
+				JSON.stringify({ data: input.map(() => ({ embedding: [1, 0] })) }),
+				{ status: 200 },
+			);
+		}) as unknown as typeof globalThis.fetch;
+		await embedTexts(
+			{ baseUrl: "http://e/v1", model: "m", connections: limits },
+			["a", "b", "c"],
+			{ batchSize: 1, concurrency: 4, service: "library", pacer, fetch },
+		);
+		expect(events).toEqual(["send", "wait yes", "send", "wait yes", "send"]);
 		pacer.dispose();
 	});
 });

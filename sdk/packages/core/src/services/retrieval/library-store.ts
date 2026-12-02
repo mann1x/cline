@@ -694,6 +694,33 @@ export class LibraryStore {
 			.run(model, dimension);
 	}
 
+	/** The documents marked as embedded with this model at this size. */
+	embeddedDocumentIds(model: string, dimension: number): number[] {
+		return this.db
+			.prepare(
+				"SELECT document_id FROM document_embeddings WHERE model = ? AND dimension = ?",
+			)
+			.all(model, dimension)
+			.map((row) => Number(row.document_id));
+	}
+
+	/**
+	 * Moves another name's marks to this one: the same model under another
+	 * name (\`qwen3-embedding:0.6b\` and \`qwen3-embedding-0.6b\`), whose
+	 * vectors are in the same set. Returns how many documents it brought.
+	 */
+	adoptEmbeddings(from: string, to: string, dimension: number): number {
+		const moved = this.db
+			.prepare(
+				`INSERT OR IGNORE INTO document_embeddings(document_id, model, dimension, embedded_at)
+				SELECT document_id, ?, dimension, embedded_at FROM document_embeddings
+				WHERE model = ? AND dimension = ?`,
+			)
+			.run(to, from, dimension);
+		this.forgetEmbeddings(from, dimension);
+		return Number(moved.changes ?? 0);
+	}
+
 	markEmbedded(documentId: number, model: string, dimension: number): void {
 		this.db
 			.prepare(

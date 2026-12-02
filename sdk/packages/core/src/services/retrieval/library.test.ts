@@ -172,6 +172,44 @@ describe("Library", () => {
 		).toHaveLength(1);
 	});
 
+	it("takes over what another name of the same model embedded into the same set", async () => {
+		// pandorum, 2026-12-02: qwen3-embedding:0.6b then qwen3-embedding-0.6b,
+		// one vector table, two lists of documents done.
+		let other = false;
+		const send = (async (
+			_input: string | URL | Request,
+			init?: RequestInit,
+		) => {
+			const input = JSON.parse(String(init?.body)).input as string[];
+			return Response.json({
+				data: input.map((_text, index) => ({
+					index,
+					embedding: other ? [0, 0, 1] : [1, 0, 0],
+				})),
+			});
+		}) as typeof fetch;
+		const library = open(send);
+		const added = await library.addDocument("manuals", manual);
+		const colon = { ...embedding, model: "qwen3-embedding:0.6b" };
+		const dash = { ...embedding, model: "qwen3-embedding-0.6b" };
+		await library.checkModel(colon);
+		library.store.markEmbedded(added.document.id, colon.model, 3);
+		expect(await library.checkModel(dash)).toBe(false);
+		expect(library.store.counts(dash.model).embeddedDocuments).toBe(1);
+		expect(library.store.counts(colon.model).embeddedDocuments).toBe(0);
+
+		// A different model under a name sharing the set: its marks go.
+		other = true;
+		const lookalike = { ...embedding, model: "qwen3_embedding_0_6b" };
+		library.store.forgetEmbeddings(dash.model, 3);
+		await library.checkModel(dash);
+		library.store.markEmbedded(added.document.id, dash.model, 3);
+		other = false;
+		await library.checkModel(lookalike);
+		expect(library.store.counts(lookalike.model).embeddedDocuments).toBe(0);
+		expect(library.store.counts(dash.model).embeddedDocuments).toBe(0);
+	});
+
 	it("is searchable by keyword as soon as a document is added, with no LanceDB", async () => {
 		open();
 		const added = await library.addDocument("manuals", manual);

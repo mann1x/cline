@@ -563,11 +563,19 @@ export interface EmbedPacer {
 	/** The priority now (it may follow a setting). */
 	readonly priority: EmbedPriority;
 	/**
-	 * Waits after a request, by its duration; aborted with the signal. `size`
-	 * (the characters sent) lets the pacer read the server's load from how
-	 * long requests take.
+	 * The run's turn to send: one request of the run at a time, not before
+	 * the pace allows. Resolves with the end of the turn, to call once the
+	 * request is done or failed. A run sends from several workers, and a wait
+	 * each kept for itself let the others send meanwhile (pandorum,
+	 * 2026-12-02: Normal sent back to back).
 	 */
-	after(tookMs: number, signal?: AbortSignal, size?: number): Promise<void>;
+	turn(signal?: AbortSignal): Promise<() => void>;
+	/**
+	 * Notes a request's duration: the next turn waits by it. `size` (the
+	 * characters sent) lets the pacer read the server's load from how long
+	 * requests take.
+	 */
+	after(tookMs: number, size?: number): void;
 	/** Where the pace stands, in words, for the panel. */
 	describe(): string;
 	/** Stops reading the server's load. */
@@ -593,6 +601,9 @@ export function createEmbedPacer(
 		typeof priorityOf === "function" ? priorityOf() : priorityOf;
 	const watched = priorityOf !== "high" && options.monitor !== false;
 	const latency = new LatencyRoom();
+	/** The run's turns, one after another, and when the next may send. */
+	let queue: Promise<void> = Promise.resolve();
+	let nextAt = 0;
 	// The server's word where it gives one, and our timings always: the
 	// tighter of the two decides.
 	const room = (): number | undefined => {
@@ -628,10 +639,32 @@ export function createEmbedPacer(
 		get priority() {
 			return current();
 		},
-		async after(tookMs, signal, size) {
+		async turn(signal) {
+			const previous = queue;
+			let end!: () => void;
+			const ended = new Promise<void>((resolve) => {
+				end = resolve;
+			});
+			queue = previous.then(() => ended);
+			let finished = false;
+			const finish = () => {
+				if (finished) return;
+				finished = true;
+				end();
+			};
+			try {
+				await previous;
+				const wait = nextAt - Date.now();
+				if (wait > 0) await sleep(wait, signal);
+			} catch (error) {
+				finish();
+				throw error;
+			}
+			return finish;
+		},
+		after(tookMs, size) {
 			if (size) latency.note(tookMs, size);
-			const wait = pacedWait(tookMs, dutyFor(current(), room()));
-			if (wait > 0) await sleep(wait, signal);
+			nextAt = Date.now() + pacedWait(tookMs, dutyFor(current(), room()));
 		},
 		describe() {
 			const priority = current();

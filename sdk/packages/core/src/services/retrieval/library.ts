@@ -520,16 +520,74 @@ export class Library {
 		const before = this.store.knownProbe(model);
 		const sameSize = this.store.knownDimension(model) === vector.length;
 		this.store.noteProbe(model, vector);
-		if (!before || !sameSize || before.length !== vector.length) return false;
-		if (cosine(before, vector) >= SAME_MODEL_COSINE) return false;
+		const changed =
+			before !== undefined &&
+			sameSize &&
+			before.length === vector.length &&
+			cosine(before, vector) < SAME_MODEL_COSINE;
+		if (!changed) {
+			await this.reconcileNames(model, vector);
+			return false;
+		}
+		const table = vectorTableName(model, vector.length);
 		const index = await this.vectors().catch(() => undefined);
 		if (index) {
-			await this.exclusive(() =>
-				index.dropSet(vectorTableName(model, vector.length)),
-			);
+			await this.exclusive(() => index.dropSet(table));
 		}
-		this.store.forgetEmbeddings(model, vector.length);
+		// Every name whose vectors were in that set has none now.
+		for (const entry of this.store.embeddingSets()) {
+			if (vectorTableName(entry.model, entry.dimension) === table) {
+				this.store.forgetEmbeddings(entry.model, entry.dimension);
+			}
+		}
 		return true;
+	}
+
+	/**
+	 * Other names whose vectors share this model's set: the table name keeps
+	 * letters and digits only, so \`qwen3-embedding:0.6b\` and
+	 * \`qwen3-embedding-0.6b\` are one set, while which documents are done
+	 * was kept per exact name (pandorum, 2026-12-02: 262 books embedded under
+	 * the colon name were about to be embedded again under the dash one).
+	 * The same model (its probe answers alike) hands its documents over; a
+	 * different one has its vectors taken out of the set, so two models
+	 * never mix in one.
+	 */
+	private async reconcileNames(
+		model: string,
+		vector: readonly number[],
+	): Promise<void> {
+		const dimension = vector.length;
+		const table = vectorTableName(model, dimension);
+		for (const entry of this.store.embeddingSets()) {
+			if (
+				entry.model === model ||
+				entry.dimension !== dimension ||
+				vectorTableName(entry.model, entry.dimension) !== table
+			) {
+				continue;
+			}
+			const theirs = this.store.knownProbe(entry.model);
+			if (
+				theirs &&
+				theirs.length === dimension &&
+				cosine(theirs, vector) >= SAME_MODEL_COSINE
+			) {
+				this.store.adoptEmbeddings(entry.model, model, dimension);
+				continue;
+			}
+			const ours = new Set(this.store.embeddedDocumentIds(model, dimension));
+			const stale = this.store
+				.embeddedDocumentIds(entry.model, dimension)
+				.filter((id) => !ours.has(id));
+			const index = await this.vectors().catch(() => undefined);
+			if (index && stale.length > 0) {
+				await this.exclusive(() =>
+					index.deleteDocumentsIn(model, dimension, stale),
+				);
+			}
+			this.store.forgetEmbeddings(entry.model, dimension);
+		}
 	}
 
 	/**

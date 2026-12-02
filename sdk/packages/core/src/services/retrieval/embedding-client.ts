@@ -264,39 +264,31 @@ export async function embedTexts(
 			);
 			const chars = input.reduce((sum, text) => sum + text.length, 0);
 			const askedAt = Date.now();
-			const release = endpoint.connections
-				? await acquireEmbedSlot(
-						server,
-						options.service ?? "query",
-						endpoint.connections,
-						options.signal,
-						input.length,
-					)
-				: undefined;
-			const startedAt = Date.now();
+			// The run's turn first, then a connection: a paced run waits
+			// without holding one.
+			const endTurn = await options.pacer?.turn(options.signal);
 			let raw: unknown;
 			try {
-				raw = await postJson(
-					url,
-					endpoint,
-					{ model: endpoint.model, input },
-					options,
-				);
-				const tokens = (
-					raw as { usage?: { prompt_tokens?: number } } | undefined
-				)?.usage?.prompt_tokens;
-				noteEmbedRequest(server, {
-					at: Date.now(),
-					service: options.service ?? "query",
-					texts: input.length,
-					chars,
-					waitedMs: startedAt - askedAt,
-					tookMs: Date.now() - startedAt,
-					ok: true,
-					...(typeof tokens === "number" ? { tokens } : {}),
-				});
-			} catch (error) {
-				if (!options.signal?.aborted) {
+				const release = endpoint.connections
+					? await acquireEmbedSlot(
+							server,
+							options.service ?? "query",
+							endpoint.connections,
+							options.signal,
+							input.length,
+						)
+					: undefined;
+				const startedAt = Date.now();
+				try {
+					raw = await postJson(
+						url,
+						endpoint,
+						{ model: endpoint.model, input },
+						options,
+					);
+					const tokens = (
+						raw as { usage?: { prompt_tokens?: number } } | undefined
+					)?.usage?.prompt_tokens;
 					noteEmbedRequest(server, {
 						at: Date.now(),
 						service: options.service ?? "query",
@@ -304,17 +296,30 @@ export async function embedTexts(
 						chars,
 						waitedMs: startedAt - askedAt,
 						tookMs: Date.now() - startedAt,
-						ok: false,
-						error: error instanceof Error ? error.message : String(error),
+						ok: true,
+						...(typeof tokens === "number" ? { tokens } : {}),
 					});
+				} catch (error) {
+					if (!options.signal?.aborted) {
+						noteEmbedRequest(server, {
+							at: Date.now(),
+							service: options.service ?? "query",
+							texts: input.length,
+							chars,
+							waitedMs: startedAt - askedAt,
+							tookMs: Date.now() - startedAt,
+							ok: false,
+							error: error instanceof Error ? error.message : String(error),
+						});
+					}
+					throw error;
+				} finally {
+					release?.();
 				}
-				throw error;
+				options.pacer?.after(Date.now() - startedAt, chars);
 			} finally {
-				release?.();
+				endTurn?.();
 			}
-			// The wait comes after the slot is given back: another service
-			// may use the server meanwhile.
-			await options.pacer?.after(Date.now() - startedAt, options.signal, chars);
 			const answer = raw as {
 				model?: string;
 				data?: { index?: number; embedding?: number[] }[];
