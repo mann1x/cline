@@ -199,6 +199,14 @@ describe("the embedder's load", () => {
 		expect(timings.slowdown).toBeGreaterThan(2.5);
 	});
 
+	it("does not read our own parallel requests as a slower embedder", () => {
+		const timings = new LatencyRoom();
+		for (let i = 0; i < 3; i += 1) timings.note(100, 1000, 1);
+		// Three of ours together: each takes about three times as long.
+		for (let i = 0; i < 10; i += 1) timings.note(300, 1000, 3);
+		expect(timings.room).toBeCloseTo(1);
+	});
+
 	it("counts only the others' requests against the room", () => {
 		expect(
 			roomFromLoad(
@@ -371,6 +379,30 @@ describe("pacing", () => {
 		expect(waits[0]).toBeGreaterThan(300);
 		b();
 		c();
+		pacer.dispose();
+	});
+
+	it("uses one connection at Normal once the embedder is slow, all while it has room", async () => {
+		const pacer = createEmbedPacer("http://e", "normal", {
+			monitor: false,
+			parallel: () => 3,
+			sleep: async () => {},
+		});
+		const first = await Promise.all([pacer.turn(), pacer.turn(), pacer.turn()]);
+		for (const end of first) end();
+		// Others make it slow: three times its best, request after request.
+		for (let i = 0; i < 3; i += 1) pacer.after(100, 1000);
+		for (let i = 0; i < 10; i += 1) pacer.after(400, 1000);
+		const one = await pacer.turn();
+		let second = false;
+		const waiting = pacer.turn().then((end) => {
+			second = true;
+			return end;
+		});
+		await new Promise((r) => setTimeout(r, 10));
+		expect(second).toBe(false);
+		one();
+		(await waiting)();
 		pacer.dispose();
 	});
 });

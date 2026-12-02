@@ -49,6 +49,8 @@ interface GateState {
 	byService: Map<EmbedService, number>;
 	queue: Waiter[];
 	limits: ConnectionLimits;
+	/** When a request of ours last ended (a GPU's use lags behind it). */
+	lastEndedAt?: number;
 }
 
 const gates = new Map<string, GateState>();
@@ -118,6 +120,7 @@ export async function acquireEmbedSlot(
 	const release = () => {
 		if (released) return;
 		released = true;
+		state.lastEndedAt = Date.now();
 		state.inFlight -= 1;
 		state.inFlightTexts -= texts;
 		state.byService.set(service, (state.byService.get(service) ?? 1) - 1);
@@ -158,6 +161,7 @@ export function embedGateState(server: string):
 			inFlightTexts: number;
 			queued: number;
 			byService: Partial<Record<EmbedService, number>>;
+			lastEndedAt?: number;
 	  }
 	| undefined {
 	const gate = gates.get(server);
@@ -166,6 +170,9 @@ export function embedGateState(server: string):
 		inFlight: gate.inFlight,
 		inFlightTexts: gate.inFlightTexts,
 		queued: gate.queue.length,
+		...(gate.lastEndedAt !== undefined
+			? { lastEndedAt: gate.lastEndedAt }
+			: {}),
 		byService: Object.fromEntries(gate.byService) as Partial<
 			Record<EmbedService, number>
 		>,
@@ -446,11 +453,18 @@ function startMonitor(
 			}
 			state.failures = 0;
 			state.last = load;
+			const gate = embedGateState(server);
+			// A GPU's use is averaged over the last moments: read just after a
+			// request of ours ended, it is still ours (pandorum, 2026-12-02:
+			// "GPU 66% busy" with nothing of ours in flight, read as others').
+			const justOurs =
+				gate?.lastEndedAt !== undefined &&
+				Date.now() - gate.lastEndedAt < RECENT_OURS_MS;
 			const target = roomFromLoad(
 				load,
 				load.source === "llama.cpp"
-					? (embedGateState(server)?.inFlightTexts ?? 0)
-					: (embedGateState(server)?.inFlight ?? 0),
+					? (gate?.inFlightTexts ?? 0)
+					: Math.max(gate?.inFlight ?? 0, justOurs ? 1 : 0),
 				state.ourDuty(),
 			);
 			// Smooth: a moment's burst moves the pace a little, a lasting one all
@@ -483,14 +497,26 @@ function startMonitor(
  * taken for the norm within a run), and a run that started on a crowded
  * server learns what fast is once it is quiet.
  */
+/** How long after a request of ours a GPU reading still counts as ours. */
+const RECENT_OURS_MS = 3000;
+/** Room enough for a paced run to use all its connections. */
+const ROOM_FOR_ALL = 0.8;
+
 export class LatencyRoom {
 	private best?: number;
 	private recent?: number;
 	private samples = 0;
 
-	note(tookMs: number, size: number): void {
+	/**
+	 * `overlap`: how many of our requests shared the server while this one
+	 * ran. A GPU embeds them together, so each takes longer while the work
+	 * done per second is the same; counted per request, our own parallel
+	 * requests read as a slower, busy embedder (pandorum, 2026-12-02: 3 in
+	 * flight read "1.9× slower than its best" and Normal fell to 3%).
+	 */
+	note(tookMs: number, size: number, overlap = 1): void {
 		if (!(tookMs > 0) || !(size > 0)) return;
-		const perUnit = tookMs / size;
+		const perUnit = tookMs / size / Math.max(1, overlap);
 		this.samples += 1;
 		this.best =
 			this.best === undefined ? perUnit : Math.min(this.best * 1.002, perUnit);
@@ -622,7 +648,13 @@ export function createEmbedPacer(
 	let inFlight = 0;
 	const waiting: Array<() => void> = [];
 	let nextAt = 0;
-	const parallel = () => Math.max(1, Math.floor(options.parallel?.() ?? 1));
+	// High uses every connection of the run; the paced ones only while the
+	// embedder has room, one when others keep it busy.
+	const parallel = () => {
+		const all = Math.max(1, Math.floor(options.parallel?.() ?? 1));
+		if (current() === "high") return all;
+		return (room() ?? 1) >= ROOM_FOR_ALL ? all : 1;
+	};
 	const wake = () => {
 		while (waiting.length > 0 && inFlight < parallel()) {
 			inFlight += 1;
@@ -706,7 +738,7 @@ export function createEmbedPacer(
 			return finish;
 		},
 		after(tookMs, size) {
-			if (size) latency.note(tookMs, size);
+			if (size) latency.note(tookMs, size, inFlight);
 			nextAt = Date.now() + pacedWait(tookMs, dutyFor(current(), room()));
 		},
 		describe() {
