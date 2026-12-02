@@ -1,0 +1,171 @@
+/**
+ * The joining side of pairing, and the pinned TLS options a peer is reached
+ * with. Bun ignores `checkServerIdentity`, so a peer is pinned by trusting
+ * its certificate alone (`ca`) under the fixed name every hub certificate
+ * carries (`servername`), which works by IP (tested 2026-12-02).
+ */
+import { X509Certificate } from "node:crypto";
+import https from "node:https";
+import tls from "node:tls";
+import {
+	certificateFingerprint,
+	HUB_TLS_NAME,
+	type HubIdentity,
+} from "./identity";
+import type { PairRequest, PairResponse } from "./mesh-server";
+import {
+	type HubPeer,
+	normalizePairCode,
+	pairProofA,
+	pairProofB,
+	sameProof,
+} from "./pairing";
+
+/** TLS options that accept only this peer's certificate. */
+export function pinnedTls(certPem: string): { ca: string; servername: string } {
+	return { ca: certPem, servername: HUB_TLS_NAME };
+}
+
+/** Reads a hub's certificate without trusting it: the first step of pairing. */
+export function readHubCertificate(
+	host: string,
+	port: number,
+	timeoutMs = 10_000,
+): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const socket = tls.connect(
+			{ host, port, servername: HUB_TLS_NAME, rejectUnauthorized: false },
+			() => {
+				const peer = socket.getPeerCertificate(true) as { raw?: Buffer };
+				socket.end();
+				if (!peer?.raw) {
+					reject(new Error("The hub sent no certificate."));
+					return;
+				}
+				resolve(new X509Certificate(peer.raw).toString());
+			},
+		);
+		socket.setTimeout(timeoutMs, () => {
+			socket.destroy();
+			reject(new Error(`No answer from ${host}:${port}.`));
+		});
+		socket.on("error", (error) => reject(error));
+	});
+}
+
+function postJson(
+	host: string,
+	port: number,
+	path: string,
+	certPem: string,
+	body: unknown,
+): Promise<{ status: number; body: unknown }> {
+	return new Promise((resolve, reject) => {
+		const text = JSON.stringify(body);
+		const req = https.request(
+			{
+				host,
+				port,
+				path,
+				method: "POST",
+				...pinnedTls(certPem),
+				headers: {
+					"Content-Type": "application/json",
+					"Content-Length": Buffer.byteLength(text),
+				},
+				timeout: 15_000,
+			},
+			(res) => {
+				const chunks: Buffer[] = [];
+				res.on("data", (c: Buffer) => chunks.push(c));
+				res.on("end", () => {
+					try {
+						resolve({
+							status: res.statusCode ?? 0,
+							body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+						});
+					} catch {
+						resolve({ status: res.statusCode ?? 0, body: undefined });
+					}
+				});
+			},
+		);
+		req.on("timeout", () =>
+			req.destroy(new Error(`No answer from ${host}:${port}.`)),
+		);
+		req.on("error", reject);
+		req.end(text);
+	});
+}
+
+const REFUSALS: Record<string, string> = {
+	"no-code": "That hub shows no pairing code. Make one on its Hub card first.",
+	expired: "The code expired. Make a new one on the other hub.",
+	wrong: "Wrong code.",
+	"used-up":
+		"Too many wrong tries: the code is void. Make a new one on the other hub.",
+};
+
+export interface PairedHub {
+	peer: HubPeer;
+	/** The token this hub presents to the peer: keep it secret. */
+	token: string;
+}
+
+/** Pairs with the hub at `host:port` using the code it shows. */
+export async function pairWithHub(options: {
+	host: string;
+	port: number;
+	code: string;
+	identity: HubIdentity;
+	name: string;
+}): Promise<PairedHub> {
+	const code = normalizePairCode(options.code);
+	if (!/^\d{8}$/.test(code)) throw new Error("A pairing code is 8 digits.");
+	const certPem = await readHubCertificate(options.host, options.port);
+	const fpTarget = certificateFingerprint(certPem);
+	if (fpTarget === options.identity.fingerprint)
+		throw new Error("That address is this hub itself.");
+	const request: PairRequest = {
+		name: options.name,
+		certPem: options.identity.certPem,
+		proof: pairProofA(code, fpTarget, options.identity.fingerprint),
+	};
+	const reply = await postJson(
+		options.host,
+		options.port,
+		"/mesh/pair",
+		certPem,
+		request,
+	);
+	if (reply.status !== 200) {
+		const reason = (reply.body as { error?: string } | undefined)?.error ?? "";
+		throw new Error(REFUSALS[reason] ?? `The hub refused (${reply.status}).`);
+	}
+	const answer = reply.body as PairResponse;
+	if (
+		typeof answer?.token !== "string" ||
+		typeof answer.proof !== "string" ||
+		!sameProof(
+			answer.proof,
+			pairProofB(code, options.identity.fingerprint, fpTarget),
+		)
+	) {
+		throw new Error(
+			"The hub's answer does not prove it knows the code: not paired.",
+		);
+	}
+	return {
+		peer: {
+			id: fpTarget,
+			name:
+				(typeof answer.name === "string" && answer.name.trim().slice(0, 64)) ||
+				options.host,
+			certPem,
+			address: options.host,
+			port: options.port,
+			addedAt: new Date().toISOString(),
+		},
+		token: answer.token,
+	};
+}
