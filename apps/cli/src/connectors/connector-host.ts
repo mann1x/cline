@@ -144,6 +144,9 @@ type EmptyRuntimeReplyResolverFactory = (input: {
 	| EmptyRuntimeReplyResolver
 	| undefined;
 
+/** At most one edit of the tool status per this long. */
+const TOOL_STATUS_EDIT_MS = 2000;
+
 function connectorTextPayload(
 	transport: string,
 	text: string,
@@ -2284,6 +2287,9 @@ async function runConnectorRuntimeTurn<
 	input.activeTurns?.set(turnKey, activeTurn);
 	await input.thread.startTyping();
 	let toolStatusMessage: SentMessage | undefined;
+	let latestToolStatus: string | undefined;
+	let toolStatusTimer: ReturnType<typeof setTimeout> | undefined;
+	let toolStatusEditedAt = 0;
 	// The model's thinking: one message, streamed only when someone opens it.
 	let thinkingView: ThinkingView | undefined;
 	const thinking = () => {
@@ -2315,13 +2321,31 @@ async function runConnectorRuntimeTurn<
 				...(params.runTurn ? { runTurn: params.runTurn } : {}),
 				onToolStatus: async (message) => {
 					if (toolStatusMessage) {
-						toolStatusMessage = await editConnectorText(
-							toolStatusMessage,
-							input.transport,
-							message,
+						// An edit per tool, beside the streamed answer's, went over
+						// Discord's edits per channel (pandorum, 2026-12-02: 429s and
+						// the text between tools never shown): the latest status
+						// only, at most once per interval.
+						latestToolStatus = message;
+						if (toolStatusTimer) return;
+						const wait = Math.max(
+							0,
+							toolStatusEditedAt + TOOL_STATUS_EDIT_MS - Date.now(),
 						);
+						toolStatusTimer = setTimeout(() => {
+							toolStatusTimer = undefined;
+							const next = latestToolStatus;
+							const sent = toolStatusMessage;
+							if (!sent || next === undefined) return;
+							toolStatusEditedAt = Date.now();
+							void editConnectorText(sent, input.transport, next)
+								.then((edited) => {
+									toolStatusMessage = edited;
+								})
+								.catch(() => undefined);
+						}, wait);
 						return;
 					}
+					toolStatusEditedAt = Date.now();
 					toolStatusMessage = await postConnectorText(
 						input.thread,
 						input.transport,
