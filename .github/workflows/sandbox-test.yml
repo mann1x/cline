@@ -3,7 +3,7 @@ name: sandbox-test
 # Builds and tests the `cerebriline-sandbox` launcher on every platform whose
 # backend it carries: Linux (L1 userns+overlayfs, L2 ptrace), macOS (M1 APFS
 # clonefile), Windows (W1 Detours injection). Neither the macOS nor the Windows
-# backend has a local host in development, so the macos-14 and windows-latest legs
+# backend has a local host in development, so the macos-15 and windows-latest legs
 # here are the one place their isolation contracts are verified end to end — and
 # the recipe those legs run is exactly how the release binaries are built. The
 # project rule is that a backend does not ship unverified, so this gates it.
@@ -45,7 +45,7 @@ jobs:
                     # M1 (APFS clonefile) — arm64 Apple Silicon. macos-14 is the
                     # first Apple-Silicon image, so the arm64 backend runs on the
                     # hardware it targets, not under emulation.
-                    - os: macos-14
+                    - os: macos-15
                       backend: macos-m1
         runs-on: ${{ matrix.os }}
         name: Test (${{ matrix.os }}, ${{ matrix.backend }})
@@ -77,7 +77,7 @@ jobs:
               if: runner.os == 'Linux'
               run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
-            # On ubuntu this exercises L1 + L2; on macos-14 the M1 clonefile
+            # On ubuntu this exercises L1 + L2; on macos-15 the M1 clonefile
             # backend against the runner's APFS volume. Each integration test
             # skips itself (rather than failing) if its kernel/filesystem
             # prerequisite is absent, so a hardened runner does not produce a
