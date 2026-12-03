@@ -35,6 +35,7 @@ import {
 	MAX_COMMAND_OUTPUT_CHARS,
 	truncateCommandOutput,
 } from "./output-limits";
+import { unknownCmdletNote } from "./powershell-cmdlets";
 import { ABSENT_STAMP, fileStampFor, type ReadReceipts } from "./read-receipts";
 import type { RunCommandExecutionController } from "./run-command-execution-controller";
 
@@ -1611,7 +1612,11 @@ export function createShellExecutor(
 			// A command that failed can have rewritten files as surely as one
 			// that succeeded, and its note was dropped with the success path
 			// (readers 7b).
-			const note = await sweep().finally(() => inFlight.delete(run));
+			const note =
+				(await sweep().finally(() => inFlight.delete(run))) +
+				(error instanceof CommandExitError
+					? unknownCmdletNote(error.output)
+					: "");
 			// 141 is SIGPIPE: under pipefail, `producer | head -1` ends that way
 			// when head stops reading. That is how the pipeline was meant to end.
 			if (
@@ -1641,7 +1646,9 @@ export function createShellExecutor(
 			}
 			throw error;
 		}
-		const note = await sweep().finally(() => inFlight.delete(run));
+		const note =
+			(await sweep().finally(() => inFlight.delete(run))) +
+			unknownCmdletNote(output);
 		// Detached, the check ran while the command still runs: it covers what
 		// was written by now, and the log gets the rest when it ends (bash m7).
 		if (
