@@ -11,6 +11,8 @@ option java_package = "bot.cline.proto";
 service McpService {
   rpc toggleMcpServer(ToggleMcpServerRequest) returns (McpServers);
   rpc updateMcpTimeout(UpdateMcpTimeoutRequest) returns (McpServers);
+  // On call: the server's tools stay out of the request, reached through one mcp_call tool.
+  rpc setMcpToolExposure(SetMcpToolExposureRequest) returns (McpServers);
   rpc updateMcpServerOauthClient(UpdateMcpOauthClientRequest) returns (McpServers);
   rpc addRemoteMcpServer(AddRemoteMcpServerRequest) returns (McpServers);
   rpc addLocalMcpServer(AddLocalMcpServerRequest) returns (McpServers);
@@ -31,6 +33,12 @@ message ToggleMcpServerRequest {
   Metadata metadata = 1;
   string server_name = 2;
   bool disabled = 3;
+}
+
+message SetMcpToolExposureRequest {
+  Metadata metadata = 1;
+  string server_name = 2;
+  bool on_call = 3;
 }
 
 message UpdateMcpTimeoutRequest {

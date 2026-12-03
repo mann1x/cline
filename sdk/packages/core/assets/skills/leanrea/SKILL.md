@@ -73,6 +73,11 @@ Go: `go version -m T` alone usually answers the question.
 `brew install jadx apktool radare2 binwalk wabt wireshark ghidra` · `npm i -g @electron/asar` · `dotnet tool install -g ilspycmd` · `cargo install cargo-audit`.
 
 ## Cerebriline notes
-- This replaces the REA MCP server: the commands run through your own shell tool. In Settings > Features, "Reverse engineering" switches between this skill and the `rea` server.
+- This replaces the REA MCP server: the commands run through your own shell tool. In Settings > Features, "Reverse engineering" chooses this skill, the `rea` server, or this skill with REA on call.
+- **REA on call.** When your tools include `mcp_call` and its `server` list has `rea`, REA is connected but its tools are not listed. Use it only for what the local tools here cannot do: real decompilation (Ghidra) of native code, and APK sources when `jadx` is missing. Everything else stays on the fast path above.
+  - REA runs in a container and sees only `/workspace`. Copy the target into the REA workspace first (on Windows `Z:\rea-workspace\`), and name it by its container path (`/workspace/<file>`). A Windows path does not exist there.
+  - `mcp_call {"server":"rea"}` lists its tools, and `{"server":"rea","tool":"<name>","describe":true}` gives one tool's arguments. Ask for a schema only when a call fails.
+  - The usual flow is one call each: `binary_session {}` (what is available), `open_binary {"path":"/workspace/<file>","provider_id":"ghidra"}`, then `list_procedures`, `search_strings`, `procedure_pseudo_code {"procedure":"<name>"}`, `xrefs` or `analyze_function`, and `close_binary` at the end.
+  - The first open of a large binary runs Ghidra's auto-analysis (minutes). Open it once and reuse it; do not reopen it to check.
 - On Windows the shell is PowerShell: put extractions under `$env:TEMP\re\<name>`, use `Copy-Item` for the working copy, and `Select-String` when `rg` is missing. Many tools above (otool, nm, dyld_info) are macOS only; check what is installed with `Get-Command <tool>` and say what is missing instead of guessing.
 - Ask before installing a tool.

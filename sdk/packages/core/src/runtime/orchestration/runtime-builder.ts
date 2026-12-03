@@ -31,9 +31,11 @@ import {
 } from "../../extensions/context/polykv-session";
 import {
 	createDefaultMcpServerClientFactory,
+	createMcpCallTool,
 	createMcpTools,
 	hasMcpSettingsFile,
 	InMemoryMcpManager,
+	isOnCallMcpServer,
 	registerMcpServersFromSettingsFile,
 	resolveDefaultMcpSettingsPath,
 } from "../../extensions/mcp";
@@ -475,8 +477,11 @@ async function loadConfiguredMcpTools(options: {
 	const enabled = registrations.filter(
 		(r) => r.disabled !== true && !sessionOff.has(r.name),
 	);
+	// On call: the tools stay out of the request, reached through mcp_call.
+	const onCall = enabled.filter(isOnCallMcpServer);
+	const listed = enabled.filter((r) => !isOnCallMcpServer(r));
 	const results = await Promise.allSettled(
-		enabled.map((r) =>
+		listed.map((r) =>
 			createMcpTools({
 				serverName: r.name,
 				provider: manager,
@@ -496,9 +501,20 @@ async function loadConfiguredMcpTools(options: {
 					? result.reason.message
 					: String(result.reason);
 			options.logger?.log(
-				`[mcp] Failed to load tools from MCP server "${enabled[i].name}", skipping: ${message}`,
+				`[mcp] Failed to load tools from MCP server "${listed[i].name}", skipping: ${message}`,
 			);
 		}
+	}
+	if (onCall.length > 0) {
+		tools.push(
+			createMcpCallTool({
+				provider: manager,
+				servers: onCall.map((r) => ({
+					name: r.name,
+					timeoutMs: resolveMcpTimeoutSeconds(r.timeoutSeconds) * 1000,
+				})),
+			}),
+		);
 	}
 
 	return {

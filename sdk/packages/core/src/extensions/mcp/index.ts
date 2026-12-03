@@ -67,7 +67,12 @@ export {
 	createDisabledMcpToolPolicy,
 } from "./policies";
 export { augmentMcpTimeoutError } from "./timeout";
-export { createMcpTools } from "./tools";
+export {
+	createMcpCallTool,
+	createMcpTools,
+	isOnCallMcpServer,
+	MCP_CALL_TOOL_NAME,
+} from "./tools";
 export type {
 	CreateMcpToolsOptions,
 	McpConnectionStatus,

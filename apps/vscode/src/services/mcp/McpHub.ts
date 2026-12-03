@@ -2220,6 +2220,30 @@ export class McpHub {
 		}
 	}
 
+	/** On call or listed: `metadata.toolExposure`, kept with the rest of the metadata. */
+	public async setServerToolExposureRPC(serverName: string, onCall: boolean): Promise<McpServer[]> {
+		const settingsPath = await getMcpSettingsFilePathHelper(await this.getSettingsDirectoryPath())
+		await updateMcpSettingsFile(settingsPath, (parsed) => {
+			const servers = parsed.mcpServers as Record<string, Record<string, unknown>>
+			const server = servers?.[serverName]
+			if (!server) {
+				throw new Error(`Server "${serverName}" not found in settings`)
+			}
+			const metadata = { ...((server.metadata as Record<string, unknown> | undefined) ?? {}) }
+			if (onCall) {
+				metadata.toolExposure = "on-call"
+			} else {
+				delete metadata.toolExposure
+			}
+			servers[serverName] = Object.keys(metadata).length > 0 ? { ...server, metadata } : omitKey(server, "metadata")
+			parsed.mcpServers = servers
+			return parsed
+		})
+		const config = await this.readPostWriteMcpSettings()
+		await this.updateServerConnectionsRPC(config.mcpServers as Record<string, McpServerConfig>)
+		return this.getSortedMcpServers(Object.keys(config.mcpServers || {}))
+	}
+
 	public async updateServerTimeoutRPC(serverName: string, timeout: number): Promise<McpServer[]> {
 		try {
 			// Validate timeout against schema
@@ -2571,4 +2595,9 @@ export class McpHub {
 			await this.settingsWatcher.close()
 		}
 	}
+}
+
+function omitKey(record: Record<string, unknown>, key: string): Record<string, unknown> {
+	const { [key]: _omitted, ...rest } = record
+	return rest
 }

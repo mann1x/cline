@@ -19,12 +19,23 @@ describe("reverse engineering: leanrea or REA", () => {
 		expect(reverseEngineeringMode(true, server("rea", "{}", true))).toBe("leanrea")
 		expect(reverseEngineeringMode(false, server("rea"))).toBe("rea")
 		expect(reverseEngineeringMode(true, server("rea"))).toBe("both")
+		const onCall = server("rea", JSON.stringify({ url: "http://x/lite/mcp", metadata: { toolExposure: "on-call" } }))
+		expect(reverseEngineeringMode(true, onCall)).toBe("leanrea-rea")
 	})
 
 	it("switches one on and the other off", () => {
-		expect(reverseEngineeringPlan("leanrea", server("rea"))).toEqual({ skillOn: true, reaDisabled: true })
-		expect(reverseEngineeringPlan("rea", server("rea", "{}", true))).toEqual({ skillOn: false, reaDisabled: false })
-		expect(reverseEngineeringPlan("off", server("rea"))).toEqual({ skillOn: false, reaDisabled: true })
+		expect(reverseEngineeringPlan("leanrea", server("rea"))).toEqual({ skillOn: true, reaDisabled: true, reaOnCall: false })
+		expect(reverseEngineeringPlan("rea", server("rea", "{}", true))).toEqual({
+			skillOn: false,
+			reaDisabled: false,
+			reaOnCall: false,
+		})
+		expect(reverseEngineeringPlan("off", server("rea"))).toEqual({ skillOn: false, reaDisabled: true, reaOnCall: false })
+		expect(reverseEngineeringPlan("leanrea-rea", server("rea"))).toEqual({
+			skillOn: true,
+			reaDisabled: false,
+			reaOnCall: true,
+		})
 		expect(reverseEngineeringPlan("leanrea", undefined)).toEqual({ skillOn: true })
 	})
 })

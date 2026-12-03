@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-
-import { createMcpTools } from "./tools";
+import { createMcpCallTool, createMcpTools, isOnCallMcpServer } from "./tools";
 
 function provider(tools: Array<{ name: string; description?: string }>) {
 	return {
@@ -106,5 +105,77 @@ describe("MCP result policy", () => {
 		expect(await tools[0].execute({}, { agentId: "agent", iteration: 1 })).toBe(
 			output,
 		);
+	});
+});
+
+describe("mcp_call for on-call servers", () => {
+	const calls: unknown[] = [];
+	const provider = {
+		listTools: async (server: string) =>
+			server === "rea"
+				? [
+						{
+							name: "open_binary",
+							description: "Open a binary.\nLong text.",
+							inputSchema: {
+								type: "object",
+								properties: { path: { type: "string" } },
+							},
+						},
+						{
+							name: "close_binary",
+							description: "Close it.",
+							inputSchema: { type: "object" },
+						},
+					]
+				: [],
+		callTool: async (request: unknown) => {
+			calls.push(request);
+			return "ok";
+		},
+	};
+	const tool = createMcpCallTool({
+		provider,
+		servers: [{ name: "rea", timeoutMs: 600_000 }],
+	});
+	const run = (input: unknown) =>
+		(tool.execute as (input: unknown, context: unknown) => Promise<unknown>)(
+			input,
+			{},
+		);
+
+	it("lists, describes and calls a server's tools by name; only on-call servers", async () => {
+		expect(tool.name).toBe("mcp_call");
+		expect(await run({ server: "rea" })).toBe(
+			"open_binary: Open a binary.\nclose_binary: Close it.",
+		);
+		expect(
+			String(await run({ server: "rea", tool: "open_binary", describe: true })),
+		).toContain('"path"');
+		await expect(
+			run({ server: "rea", tool: "nope", describe: true }),
+		).rejects.toThrow(/no tool "nope". Its tools: open_binary, close_binary/);
+		expect(
+			await run({
+				server: "rea",
+				tool: "open_binary",
+				arguments: { path: "/workspace/a" },
+			}),
+		).toBe("ok");
+		expect(calls.at(-1)).toMatchObject({
+			serverName: "rea",
+			toolName: "open_binary",
+			arguments: { path: "/workspace/a" },
+		});
+		await expect(run({ server: "github" })).rejects.toThrow(
+			/not an on-call MCP server/,
+		);
+	});
+
+	it("is chosen by metadata.toolExposure", () => {
+		expect(isOnCallMcpServer({ metadata: { toolExposure: "on-call" } })).toBe(
+			true,
+		);
+		expect(isOnCallMcpServer({})).toBe(false);
 	});
 });
