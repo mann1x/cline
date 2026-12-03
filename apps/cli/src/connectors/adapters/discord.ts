@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
 	createDiscordAdapter,
 	type DiscordAdapter,
@@ -143,6 +144,16 @@ const DISCORD_COMMAND_NAME = /^[-_\p{Ll}\p{N}]{1,32}$/u;
  * popup offers. A command that takes arguments gets one optional text
  * option, whose value arrives as the command's text (`/use 2`).
  */
+/**
+ * Runs `work` outside the Discord adapter's slash-command context (its
+ * AsyncLocalStorage), so what it posts goes through the bot's own API rather
+ * than the interaction's 15-minute webhook token.
+ */
+export function outsideSlashContext<T>(adapter: unknown, work: () => T): T {
+	const context = (adapter as { requestContext?: unknown }).requestContext;
+	return context instanceof AsyncLocalStorage ? context.exit(work) : work();
+}
+
 export function discordSlashCommands(
 	commands: ReadonlyArray<{
 		command: string;
@@ -1711,12 +1722,20 @@ class DiscordConnector extends ConnectorBase<
 				},
 				errorLabel: "Discord",
 			});
-			await handleTurn(thread, commandText, {
-				participant,
-				isDirectMention: true,
-				isSubscribedThreadMessage: false,
-				isSlashCommand: true,
-			});
+			// The adapter answers a slash command through its interaction webhook
+			// for as long as the call's async context lives, and that token dies
+			// after 15 minutes: a window followed from /use (or a long turn from
+			// /new) then failed with 401 Invalid Webhook Token (pandorum,
+			// 2026-12-02 17:21). The invocation line above was the interaction's
+			// answer; the turn posts as the bot from here on.
+			await outsideSlashContext(discord, () =>
+				handleTurn(thread, commandText, {
+					participant,
+					isDirectMention: true,
+					isSubscribedThreadMessage: false,
+					isSlashCommand: true,
+				}),
+			);
 		});
 
 		// Approve / Deny on an approval prompt. Over the Gateway these arrive as

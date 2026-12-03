@@ -859,3 +859,22 @@ describe("settleDiscordCard", () => {
 		expect(JSON.parse(String(calls[1]?.[1]?.body)).content.length).toBe(2000);
 	});
 });
+
+describe("a slash command's turn", () => {
+	it("runs outside the adapter's interaction context, so later posts do not use its 15-minute token", async () => {
+		const { AsyncLocalStorage } = await import("node:async_hooks");
+		const { outsideSlashContext } = await import("./discord");
+		const adapter = {
+			requestContext: new AsyncLocalStorage<{ token: string }>(),
+		};
+		const seen = await adapter.requestContext.run({ token: "t" }, () =>
+			outsideSlashContext(adapter, async () => {
+				await new Promise((resolve) => setTimeout(resolve, 1));
+				return adapter.requestContext.getStore();
+			}),
+		);
+		expect(seen).toBeUndefined();
+		// An adapter without one runs the work as it is.
+		expect(outsideSlashContext({}, () => 7)).toBe(7);
+	});
+});
