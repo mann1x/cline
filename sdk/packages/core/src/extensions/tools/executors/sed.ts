@@ -40,8 +40,6 @@ const UNSUPPORTED_COMMANDS: Record<string, string> = {
 	b: "branching",
 	t: "conditional branching",
 	T: "conditional branching",
-	n: "next-line flow control",
-	N: "next-line flow control",
 	D: "pattern-space flow control",
 	P: "pattern-space flow control",
 	h: "the hold space",
@@ -407,7 +405,17 @@ export function parseSedScript(script: string, extended = false): Command[] {
 			continue;
 		}
 
-		if (name === "d" || name === "p" || name === "q" || name === "=") {
+		if (
+			name === "d" ||
+			name === "p" ||
+			name === "q" ||
+			name === "=" ||
+			name === "n" ||
+			name === "N"
+		) {
+			// `note this` is a pasted word, not `n` followed by junk.
+			const prose = textAfterCommand(script, previous, index - 1);
+			if (prose) throw new Error(prose);
 			commands.push(base);
 			continue;
 		}
@@ -437,8 +445,8 @@ export function parseSedScript(script: string, extended = false): Command[] {
 		const why = UNSUPPORTED_COMMANDS[name];
 		throw new Error(
 			why
-				? `\`${name}\` (${why}) is not supported. Supported commands are s, y, d, p, q, a, i, c and =.`
-				: `\`${name}\` is not a sed command this tool knows. Supported commands are s, y, d, p, q, a, i, c and =.`,
+				? `\`${name}\` (${why}) is not supported. Supported commands are s, y, d, p, q, n, N, a, i, c and =.`
+				: `\`${name}\` is not a sed command this tool knows. Supported commands are s, y, d, p, q, n, N, a, i, c and =.`,
 		);
 	}
 
@@ -708,13 +716,18 @@ export function runSedScript(
 	}
 
 	for (let index = 0; index < lines.length; index++) {
-		const lineNumber = index + 1;
+		let lineNumber = index + 1;
 		let line: string | undefined = lines[index];
+		// The input lines in the pattern space: more than one after `N`.
+		let first = index;
 		const before: string[] = [];
 		const after: string[] = [];
 		let deleted = false;
 		let quit = false;
 		let explicit = false;
+		const span = (into: Set<number>) => {
+			for (let at = first; at <= index; at++) into.add(at + 1);
+		};
 
 		for (let at = 0; at < commands.length; at++) {
 			const command = commands[at];
@@ -773,11 +786,11 @@ export function runSedScript(
 					}
 					if (replaced !== line) {
 						changed = true;
-						touched.add(lineNumber);
+						span(touched);
 						line = replaced;
 						if (command.print) {
 							out.push(line);
-							shown.add(lineNumber);
+							span(shown);
 							explicit = true;
 						}
 					}
@@ -794,7 +807,7 @@ export function runSedScript(
 						.join("");
 					if (mapped !== line) {
 						changed = true;
-						touched.add(lineNumber);
+						span(touched);
 						line = mapped;
 					}
 					break;
@@ -802,12 +815,12 @@ export function runSedScript(
 				case "d":
 					deleted = true;
 					changed = true;
-					touched.add(lineNumber);
+					span(touched);
 					line = undefined;
 					break;
 				case "p":
 					out.push(line);
-					shown.add(lineNumber);
+					span(shown);
 					explicit = true;
 					break;
 				case "=":
@@ -816,19 +829,19 @@ export function runSedScript(
 				case "a":
 					after.push(command.text ?? "");
 					changed = true;
-					touched.add(lineNumber);
+					span(touched);
 					break;
 				case "i":
 					before.push(command.text ?? "");
 					changed = true;
-					touched.add(lineNumber);
+					span(touched);
 					break;
 				case "c":
 					// Over a range, GNU replaces the whole range with one copy of
 					// the text, printed on its last line; it was printed per line.
 					deleted = true;
 					changed = true;
-					touched.add(lineNumber);
+					span(touched);
 					if (!command.end || command.negated || command.closing) {
 						before.push(command.text ?? "");
 					}
@@ -837,6 +850,38 @@ export function runSedScript(
 				case "q":
 					quit = true;
 					break;
+				case "n":
+				case "N": {
+					// The next input line: with no more input, GNU ends the
+					// script here and prints the pattern space (unless quiet).
+					if (index + 1 >= lines.length) {
+						quit = true;
+						break;
+					}
+					// Reading a line flushes what `i` and `a` queued.
+					out.push(...before);
+					before.length = 0;
+					if (command.name === "n") {
+						if (!quiet) {
+							out.push(line);
+							span(shown);
+							if (explicit) span(printedTwice);
+						}
+						out.push(...after);
+						after.length = 0;
+						index += 1;
+						first = index;
+						explicit = false;
+						line = lines[index];
+					} else {
+						out.push(...after);
+						after.length = 0;
+						index += 1;
+						line = `${line}\n${lines[index]}`;
+					}
+					lineNumber = index + 1;
+					break;
+				}
 			}
 			if (deleted || quit) {
 				break;
@@ -846,9 +891,9 @@ export function runSedScript(
 		out.push(...before);
 		if (!quiet && !deleted && line !== undefined) {
 			out.push(line);
-			shown.add(lineNumber);
+			span(shown);
 			if (explicit) {
-				printedTwice.add(lineNumber);
+				span(printedTwice);
 			}
 		}
 		out.push(...after);
@@ -857,7 +902,9 @@ export function runSedScript(
 		}
 	}
 
-	const text = out.join(eol);
+	// A pattern space joined by `N` holds "\n": written back in the file's own EOL.
+	const joined = out.join(eol);
+	const text = eol === "\n" ? joined : joined.replace(/\r?\n/g, eol);
 	return {
 		output: text === "" ? "" : hadTrailingNewline ? `${text}${eol}` : text,
 		changed,

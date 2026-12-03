@@ -717,3 +717,34 @@ describe("what a run credits as read", () => {
 		expect(await fs.readFile(target, "utf8")).toBe("a\nb\nc\n");
 	});
 });
+
+describe("sed n and N (outputs checked against GNU sed 4.9)", () => {
+	const run = (input: string, script: string, quiet = false) =>
+		runSedScript(input, parseSedScript(script), quiet).output;
+
+	it("joins a blank line with a quoted one (pandorum 1796230186360_lajj5)", () => {
+		expect(run("a\n\n> b\nc\n", "/^$/{N;/^\\n> /s/^\\n>/ >/}")).toBe(
+			"a\n > b\nc\n",
+		);
+	});
+
+	it("N appends the next line; at the last line it prints and ends", () => {
+		expect(run("1\n2\n3\n4\n5\n", "N;s/\\n/+/")).toBe("1+2\n3+4\n5\n");
+		expect(run("1\n2\n3\n4\n5\n", "$!N;s/\\n/ /")).toBe("1 2\n3 4\n5\n");
+		expect(run("1\n2\n3\n4\n5\n", "2{N;N;s/\\n/,/g}")).toBe("1\n2,3,4\n5\n");
+	});
+
+	it("n prints the pattern space and moves on; addresses see the new line number", () => {
+		expect(run("1\n2\n3\n4\n5\n", "n;d")).toBe("1\n3\n5\n");
+		expect(run("1\n2\n3\n4\n5\n", "n;p", true)).toBe("2\n4\n");
+		expect(run("1\n2\n3\n4\n5\n", "=;N")).toBe("1\n1\n2\n3\n3\n4\n5\n5\n");
+	});
+
+	it("reading the next line flushes queued a/i text first, as GNU does", () => {
+		expect(run("1\n2\n3\n", "1a\\\nAPP\nN;s/\\n/-/")).toBe("APP\n1-2\n3\n");
+	});
+
+	it("writes a joined pattern space back in a CRLF file's own line ending", () => {
+		expect(run("x\r\ny\r\n", "N")).toBe("x\r\ny\r\n");
+	});
+});
