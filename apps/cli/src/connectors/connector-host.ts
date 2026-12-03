@@ -612,6 +612,8 @@ export async function handleConnectorUserTurn<
 	let runtimeInput = input.runtimeText?.trim() || resolvedInput;
 	/** Set by `/new <message>`: after the command, the turn runs with it. */
 	let commandPrompt: string | undefined;
+	/** `/resume` on a conversation still running: follow it, send nothing. */
+	let resumeFollow: string | undefined;
 
 	const initialState = await loadThreadState(
 		input.thread,
@@ -990,8 +992,29 @@ export async function handleConnectorUserTurn<
 				);
 			},
 			abort: async () => {
+				// A conversation on another hub is aborted there.
+				const via = initialState.hubPeer
+					? (peerHubClient(initialState.hubPeer, input.clientId)?.client ??
+						input.client)
+					: input.client;
 				const activeTurn = input.activeTurns?.get(turnKey);
 				if (!activeTurn?.sessionId?.trim()) {
+					// Not followed here (this hub restarted, say): the bound
+					// conversation may still be running where it lives.
+					const bound = initialState.sessionId?.trim();
+					const row =
+						bound && initialState.hostedBy !== "vscode"
+							? await via.getSession(bound).catch(() => undefined)
+							: undefined;
+					if (bound && row && RESUMABLE_RUNNING.has(String(row.status))) {
+						await via.abortRuntimeSession(bound);
+						await postConnectorText(
+							input.thread,
+							input.transport,
+							"Aborting current task.",
+						);
+						return;
+					}
 					await postConnectorText(
 						input.thread,
 						input.transport,
@@ -999,11 +1022,6 @@ export async function handleConnectorUserTurn<
 					);
 					return;
 				}
-				// A conversation on another hub is aborted there.
-				const via = initialState.hubPeer
-					? (peerHubClient(initialState.hubPeer, input.clientId)?.client ??
-						input.client)
-					: input.client;
 				if (activeTurn.hostClientId) {
 					await abortWindowTurn(via, {
 						sessionId: activeTurn.sessionId,
@@ -1017,6 +1035,74 @@ export async function handleConnectorUserTurn<
 					input.transport,
 					"Aborting current task.",
 				);
+			},
+			resume: async (args: string) => {
+				const state = await loadThreadState(
+					input.thread,
+					input.bindingsPath,
+					input.baseStartRequest,
+				);
+				const sessionId = state.sessionId?.trim();
+				const where = state.hubPeerName ?? "this machine";
+				if (!sessionId) {
+					await postConnectorText(
+						input.thread,
+						input.transport,
+						"Nothing to resume here: /sessions lists conversations, /use picks one.",
+					);
+					return;
+				}
+				if (state.hostedBy === "vscode") {
+					commandPrompt = args || RESUME_PROMPT;
+					return;
+				}
+				if (input.activeTurns?.get(turnKey)?.sessionId === sessionId) {
+					const pending = input.pendingApprovals.get(input.thread.id);
+					if (pending) {
+						await postConnectorApprovalPrompt(
+							input.thread,
+							input.transport,
+							pending,
+						);
+					} else {
+						await postConnectorText(
+							input.thread,
+							input.transport,
+							"It is running and followed here already. /abort stops it.",
+						);
+					}
+					return;
+				}
+				const via = state.hubPeer
+					? peerHubClient(state.hubPeer, input.clientId)?.client
+					: input.client;
+				if (!via) {
+					await postConnectorText(
+						input.thread,
+						input.transport,
+						`${where} is not reachable now. /sessions says why.`,
+					);
+					return;
+				}
+				const row = await via.getSession(sessionId).catch(() => undefined);
+				if (!row) {
+					await postConnectorText(
+						input.thread,
+						input.transport,
+						`That conversation is gone on ${where}. /sessions lists the rest.`,
+					);
+					return;
+				}
+				if (RESUMABLE_RUNNING.has(String(row.status))) {
+					resumeFollow = sessionId;
+					await postConnectorText(
+						input.thread,
+						input.transport,
+						`Following it again on ${where}. A waiting approval or question comes back here; /abort stops it.`,
+					);
+					return;
+				}
+				commandPrompt = args || RESUME_PROMPT;
 			},
 			mute: async (commandInput: MuteCommandInput) => {
 				const target = commandInput.target?.trim()
@@ -1882,11 +1968,11 @@ export async function handleConnectorUserTurn<
 			},
 		})
 	) {
-		if (commandPrompt === undefined) {
+		if (commandPrompt === undefined && resumeFollow === undefined) {
 			return;
 		}
 		// `/new <message>`: the conversation is set up; the message starts it.
-		runtimeInput = commandPrompt;
+		runtimeInput = commandPrompt ?? "";
 	}
 
 	const currentState = await loadThreadState(
@@ -1941,6 +2027,24 @@ export async function handleConnectorUserTurn<
 			client: peer.client,
 			...(peerBase ? { peerStartRequest: peerBase } : {}),
 		};
+	}
+	if (resumeFollow) {
+		// Subscribing again makes the hub re-send what waits for this chat (an
+		// approval, a question); the turn ends when the conversation stops running.
+		const sessionId = resumeFollow;
+		const client = input.client;
+		await runConnectorRuntimeTurn({
+			input,
+			sessionId,
+			request: {
+				config: input.baseStartRequest,
+				prompt: "",
+			} as ChatRunTurnRequest,
+			currentState,
+			turnKey,
+			runTurn: () => waitWhileRunning(client, sessionId),
+		});
+		return;
 	}
 	const toWindow = Boolean(
 		currentState.pendingWindow ||
@@ -3140,6 +3244,36 @@ async function answerConnectorApproval<TState extends ConnectorThreadState>(
 	clearAutoApproveTimer(pending.approvalId);
 	rememberAnsweredApproval(connectorApprovalTag(pending.approvalId));
 	await settleConnectorPrompt(input.thread, input.transport, pending, outcome);
+}
+
+/** Hub session states in which a conversation is still running (and can be followed or aborted). */
+const RESUMABLE_RUNNING = new Set([
+	"running",
+	"waiting",
+	"starting",
+	"pending",
+]);
+/** What `/resume` sends a stopped conversation when nothing is typed after it. */
+const RESUME_PROMPT = "Continue where you left off.";
+const RESUME_POLL_MS = 2_000;
+
+/** Resolves once the session is no longer running (or the hub no longer has it). */
+async function waitWhileRunning(
+	client: HubSessionClient,
+	sessionId: string,
+): Promise<{ result: { text: string; finishReason?: string } }> {
+	for (;;) {
+		const row = await client.getSession(sessionId).catch(() => undefined);
+		if (!row || !RESUMABLE_RUNNING.has(String(row.status))) {
+			return {
+				result: {
+					text: "",
+					finishReason: row?.status ? String(row.status) : undefined,
+				},
+			};
+		}
+		await new Promise((resolve) => setTimeout(resolve, RESUME_POLL_MS));
+	}
 }
 
 /**

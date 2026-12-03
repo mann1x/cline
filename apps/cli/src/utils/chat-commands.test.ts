@@ -427,6 +427,27 @@ describe("chat commands", () => {
 		expect(abort).toHaveBeenCalledTimes(1);
 		expect(reply).not.toHaveBeenCalled();
 	});
+
+	it("passes /resume its message (or nothing) to the chat", async () => {
+		const resume = vi.fn(async (_args: string) => undefined);
+		const context = {
+			enabled: true,
+			getState: async () => ({
+				enableTools: false,
+				autoApproveTools: false,
+				cwd: "/tmp",
+				workspaceRoot: "/tmp",
+			}),
+			setState: async () => undefined,
+			reply: vi.fn(async () => undefined),
+			resume,
+		};
+		expect(await maybeHandleChatCommand("/resume", context)).toBe(true);
+		expect(
+			await maybeHandleChatCommand("/resume fix the test too", context),
+		).toBe(true);
+		expect(resume.mock.calls).toEqual([[""], ["fix the test too"]]);
+	});
 });
 
 describe("/profile", () => {

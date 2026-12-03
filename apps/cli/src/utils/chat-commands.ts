@@ -42,6 +42,8 @@ export type ChatCommandContext = {
 	submitPrompt?: (prompt: string) => Promise<void> | void;
 	reset?: () => Promise<void> | void;
 	abort?: () => Promise<void> | void;
+	/** Follow the bound conversation again (its waiting approval comes back), or continue a stopped one. */
+	resume?: (args: string) => Promise<void> | void;
 	stop?: () => Promise<void> | void;
 	mute?: (
 		input: MuteCommandInput,
@@ -326,6 +328,11 @@ export const CONNECTOR_MENU_COMMANDS: ReadonlyArray<{
 	},
 	{ command: "abort", description: "Stop the current task" },
 	{
+		command: "resume",
+		usage: "[message]",
+		description: "Follow the task again, or continue a stopped one",
+	},
+	{
 		command: "profile",
 		usage: "[n|name|default]",
 		description: "The model and settings this chat runs on",
@@ -541,6 +548,13 @@ function createDefaultChatCommandHost(): ChatCommandHost {
 			isAvailable: (context) => typeof context.abort === "function",
 			run: async (_parsed, context) => {
 				await context.abort?.();
+			},
+		})
+		.register("command", {
+			names: ["/resume"],
+			isAvailable: (context) => typeof context.resume === "function",
+			run: async ({ args }, context) => {
+				await context.resume?.(args.join(" ").trim());
 			},
 		})
 		.register("command", {
