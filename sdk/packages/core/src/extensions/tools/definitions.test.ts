@@ -73,8 +73,33 @@ describe("default skills tool", () => {
 			],
 		);
 		const tool = createSkillsTool(executor);
-		expect(tool.description).toContain("Available skills: commit, review-pr.");
+		expect(tool.description).toContain("- commit\n- review-pr: Review a PR");
 		expect(tool.description).not.toContain("disabled-skill");
+	});
+
+	it("says what each skill is for, on one line and bounded", () => {
+		const long = `Reverse engineer shipped software.\n  ${"x".repeat(600)}`;
+		const executor = createMockSkillsExecutor(
+			async () => "ok",
+			[
+				{ id: "leanrea", name: "leanrea", description: long, disabled: false },
+				{
+					id: "ms:pdf",
+					name: "pdf",
+					description: "PDF files",
+					disabled: false,
+				},
+			],
+		);
+		const description = createSkillsTool(executor).description;
+		const line = description
+			.split("\n")
+			.find((l) => l.startsWith("- leanrea:"));
+		expect(line).toMatch(
+			/^- leanrea: Reverse engineer shipped software\. x+…$/,
+		);
+		expect(line?.length).toBeLessThanOrEqual("- leanrea: ".length + 400);
+		expect(description).toContain("- ms:pdf: PDF files");
 	});
 
 	it("omits skill list from description when no skills are configured", () => {

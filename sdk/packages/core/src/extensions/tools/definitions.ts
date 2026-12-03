@@ -1862,6 +1862,33 @@ export function createAwkTool(
 	});
 }
 
+/** A skill description's share of the tool description. */
+const SKILL_DESCRIPTION_MAX_CHARS = 400;
+
+/**
+ * The enabled skills, each with what it is for.
+ *
+ * Names alone were not enough to pick one: gemma4:31b ran six reverse
+ * engineering tasks with `leanrea` listed and never opened it (2026-12-03),
+ * so the skill's instructions reached none of them. The description is the
+ * part that says which task a skill is for.
+ */
+export function skillListing(
+	skills: ReadonlyArray<{ id: string; name: string; description?: string }>,
+): string {
+	const lines = skills.map((skill) => {
+		const name = skill.id.includes(":") ? skill.id : skill.name;
+		const description = (skill.description ?? "").replace(/\s+/g, " ").trim();
+		if (!description) return `- ${name}`;
+		const short =
+			description.length > SKILL_DESCRIPTION_MAX_CHARS
+				? `${description.slice(0, SKILL_DESCRIPTION_MAX_CHARS - 1).trimEnd()}…`
+				: description;
+		return `- ${name}: ${short}`;
+	});
+	return `Available skills (open the one whose description matches the task before you start on it):\n${lines.join("\n")}`;
+}
+
 /**
  * Create the skills tool
  *
@@ -1906,11 +1933,9 @@ export function createSkillsTool(
 
 	Object.defineProperty(tool, "description", {
 		get() {
-			const skills = executor.configuredSkills
-				?.filter((s) => !s.disabled)
-				.map((s) => (s.id.includes(":") ? s.id : s.name));
+			const skills = executor.configuredSkills?.filter((s) => !s.disabled);
 			if (skills && skills.length > 0) {
-				return `${baseDescription} Available skills: ${skills.join(", ")}.`;
+				return `${baseDescription}\n\n${skillListing(skills)}`;
 			}
 			return baseDescription;
 		},
