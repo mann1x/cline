@@ -1,7 +1,7 @@
 import type { HubSessionClient } from "@cline/core";
 import type { ChatStartSessionRequest } from "@cline/shared";
 import { describe, expect, it } from "vitest";
-import { peerStartRequest } from "./peer-hubs";
+import { peerStartRequest, peerTargets } from "./peer-hubs";
 
 const chat: ChatStartSessionRequest = {
 	provider: "openrouter",
@@ -78,5 +78,46 @@ describe("a conversation on another hub", () => {
 				chat,
 			),
 		).toBeUndefined();
+	});
+});
+
+describe("the hubs /new offers", () => {
+	const hub = (id: string) => ({ id, name: `hub-${id}` });
+	const row = (
+		sessionId: string,
+		id: string,
+		updatedAt: number,
+		metadata: Record<string, unknown> = { provider: "ollama", model: "m" },
+	) => ({
+		sessionId,
+		hubPeer: hub(id),
+		cwd: `/w/${sessionId}`,
+		updatedAt,
+		metadata,
+	});
+
+	it("takes each hub's newest conversation with a provider, model and folder", () => {
+		const targets = peerTargets(
+			[
+				row("old", "a", 1),
+				row("new", "a", 3),
+				row("nomodel", "a", 9, { provider: "ollama" }),
+				row("b1", "b", 2),
+			],
+			{},
+		);
+		expect(targets.map((t) => [t.id, t.template, t.cwd])).toEqual([
+			["a", "new", "/w/new"],
+			["b", "b1", "/w/b1"],
+		]);
+	});
+
+	it("copies the chat's own conversation for the hub it is on", () => {
+		const [target] = peerTargets([row("new", "a", 3), row("mine", "a", 1)], {
+			hubPeer: "a",
+			sessionId: "mine",
+			peerCwd: "/chosen",
+		});
+		expect(target).toMatchObject({ template: "mine", cwd: "/chosen" });
 	});
 });

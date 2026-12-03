@@ -12,6 +12,7 @@ import {
 	refreshReachablePeer,
 } from "@cline/core";
 import type { ChatStartSessionRequest } from "@cline/shared";
+import type { PeerTarget } from "./new-card";
 import type { ListedSession } from "./session-directory";
 import { listWindowSessions } from "./window-sessions";
 
@@ -176,4 +177,60 @@ export async function peerStartRequest(
 		source: chat.source,
 		interactive: true,
 	};
+}
+
+/**
+ * The hubs `/new` offers: each reachable one with a conversation to copy the
+ * setup from (provider, model and a folder recorded there), newest first.
+ * The hub the chat is on copies its current conversation instead.
+ */
+export async function newCardPeers(
+	clientId: string,
+	current: {
+		hubPeer?: string;
+		sessionId?: string;
+		peerTemplate?: string;
+		peerCwd?: string;
+	},
+): Promise<PeerTarget[]> {
+	if (reachablePeerHubs().length === 0) return [];
+	const { rows } = await listPeerSessions(clientId);
+	return peerTargets(rows, current);
+}
+
+/** One target per hub from its listed conversations (see newCardPeers). */
+export function peerTargets(
+	rows: readonly ListedSession[],
+	current: {
+		hubPeer?: string;
+		sessionId?: string;
+		peerTemplate?: string;
+		peerCwd?: string;
+	},
+): PeerTarget[] {
+	const text = (value: unknown) =>
+		typeof value === "string" && value.trim() ? value.trim() : undefined;
+	const byHub = new Map<string, PeerTarget>();
+	const newest = [...rows].sort(
+		(a, b) =>
+			(b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0),
+	);
+	const boundRef = current.sessionId?.trim() || current.peerTemplate;
+	for (const row of newest) {
+		const hub = row.hubPeer;
+		if (!hub) continue;
+		const model = text(row.metadata?.model);
+		const cwd = text(row.cwd) ?? text(row.workspaceRoot);
+		if (!text(row.metadata?.provider) || !model || !cwd) continue;
+		const bound = hub.id === current.hubPeer && row.sessionId === boundRef;
+		if (byHub.has(hub.id) && !bound) continue;
+		byHub.set(hub.id, {
+			id: hub.id,
+			name: hub.name,
+			template: row.sessionId,
+			cwd: bound && current.peerCwd ? current.peerCwd : cwd,
+			model,
+		});
+	}
+	return [...byHub.values()];
 }

@@ -21,7 +21,25 @@ export type NewWhere =
 	| { kind: "hub" }
 	| { kind: "window"; label: string }
 	/** Not new: the conversation already open in a window, joined as /use does. */
-	| { kind: "join"; sessionId: string; label: string; title: string };
+	| { kind: "join"; sessionId: string; label: string; title: string }
+	/** Another hub of the mesh: a fresh conversation there, set up as `template` (one of its own). */
+	| {
+			kind: "peer";
+			id: string;
+			name: string;
+			template: string;
+			cwd: string;
+			model?: string;
+	  };
+
+/** Another hub a new conversation can run on: its newest conversation gives model and folder. */
+export interface PeerTarget {
+	id: string;
+	name: string;
+	template: string;
+	cwd: string;
+	model?: string;
+}
 
 /** A conversation open in a window, offered as "Join". */
 export interface JoinableConversation {
@@ -54,6 +72,7 @@ interface NewCardDraft {
 	choices: NewChoices;
 	windows: string[];
 	joinable: JoinableConversation[];
+	peers: PeerTarget[];
 	profiles: string[];
 	/** The MCP servers the settings enable, by name. */
 	mcpServers: string[];
@@ -73,6 +92,8 @@ const TOOLS_LABEL: Record<NewTools, string> = {
 
 function whereLabel(where: NewWhere, hubFolder: string): string {
 	if (where.kind === "hub") return `This machine (hub) · ${hubFolder}`;
+	if (where.kind === "peer")
+		return `${where.name} (another hub) · ${where.cwd}`;
 	if (where.kind === "join") {
 		return `join "${where.title}", open in ${where.label}`;
 	}
@@ -87,6 +108,10 @@ export function describeNewChoices(
 	const lines = [`Where: ${whereLabel(choices.where, hubFolder)}`];
 	if (choices.where.kind === "join") {
 		lines.push("Profile and tools: the conversation's own");
+	} else if (choices.where.kind === "peer") {
+		lines.push(
+			`Model and tools: as its latest conversation there${choices.where.model ? ` (${choices.where.model})` : ""}`,
+		);
 	} else if (choices.where.kind === "hub") {
 		lines.push(`Profile: ${choices.profile ?? "the bot's own"}`);
 		lines.push(`Tools: ${TOOLS_LABEL[choices.tools]}`);
@@ -158,14 +183,26 @@ export function renderNewCard(draft: NewCardDraft) {
 					.map((label, index) =>
 						button(draft, `w:${index + 1}`, clip(`New in ${label}`)),
 					),
+				...draft.peers
+					.slice(0, 5)
+					.map((peer, index) =>
+						button(
+							draft,
+							`h:${index}`,
+							clip(`New on ${peer.name} · ${peer.cwd}`),
+						),
+					),
 			];
 			return Card({
 				title: "New conversation · where",
 				children: [
 					CardText(
-						draft.windows.length > 0
+						(draft.windows.length > 0
 							? "Join a conversation open in a VS Code window, or start a new one: the hub runs it in the background, a window in its panel."
-							: "No VS Code window is open with Cerebriline, so the hub runs it. /new <folder> starts it in another folder.",
+							: "No VS Code window is open with Cerebriline, so the hub runs it. /new <folder> starts it in another folder.") +
+							(draft.peers.length > 0
+								? " On another hub, it runs with the model, tools and folder of that hub's latest conversation."
+								: ""),
 					),
 					...rows([...options, back]),
 				],
@@ -268,6 +305,7 @@ export function createNewCardDraft(
 		choices: NewChoices;
 		windows: string[];
 		joinable?: JoinableConversation[];
+		peers?: PeerTarget[];
 		profiles: string[];
 		mcpServers?: string[];
 		hubFolder: string;
@@ -275,12 +313,22 @@ export function createNewCardDraft(
 ): NewCardDraft {
 	// A remembered window that is not open now, or a profile since deleted.
 	// A join is never a default: the conversation it names comes and goes.
-	const where =
-		(input.choices.where.kind === "window" &&
-			!input.windows.includes(input.choices.where.label)) ||
-		input.choices.where.kind === "join"
-			? ({ kind: "hub" } as const)
-			: input.choices.where;
+	// A remembered hub takes its current template, or falls back when it is not reachable.
+	const peers = input.peers ?? [];
+	const remembered = input.choices.where;
+	const peer =
+		remembered.kind === "peer"
+			? peers.find((entry) => entry.id === remembered.id)
+			: undefined;
+	const where: NewWhere =
+		(remembered.kind === "window" &&
+			!input.windows.includes(remembered.label)) ||
+		remembered.kind === "join" ||
+		(remembered.kind === "peer" && !peer)
+			? { kind: "hub" }
+			: peer
+				? { kind: "peer", ...peer }
+				: remembered;
 	const profile =
 		input.choices.profile && input.profiles.includes(input.choices.profile)
 			? input.choices.profile
@@ -302,6 +350,7 @@ export function createNewCardDraft(
 		},
 		windows: input.windows,
 		joinable: input.joinable ?? [],
+		peers,
 		profiles: input.profiles,
 		mcpServers: input.mcpServers ?? [],
 		hubFolder: input.hubFolder,
@@ -395,6 +444,12 @@ export function pressNewCard(
 			const index = Number(arg);
 			const label = index > 0 ? draft.windows[index - 1] : undefined;
 			draft.choices.where = label ? { kind: "window", label } : { kind: "hub" };
+			draft.view = "summary";
+			return { kind: "redraw" };
+		}
+		case "h": {
+			const peer = draft.peers[Number(arg)];
+			if (peer) draft.choices.where = { kind: "peer", ...peer };
 			draft.view = "summary";
 			return { kind: "redraw" };
 		}

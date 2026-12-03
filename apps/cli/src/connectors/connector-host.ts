@@ -63,7 +63,12 @@ import {
 	takeNewCardDraft,
 	toolsOf,
 } from "./new-card";
-import { listPeerSessions, peerHubClient, peerStartRequest } from "./peer-hubs";
+import {
+	listPeerSessions,
+	newCardPeers,
+	peerHubClient,
+	peerStartRequest,
+} from "./peer-hubs";
 import { setChatQuiet, withNotification } from "./quiet-chats";
 import {
 	createConnectorRuntimeTurnStream,
@@ -1238,7 +1243,13 @@ export async function handleConnectorUserTurn<
 					input.bindingsPath,
 					input.baseStartRequest,
 				);
-				if (current.hubPeer && args !== NEW_CARD_START_TOKEN) {
+				// A bare /new where the card is shown opens it (that hub preselected);
+				// with a folder or a prompt it stays on that hub.
+				if (
+					current.hubPeer &&
+					args !== NEW_CARD_START_TOKEN &&
+					(args || !NEW_CARD_TRANSPORTS.has(input.transport))
+				) {
 					// On another hub: a fresh conversation there, as the one before
 					// was set up (its model, prompt and tools). That one stays there.
 					const hubName = current.hubPeerName ?? "the other hub";
@@ -1302,16 +1313,35 @@ export async function handleConnectorUserTurn<
 				}
 				const state = await this.getState();
 				const hubFolder = state.cwd;
-				const defaults: NewChoices = current.newDefaults ?? {
-					where: { kind: "hub" },
-					...(state.profile ? { profile: state.profile } : {}),
-					tools: toolsOf(state),
-					...(current.enableSpawn === false ? { agents: false } : {}),
-					...(current.enableTeams ? { teams: true } : {}),
-					...(current.disabledMcpServers?.length
-						? { mcpOff: current.disabledMcpServers }
-						: {}),
+				// Off another hub: what the hub, a window or a join leave behind.
+				const offPeer = {
+					hubPeer: undefined,
+					hubPeerName: undefined,
+					peerTemplate: undefined,
+					peerCwd: undefined,
 				};
+				const boundPeer = current.hubPeer
+					? {
+							kind: "peer" as const,
+							id: current.hubPeer,
+							name: current.hubPeerName ?? "another hub",
+							template: "",
+							cwd: "",
+						}
+					: undefined;
+				const remembered = current.newDefaults;
+				const defaults: NewChoices = remembered
+					? { ...remembered, ...(boundPeer ? { where: boundPeer } : {}) }
+					: {
+							where: boundPeer ?? { kind: "hub" },
+							...(state.profile ? { profile: state.profile } : {}),
+							tools: toolsOf(state),
+							...(current.enableSpawn === false ? { agents: false } : {}),
+							...(current.enableTeams ? { teams: true } : {}),
+							...(current.disabledMcpServers?.length
+								? { mcpOff: current.disabledMcpServers }
+								: {}),
+						};
 				const start = async (
 					choices: NewChoices,
 					prompt: string | undefined,
@@ -1348,6 +1378,7 @@ export async function handleConnectorUserTurn<
 							input.bindingsPath,
 							{
 								...fresh,
+								...offPeer,
 								sessionId,
 								hostedBy: "vscode",
 								pendingWindow: undefined,
@@ -1366,6 +1397,44 @@ export async function handleConnectorUserTurn<
 						followWindowConversation(input, sessionId, turnKey);
 						await said(
 							`Now in "${title}", open in ${label}. Your messages go there, as if typed in its chat, and what happens there shows here.`,
+						);
+						commandPrompt = prompt;
+						return;
+					}
+					if (choices.where.kind === "peer") {
+						// Another hub: bound to it with no conversation yet; the first
+						// message starts one there, set up as its latest (the user-turn
+						// path reads peerTemplate and peerCwd).
+						const { id, name, template, cwd } = choices.where;
+						if (!peerHubClient(id, input.clientId)) {
+							await said(
+								`${name} is not reachable now. /new picks another place.`,
+							);
+							return;
+						}
+						const fresh = await loadThreadState(
+							input.thread,
+							input.bindingsPath,
+							input.baseStartRequest,
+						);
+						await persistMergedThreadState(
+							input.thread,
+							input.bindingsPath,
+							{
+								...fresh,
+								sessionId: undefined,
+								hostedBy: undefined,
+								pendingWindow: undefined,
+								hubPeer: id,
+								hubPeerName: name,
+								peerTemplate: template,
+								peerCwd: cwd,
+								newDefaults: choices,
+							} as TState,
+							input.errorLabel,
+						);
+						await said(
+							`${prompt ? "Started" : "New conversation ready"}:\n${describeNewChoices(choices, hubFolder)}${prompt ? "" : "\nYour next message begins it."}`,
 						);
 						commandPrompt = prompt;
 						return;
@@ -1392,6 +1461,7 @@ export async function handleConnectorUserTurn<
 							input.bindingsPath,
 							{
 								...fresh,
+								...offPeer,
 								sessionId: undefined,
 								hostedBy: undefined,
 								pendingWindow: label,
@@ -1424,6 +1494,7 @@ export async function handleConnectorUserTurn<
 						input.bindingsPath,
 						{
 							...fresh,
+							...offPeer,
 							hostedBy: undefined,
 							pendingWindow: undefined,
 							newDefaults: choices,
@@ -1490,6 +1561,7 @@ export async function handleConnectorUserTurn<
 								"untitled",
 							running: row.status === "running" || row.status === "waiting",
 						})),
+					peers: await newCardPeers(input.clientId, current),
 					profiles: input.listProfiles ? await input.listProfiles() : [],
 					mcpServers: listEnabledMcpServers(),
 					hubFolder,

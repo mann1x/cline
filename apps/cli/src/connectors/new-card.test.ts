@@ -50,3 +50,56 @@ describe("the /new card's More step", () => {
 		expect(JSON.stringify(renderNewCard(draft))).not.toContain("More…");
 	});
 });
+
+describe("the /new card's other hubs", () => {
+	const peer = {
+		id: "a5e5",
+		name: "solidpc-test2",
+		template: "s-9",
+		cwd: "/srv/work",
+		model: "gemma4",
+	};
+
+	it("lists each reachable hub under Where and starts there with its latest setup", () => {
+		const draft = createNewCardDraft("t3", {
+			choices: { where: { kind: "hub" }, tools: "ask" },
+			windows: [],
+			peers: [peer],
+			profiles: [],
+			hubFolder: "C:/h",
+		});
+		pressNewCard("t3", `${draft.id}:v:where`);
+		expect(JSON.stringify(renderNewCard(draft))).toContain(
+			"New on solidpc-test2 · /srv/work",
+		);
+		pressNewCard("t3", `${draft.id}:h:0`);
+		expect(draft.choices.where).toEqual({ kind: "peer", ...peer });
+		const summary = JSON.stringify(renderNewCard(draft));
+		expect(summary).toContain("solidpc-test2 (another hub) · /srv/work");
+		expect(summary).toContain("as its latest conversation there (gemma4)");
+		// Profile and tools are that hub's, not chosen here.
+		expect(summary).not.toContain("v:profile");
+	});
+
+	it("keeps a remembered hub with its current template, and falls back when it is gone", () => {
+		const remembered = {
+			where: { kind: "peer" as const, ...peer, template: "old", cwd: "/old" },
+			tools: "ask" as const,
+		};
+		const kept = createNewCardDraft("t4", {
+			choices: remembered,
+			windows: [],
+			peers: [peer],
+			profiles: [],
+			hubFolder: "C:/h",
+		});
+		expect(kept.choices.where).toEqual({ kind: "peer", ...peer });
+		const gone = createNewCardDraft("t5", {
+			choices: remembered,
+			windows: [],
+			profiles: [],
+			hubFolder: "C:/h",
+		});
+		expect(gone.choices.where).toEqual({ kind: "hub" });
+	});
+});
