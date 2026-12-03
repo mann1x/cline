@@ -1,3 +1,4 @@
+import type { HubSessionClient } from "@cline/core";
 import { HUB_TOOL_EXECUTOR_CAPABILITY_PREFIX } from "@cline/shared";
 
 /**
@@ -28,6 +29,8 @@ export interface PendingConnectorQuestion {
 	sessionId: string;
 	question: string;
 	options: string[];
+	/** The hub it came from (another hub's for a conversation there): the answer goes back to it. */
+	via?: HubSessionClient;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {

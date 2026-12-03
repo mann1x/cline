@@ -12,6 +12,8 @@ export type PendingConnectorApproval = {
 	toolCallId: string;
 	toolName: string;
 	input?: unknown;
+	/** The hub it came from (another hub's for a conversation there): the answer goes back to it. */
+	via?: HubSessionClient;
 };
 
 type QueueItem =

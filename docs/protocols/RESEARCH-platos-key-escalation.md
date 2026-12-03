@@ -108,6 +108,36 @@ The 365-run tool-failure census and the 360-run struggle replay are on disk
    text checks found 56% of misses were recoverable in its setting; ours will
    differ) at a fraction of an escalation's cost.
 
+### Measured (2026-12-03): step 1 says no
+
+Tagging only, no model runs (scripts in
+`<spool>/manic-harness/plato-206/`):
+
+- **Harness, 454 runs.** The shipped trigger or `escalate` fires in 268
+  runs, and 122 of them were lost. Only 7 lost struggles are recall-shaped,
+  and all 7 are the editor's "text not found". The editor's refusal already
+  shows the diverging lines, which is the candidate list. The identifier
+  errors in lost runs are not recall:
+  - `initClouds` / `this.sX` / `bs` are the planted bug, as the oracle
+    reports it;
+  - `document is not defined` is browser code run in Node;
+  - `Cannot find module` names the model's own scratch files.
+- **pandorum, 336 sessions, 17,122 tool results.**
+  - About 20 calls named invented cmdlets (`Extract-Content`, `Where-Name`,
+    `Get-CimProcess`…).
+  - About 10 named a tool as a shell command (`check_file`,
+    `lsp__restart_server`).
+  - Most "not recognized" errors are 57 fragments of a script that reached
+    the wrong shell (`-e`, `.Length`, `-replace`): a shell-dialect problem.
+
+Even if a reframe turn rescued every one of them, it would fire on a few
+percent of struggles. That is below the "meaningful share" step 3 asks for,
+so steps 2 and 3 are not run and the reframe tier is not built. The one
+cheap thing the data does suggest is narrower: when PowerShell says a cmdlet
+is not recognized, the shell tool can name the nearest real one
+(`Get-Command` on the verb or noun). That is the ranking check, with no
+extra turn.
+
 Do not loosen the struggle trigger for this ([[dont-loosen-the-struggle-trigger]]).
 The reframe tier sits after it fires, not in place of it.
 

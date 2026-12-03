@@ -2849,3 +2849,51 @@ describe("auto-approve on an approval card", () => {
 		expect(describeAutoDelay(900)).toBe("15 min");
 	});
 });
+
+describe("an approval from another hub", () => {
+	it("is answered on that hub, and stays pending when the answer does not get through", async () => {
+		const posts: unknown[] = [];
+		const edit = vi.fn(async () => ({}) as never);
+		const thread = {
+			id: "thread-p",
+			post: async (message: unknown) => {
+				posts.push(message);
+				return { edit } as never;
+			},
+		};
+		const local = { respondToolApproval: vi.fn(async () => undefined) };
+		let fail = true;
+		const peer = {
+			respondToolApproval: vi.fn(async () => {
+				if (fail) throw new Error("connection reset");
+			}),
+		};
+		const approval = {
+			approvalId: "approval-peer-0123456789abcdef",
+			sessionId: "s-peer",
+			toolCallId: "call-1",
+			toolName: "run_commands",
+			via: peer as never,
+		};
+		const pendingApprovals = new Map([["thread-p", approval]]);
+		const press = () =>
+			handleConnectorApprovalAction({
+				thread: thread as never,
+				actionId: CONNECTOR_APPROVE_ACTION,
+				value: connectorApprovalTag(approval.approvalId),
+				authorized: true,
+				client: local as never,
+				clientId: "client-1",
+				pendingApprovals: pendingApprovals as never,
+				transport: "discord",
+			});
+		await press();
+		expect(local.respondToolApproval).not.toHaveBeenCalled();
+		expect(pendingApprovals.has("thread-p")).toBe(true);
+		expect(JSON.stringify(posts.at(-1))).toContain("did not get through");
+		fail = false;
+		await press();
+		expect(peer.respondToolApproval).toHaveBeenCalledTimes(2);
+		expect(pendingApprovals.has("thread-p")).toBe(false);
+	});
+});

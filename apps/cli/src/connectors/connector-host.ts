@@ -2710,6 +2710,8 @@ async function runConnectorRuntimeTurn<
 							onQuestionRequested: async (
 								question: PendingConnectorQuestion,
 							) => {
+								// The same object: its posted card is found by it.
+								question.via = input.client;
 								input.pendingQuestions?.set(input.thread.id, question);
 								await postConnectorQuestion(
 									input.thread,
@@ -3125,16 +3127,53 @@ async function answerConnectorApproval<TState extends ConnectorThreadState>(
 	outcome: string,
 	reason?: string,
 ): Promise<void> {
+	if (
+		!(await deliverConnectorApproval(input, pending, {
+			approvalId: pending.approvalId,
+			approved,
+			reason: approved ? undefined : (reason ?? "Denied from the chat"),
+			responderClientId: input.clientId,
+		}))
+	)
+		return;
 	input.pendingApprovals.delete(input.thread.id);
 	clearAutoApproveTimer(pending.approvalId);
 	rememberAnsweredApproval(connectorApprovalTag(pending.approvalId));
-	await input.client.respondToolApproval({
-		approvalId: pending.approvalId,
-		approved,
-		reason: approved ? undefined : (reason ?? "Denied from the chat"),
-		responderClientId: input.clientId,
-	});
 	await settleConnectorPrompt(input.thread, input.transport, pending, outcome);
+}
+
+/**
+ * Sends an approval's answer to the hub it came from (another hub's for a
+ * conversation there). Until that hub has it, the approval stays pending: a
+ * press that only reached this machine's hub left the card as it was and
+ * every later press was taken as already answered.
+ */
+async function deliverConnectorApproval(
+	input: {
+		thread: Thread<ConnectorThreadState>;
+		transport?: string;
+		client: HubSessionClient;
+		clientId: string;
+	},
+	pending: PendingConnectorApproval,
+	answer: {
+		approvalId: string;
+		approved: boolean;
+		reason?: string;
+		responderClientId: string;
+	},
+): Promise<boolean> {
+	try {
+		await (pending.via ?? input.client).respondToolApproval(answer);
+		return true;
+	} catch (error) {
+		await postConnectorText(
+			input.thread,
+			input.transport ?? "",
+			`The answer to "${pending.toolName}" did not get through (${error instanceof Error ? error.message : String(error)}). It is still pending: press again or reply Y/N.`,
+		).catch(() => undefined);
+		return false;
+	}
 }
 
 /**
@@ -3147,6 +3186,7 @@ async function requestConnectorApproval<TState extends ConnectorThreadState>(
 	input: ConnectorUserTurnInput<TState>,
 	approval: PendingConnectorApproval,
 ): Promise<void> {
+	approval.via = input.client;
 	const state = await loadThreadState(
 		input.thread,
 		input.bindingsPath,
@@ -3331,15 +3371,18 @@ export async function handleConnectorApprovalAction<
 		);
 		return;
 	}
+	if (
+		!(await deliverConnectorApproval(input, pending, {
+			approvalId: pending.approvalId,
+			approved,
+			reason: approved ? undefined : "Denied from the chat",
+			responderClientId: input.clientId,
+		}))
+	)
+		return;
 	input.pendingApprovals.delete(input.thread.id);
 	clearAutoApproveTimer(pending.approvalId);
 	rememberAnsweredApproval(connectorApprovalTag(pending.approvalId));
-	await input.client.respondToolApproval({
-		approvalId: pending.approvalId,
-		approved,
-		reason: approved ? undefined : "Denied from the chat",
-		responderClientId: input.clientId,
-	});
 	await settleConnectorPrompt(
 		input.thread,
 		input.transport,
@@ -3390,15 +3433,18 @@ export async function maybeHandleConnectorApprovalReply<
 		);
 		return true;
 	}
+	if (
+		!(await deliverConnectorApproval(input, pending, {
+			approvalId: pending.approvalId,
+			approved: decision.approved,
+			reason: decision.reason,
+			responderClientId: input.clientId,
+		}))
+	)
+		return true;
 	input.pendingApprovals.delete(input.thread.id);
 	clearAutoApproveTimer(pending.approvalId);
 	rememberAnsweredApproval(connectorApprovalTag(pending.approvalId));
-	await input.client.respondToolApproval({
-		approvalId: pending.approvalId,
-		approved: decision.approved,
-		reason: decision.reason,
-		responderClientId: input.clientId,
-	});
 	await settleConnectorPrompt(
 		input.thread,
 		input.transport ?? "",
@@ -3477,7 +3523,7 @@ async function answerConnectorQuestion<
 	transport: string;
 }): Promise<void> {
 	input.pendingQuestions.delete(input.thread.id);
-	await input.client.respondCapability({
+	await (input.question.via ?? input.client).respondCapability({
 		sessionId: input.question.sessionId,
 		requestId: input.question.requestId,
 		ok: true,
