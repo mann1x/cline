@@ -86,6 +86,41 @@ export function withSqliteBusyRetry<T>(operation: () => T): T {
 	}
 }
 
+/**
+ * Named parameters as bun:sqlite binds them.
+ *
+ * `node:sqlite` binds `{ now }` to `:now`; bun:sqlite (not strict) binds only a
+ * key that carries the prefix, and leaves `:now` NULL otherwise -- silently.
+ * The cron store's claim query passed `{ now, capacity }`, so under Bun (the
+ * compiled CLI, the hub service) `scheduled_for <= NULL` matched nothing and no
+ * schedule ever ran. Each bare key is also bound under its three prefixes;
+ * prefixed keys, positional values and missing keys behave as they did.
+ * (Strict mode is not the fix: it rejects prefixed keys and missing ones.)
+ */
+export function bunNamedParams(params: unknown[]): unknown[] {
+	if (params.length !== 1) return params;
+	const only = params[0];
+	if (
+		!only ||
+		typeof only !== "object" ||
+		Array.isArray(only) ||
+		ArrayBuffer.isView(only) ||
+		Object.getPrototypeOf(only) !== Object.prototype
+	) {
+		return params;
+	}
+	const bound: Record<string, unknown> = {
+		...(only as Record<string, unknown>),
+	};
+	for (const [key, value] of Object.entries(only)) {
+		if (/^[:@$]/.test(key)) continue;
+		for (const prefix of [":", "@", "$"]) {
+			if (!(`${prefix}${key}` in bound)) bound[`${prefix}${key}`] = value;
+		}
+	}
+	return [bound];
+}
+
 function wrapBunDb(db: {
 	query: (sql: string) => SqliteStatement;
 	exec: (sql: string) => void;
@@ -95,9 +130,12 @@ function wrapBunDb(db: {
 		prepare: (sql) => {
 			const stmt = db.query(sql);
 			return {
-				run: (...params) => withSqliteBusyRetry(() => stmt.run(...params)),
-				get: (...params) => withSqliteBusyRetry(() => stmt.get(...params)),
-				all: (...params) => withSqliteBusyRetry(() => stmt.all(...params)),
+				run: (...params) =>
+					withSqliteBusyRetry(() => stmt.run(...bunNamedParams(params))),
+				get: (...params) =>
+					withSqliteBusyRetry(() => stmt.get(...bunNamedParams(params))),
+				all: (...params) =>
+					withSqliteBusyRetry(() => stmt.all(...bunNamedParams(params))),
 			};
 		},
 		exec: (sql) => withSqliteBusyRetry(() => db.exec(sql)),
