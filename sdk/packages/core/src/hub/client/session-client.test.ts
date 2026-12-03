@@ -241,6 +241,46 @@ describe("HubSessionClient", () => {
 		client.close();
 	});
 
+	it("hands an event that arrives twice to the listener once", async () => {
+		// A short per-session subscription asks the hub to re-send the waiting
+		// approvals; the global one sees them too (e2e, 2026-12-03: two cards).
+		vi.stubGlobal("WebSocket", MockWebSocket);
+		const client = new HubSessionClient({
+			address: "ws://127.0.0.1:25463/hub",
+			clientId: "client-1",
+		});
+		await client.connect();
+		const socket = MockWebSocket.instances[0];
+		if (!socket) {
+			throw new Error("expected websocket");
+		}
+		const received: string[] = [];
+		const unsubscribe = client.streamEvents(
+			{ sessionIds: ["session-1"] },
+			{ onEvent: (event) => received.push(event.eventType) },
+		);
+		const frame = {
+			kind: "event",
+			envelope: {
+				version: "v1",
+				eventId: "evt-approval",
+				event: "approval.requested",
+				timestamp: Date.now(),
+				sessionId: "session-1",
+				payload: {
+					approvalId: "a1",
+					toolCallId: "t1",
+					toolName: "run_commands",
+				},
+			},
+		};
+		socket.emitFrame(frame);
+		socket.emitFrame(frame);
+		expect(received).toHaveLength(1);
+		unsubscribe();
+		client.close();
+	});
+
 	it("maps tool.updated events into runtime tool-call updates", async () => {
 		vi.stubGlobal("WebSocket", MockWebSocket);
 		const client = new HubSessionClient({

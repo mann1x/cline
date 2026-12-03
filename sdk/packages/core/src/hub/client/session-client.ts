@@ -768,7 +768,23 @@ export class HubSessionClient {
 		const allowed = new Set(
 			(input.sessionIds ?? []).map((id) => id.trim()).filter(Boolean),
 		);
+		// The same event can arrive twice: once per subscription that covers
+		// it (a short per-session one asking for pending approvals, beside the
+		// global one) and again when the hub re-issues a pending approval.
+		const seen = new Set<string>();
+		const order: string[] = [];
 		const unsubscribe = this.client.subscribe((event: HubEventEnvelope) => {
+			const eventId = event.eventId;
+			if (eventId) {
+				if (seen.has(eventId)) {
+					return;
+				}
+				seen.add(eventId);
+				order.push(eventId);
+				if (order.length > 2000) {
+					seen.delete(order.shift() as string);
+				}
+			}
 			const mapped = mapHubEvent(event);
 			if (!mapped) {
 				return;
