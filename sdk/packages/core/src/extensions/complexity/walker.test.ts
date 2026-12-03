@@ -14,6 +14,7 @@ import {
 	describeComplexity,
 	fileParses,
 	isHighComplexity,
+	measurable,
 	scoreComplexity,
 } from "./walker";
 
@@ -340,5 +341,36 @@ describe("whether a file still parses", () => {
 	// the mistake the whole module is written against.
 	it("says nothing about a language it has no grammar for", async () => {
 		expect(await fileParses("notes.txt", "!!! not code !!!")).toBeUndefined();
+	});
+});
+
+describe("generated and minified code (rea A/B, 2026-12-03)", () => {
+	it("says nothing about a file too large or with lines too long to be read as code", async () => {
+		const big = `${"function f(a){ if (a) { return 1; } return 0; }\n".repeat(12_000)}`;
+		expect(big.length).toBeGreaterThan(512 * 1024);
+		expect(measurable(big)).toBe(false);
+		await expect(scoreComplexity("big.js", big)).resolves.toBeUndefined();
+		const minified = `var x=${"1+".repeat(2_500)}1;\n`;
+		expect(measurable(minified)).toBe(false);
+		await expect(scoreComplexity("min.js", minified)).resolves.toBeUndefined();
+		expect(measurable("function f(){}\n")).toBe(true);
+	});
+
+	it("asks once per line, however many functions start on it", async () => {
+		// 300 functions on one line used to be 300 walks of the whole tree,
+		// each scoring the same outermost function.
+		const line = Array.from(
+			{ length: 300 },
+			(_, i) => `function f${i}(a){return a?${i}:0}`,
+		).join(";");
+		expect(line.length).toBeLessThan(12_000);
+		const nested = `function outer(a){ if (a) { if (a > 1) { return 2; } } return 0; }\n`;
+		const started = Date.now();
+		const score = await scoreComplexity(
+			"many.js",
+			`${nested}${line.slice(0, 3_900).replace(/;[^;]*$/, ";")}\n`,
+		);
+		expect(Date.now() - started).toBeLessThan(5_000);
+		expect(score?.name).toBe("outer");
 	});
 });

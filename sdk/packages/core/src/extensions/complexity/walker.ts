@@ -484,6 +484,34 @@ export function scoreTree(
 }
 
 /**
+ * The most source a score is taken from, and the longest line.
+ *
+ * Above either, the answer is silence. A file this size, or one whose lines
+ * run to thousands of characters, is generated or minified: nobody reads it
+ * as code, a number about it helps no one, and the walk that produces the
+ * number runs where a tool result waits for it.
+ */
+const MAX_SCORED_CHARS = 512 * 1024;
+const MAX_SCORED_LINE = 4_000;
+
+/** Whether a source is one a score is taken from (see `MAX_SCORED_CHARS`). */
+export function measurable(source: string): boolean {
+	if (source.length > MAX_SCORED_CHARS) {
+		return false;
+	}
+	let start = 0;
+	while (start < source.length) {
+		const end = source.indexOf("\n", start);
+		const stop = end < 0 ? source.length : end;
+		if (stop - start > MAX_SCORED_LINE) {
+			return false;
+		}
+		start = stop + 1;
+	}
+	return true;
+}
+
+/**
  * How much of a tree may be in error before its score is worthless.
  *
  * Not `hasError` on its own, which was the first thing tried and was far too
@@ -702,9 +730,21 @@ function worstFunctionIn(
 	};
 	walk(tree.rootNode);
 
+	// Each start row is asked about once. The answer for a row is the same
+	// whichever function on it asked, and asking cost a walk of the whole tree
+	// from the root: per function, that was quadratic, and on a minified file,
+	// where every function starts on line 1, it scored the same function
+	// thousands of times. A 1.1 MB Electron bundle took 28 minutes, inside a
+	// check_file a grep had set off (rea A/B, 2026-12-03).
 	let worst: ComplexityScore | undefined;
+	const rows = new Set<number>();
 	for (const fn of functions) {
-		const scored = scoreTree(tree, { line: fn.startPosition.row + 1 });
+		const row = fn.startPosition.row;
+		if (rows.has(row)) {
+			continue;
+		}
+		rows.add(row);
+		const scored = scoreTree(tree, { line: row + 1 });
 		if (scored && (!worst || scored.score > worst.score)) {
 			worst = scored;
 		}
@@ -734,6 +774,9 @@ export async function scoreComplexity(
 	source: string,
 	options: { line?: number; grammarDir?: string } = {},
 ): Promise<ComplexityScore | undefined> {
+	if (!measurable(source)) {
+		return undefined;
+	}
 	const grammar = grammarFor(filePath);
 	if (!grammar) {
 		return undefined;
