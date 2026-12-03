@@ -416,6 +416,8 @@ export interface ReachablePeer {
 	/** A fresh signed `Authorization` for each connection. */
 	headers: () => Record<string, string>;
 	tls: { ca: string; servername: string };
+	/** Its OS, when it publishes one (`process.platform`). */
+	platform?: string;
 }
 
 /**
@@ -457,6 +459,7 @@ export function listReachablePeers(dir = resolveHubMeshDir()): ReachablePeer[] {
 					Authorization: meshAuthorization(identity, peer.id),
 				}),
 				tls: pinnedTls(peer.certPem),
+				...(peer.platform ? { platform: peer.platform } : {}),
 			},
 		];
 	});

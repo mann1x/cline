@@ -113,6 +113,8 @@ export interface RosterMember {
 	/** The record's version (ms): the newer one wins. */
 	updatedAt: number;
 	removed?: boolean;
+	/** `process.platform` of the member: a folder from another OS is never its own. */
+	platform?: string;
 }
 
 export function toRosterMember(peer: HubPeer): RosterMember | undefined {
@@ -130,6 +132,7 @@ export function toRosterMember(peer: HubPeer): RosterMember | undefined {
 		port: peer.port ?? 38117,
 		updatedAt: peer.updatedAt ?? (Date.parse(peer.addedAt) || 0),
 		...(peer.removed ? { removed: true } : {}),
+		...(peer.platform ? { platform: peer.platform } : {}),
 	};
 }
 
@@ -181,6 +184,10 @@ export function mergeRoster(
 			port: typeof raw.port === "number" ? raw.port : 38117,
 			updatedAt: raw.updatedAt,
 			removed: raw.removed === true ? true : undefined,
+			platform:
+				typeof raw.platform === "string" && raw.platform.length <= 16
+					? raw.platform
+					: undefined,
 		});
 		changed = true;
 	}
@@ -195,6 +202,7 @@ export function selfRosterMember(
 	addresses: string[],
 	port: number,
 	now = Date.now(),
+	platform: string = process.platform,
 ): RosterMember {
 	const file = join(dir, "self.json");
 	let kept: Partial<RosterMember> = {};
@@ -212,6 +220,7 @@ export function selfRosterMember(
 		kept.port === port &&
 		kept.certPem === identity.certPem &&
 		sameList(kept.addresses, addresses) &&
+		kept.platform === platform &&
 		typeof kept.updatedAt === "number";
 	const record: RosterMember = {
 		id: identity.fingerprint,
@@ -220,6 +229,7 @@ export function selfRosterMember(
 		addresses,
 		port,
 		updatedAt: unchanged ? (kept.updatedAt as number) : now,
+		platform,
 	};
 	if (!unchanged) {
 		const temp = `${file}.tmp`;

@@ -1,7 +1,12 @@
 import type { HubSessionClient } from "@cline/core";
 import type { ChatStartSessionRequest } from "@cline/shared";
 import { describe, expect, it } from "vitest";
-import { isMixedPath, peerStartRequest, peerTargets } from "./peer-hubs";
+import {
+	fitsPlatform,
+	isMixedPath,
+	peerStartRequest,
+	peerTargets,
+} from "./peer-hubs";
 
 const chat: ChatStartSessionRequest = {
 	provider: "openrouter",
@@ -123,6 +128,23 @@ describe("the hubs /new offers", () => {
 		expect(isMixedPath("/srv/cli/c:\\Users\\me")).toBe(true);
 		expect(isMixedPath("c:\\Users\\me")).toBe(false);
 		expect(isMixedPath("/srv/work")).toBe(false);
+	});
+
+	it("skips a folder that cannot exist on that hub's OS", () => {
+		const linuxHub = { id: "a", name: "hub-a", platform: "linux" };
+		const winRow = {
+			...row("win", "a", 9),
+			hubPeer: linuxHub,
+			cwd: "c:\\Users\\me\\test",
+		};
+		const okRow = { ...row("ok", "a", 1), hubPeer: linuxHub };
+		expect(peerTargets([winRow, okRow], {})[0]?.template).toBe("ok");
+		expect(fitsPlatform("c:\\Users\\me", "win32")).toBe(true);
+		expect(fitsPlatform("\\\\server\\share", "win32")).toBe(true);
+		expect(fitsPlatform("/srv/work", "win32")).toBe(false);
+		expect(fitsPlatform("/srv/work", "linux")).toBe(true);
+		expect(fitsPlatform("c:\\Users\\me", "darwin")).toBe(false);
+		expect(fitsPlatform("c:\\Users\\me", undefined)).toBe(true);
 	});
 
 	it("copies the chat's own conversation for the hub it is on", () => {

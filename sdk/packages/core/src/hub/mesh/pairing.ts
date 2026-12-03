@@ -142,6 +142,8 @@ export interface HubPeer {
 	removed?: boolean;
 	/** When a roster swap with it last went through (local). */
 	lastSeenAt?: number;
+	/** The member's OS (`process.platform`), as it publishes it: which folders exist there. */
+	platform?: string;
 }
 
 /** The members in the mesh: tombstones left out. */

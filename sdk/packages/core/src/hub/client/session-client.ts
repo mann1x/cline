@@ -786,6 +786,23 @@ export class HubSessionClient {
 		return unsubscribe;
 	}
 
+	/**
+	 * Asks the hub to send again the approvals still waiting in a session: the
+	 * hub re-issues them to a client that subscribes to that session. A
+	 * listener this client already has (a turn's `streamEvents`) receives them;
+	 * after a restart nothing else would, as the hub sent them once, on
+	 * connect, before anyone listened.
+	 */
+	async replayPendingApprovals(
+		sessionId: string,
+		settleMs = 1500,
+	): Promise<void> {
+		await this.client.connect();
+		const unsubscribe = this.client.subscribe(() => {}, { sessionId });
+		await new Promise((resolve) => setTimeout(resolve, settleMs));
+		unsubscribe();
+	}
+
 	streamTeamProgress(
 		_input: { clientId?: string },
 		handlers: HubTeamProgressHandlers,

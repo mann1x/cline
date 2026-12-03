@@ -22,7 +22,7 @@ export interface ListedSession {
 	/** The hub client id of that window. */
 	hostClientId?: string;
 	/** On another hub (paired): which one. */
-	hubPeer?: { id: string; name: string };
+	hubPeer?: { id: string; name: string; platform?: string };
 }
 
 /** How many `/sessions` shows, newest first. */

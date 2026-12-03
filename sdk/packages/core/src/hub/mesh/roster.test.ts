@@ -144,3 +144,21 @@ describe("merging rosters", () => {
 		expect(removed.members[0]?.removed).toBe(true);
 	});
 });
+
+describe("a member's platform", () => {
+	it("travels in the roster and survives a merge; nonsense is dropped", () => {
+		const kept = [member(caller, { updatedAt: 10 })];
+		const linux = {
+			...toRosterMember(kept[0]!)!,
+			platform: "linux",
+			updatedAt: 20,
+		};
+		const merged = mergeRoster(kept, [linux], callee.fingerprint).members[0]!;
+		expect(merged.platform).toBe("linux");
+		expect(toRosterMember(merged)?.platform).toBe("linux");
+		const junk = { ...linux, platform: "x".repeat(40), updatedAt: 30 };
+		expect(
+			mergeRoster([merged], [junk], callee.fingerprint).members[0]?.platform,
+		).toBeUndefined();
+	});
+});

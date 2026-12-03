@@ -64,6 +64,7 @@ import {
 	toolsOf,
 } from "./new-card";
 import {
+	fitsPlatform,
 	listPeerSessions,
 	newCardPeers,
 	peerHubClient,
@@ -1361,6 +1362,15 @@ export async function handleConnectorUserTurn<
 							input.errorLabel,
 						);
 						return false;
+					}
+					const recorded = row.cwd?.trim() || row.workspaceRoot?.trim() || "";
+					if (!fitsPlatform(recorded, peer?.peer.platform)) {
+						await postConnectorText(
+							input.thread,
+							input.transport,
+							`The conversation before on ${hubName} has a folder from another machine (${recorded}), so its setup is not copied. /new opens the card to pick one.`,
+						);
+						return true;
 					}
 					const folderLike =
 						!!args &&
@@ -3262,6 +3272,8 @@ async function waitWhileRunning(
 	client: HubSessionClient,
 	sessionId: string,
 ): Promise<{ result: { text: string; finishReason?: string } }> {
+	// The turn's listener is attached by now: what waits comes to it.
+	await client.replayPendingApprovals(sessionId).catch(() => undefined);
 	for (;;) {
 		const row = await client.getSession(sessionId).catch(() => undefined);
 		if (!row || !RESUMABLE_RUNNING.has(String(row.status))) {

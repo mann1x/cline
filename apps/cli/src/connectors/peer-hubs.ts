@@ -133,7 +133,11 @@ export async function listPeerSessions(clientId: string): Promise<PeerListing> {
 			return listed.map(
 				(row): ListedSession => ({
 					...row,
-					hubPeer: { id: peer.id, name: peer.name },
+					hubPeer: {
+						id: peer.id,
+						name: peer.name,
+						...(peer.platform ? { platform: peer.platform } : {}),
+					},
 					host: row.host ? `${peer.name} · ${row.host}` : `on ${peer.name}`,
 				}),
 			);
@@ -221,7 +225,13 @@ export function peerTargets(
 		if (!hub) continue;
 		const model = text(row.metadata?.model);
 		const cwd = text(row.cwd) ?? text(row.workspaceRoot);
-		if (!text(row.metadata?.provider) || !model || !cwd || isMixedPath(cwd))
+		if (
+			!text(row.metadata?.provider) ||
+			!model ||
+			!cwd ||
+			isMixedPath(cwd) ||
+			!fitsPlatform(cwd, hub.platform)
+		)
 			continue;
 		const bound = hub.id === current.hubPeer && row.sessionId === boundRef;
 		if (byHub.has(hub.id) && !bound) continue;
@@ -239,4 +249,19 @@ export function peerTargets(
 /** A POSIX path with a Windows drive inside it (`/srv/…/c:\\Users\\…`): a folder from another OS, never usable. */
 export function isMixedPath(path: string): boolean {
 	return /^\//.test(path) && /[A-Za-z]:\\/.test(path);
+}
+
+/**
+ * Whether a folder can be one of that hub's: a drive or UNC path on Windows,
+ * a `/` path elsewhere. Conversations made before the folder fix kept this
+ * machine's `c:\\Users\\…` on a Linux hub, and copying one as the setup
+ * of a new conversation passed the folder on again. Unknown platform: allowed.
+ */
+export function fitsPlatform(
+	path: string,
+	platform: string | undefined,
+): boolean {
+	if (!platform) return true;
+	const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(path);
+	return platform === "win32" ? windows : path.startsWith("/") && !windows;
 }
