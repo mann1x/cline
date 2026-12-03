@@ -1,7 +1,7 @@
 import type { HubSessionClient } from "@cline/core";
 import type { ChatStartSessionRequest } from "@cline/shared";
 import { describe, expect, it } from "vitest";
-import { peerStartRequest, peerTargets } from "./peer-hubs";
+import { isMixedPath, peerStartRequest, peerTargets } from "./peer-hubs";
 
 const chat: ChatStartSessionRequest = {
 	provider: "openrouter",
@@ -110,6 +110,19 @@ describe("the hubs /new offers", () => {
 			["a", "new", "/w/new"],
 			["b", "b1", "/w/b1"],
 		]);
+	});
+
+	it("skips a conversation whose folder mixes a POSIX path with a Windows drive", () => {
+		const broken = {
+			...row("broken", "a", 9),
+			cwd: "/srv/cli/c:\\Users\\me\\test",
+		};
+		expect(peerTargets([broken, row("ok", "a", 1)], {})[0]?.template).toBe(
+			"ok",
+		);
+		expect(isMixedPath("/srv/cli/c:\\Users\\me")).toBe(true);
+		expect(isMixedPath("c:\\Users\\me")).toBe(false);
+		expect(isMixedPath("/srv/work")).toBe(false);
 	});
 
 	it("copies the chat's own conversation for the hub it is on", () => {

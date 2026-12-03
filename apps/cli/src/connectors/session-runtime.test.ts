@@ -326,6 +326,32 @@ describe("buildThreadStartRequest", () => {
 		).toBe(false);
 	});
 
+	it("keeps another hub's folder and prompt, not this machine's", () => {
+		const peerBase = {
+			...base,
+			cwd: "/srv/work",
+			workspaceRoot: "/srv/work",
+			systemPrompt: "theirs",
+		};
+		const local = {
+			cwd: "c:\\Users\\me\\test",
+			workspaceRoot: "c:\\Users\\me\\test",
+		};
+		const onPeer = buildThreadStartRequest(peerBase, {
+			...local,
+			hubPeer: "a5e5",
+		});
+		expect(onPeer).toMatchObject({
+			cwd: "/srv/work",
+			workspaceRoot: "/srv/work",
+			systemPrompt: "theirs",
+		});
+		// On this machine the chat's folder still wins.
+		expect(buildThreadStartRequest(peerBase, local).cwd).toBe(
+			"c:\\Users\\me\\test",
+		);
+	});
+
 	it("follows the chat's agents and MCP choices from the /new card", () => {
 		const request = buildThreadStartRequest(base, {
 			enableSpawn: false,

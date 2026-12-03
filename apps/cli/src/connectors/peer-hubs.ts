@@ -221,7 +221,8 @@ export function peerTargets(
 		if (!hub) continue;
 		const model = text(row.metadata?.model);
 		const cwd = text(row.cwd) ?? text(row.workspaceRoot);
-		if (!text(row.metadata?.provider) || !model || !cwd) continue;
+		if (!text(row.metadata?.provider) || !model || !cwd || isMixedPath(cwd))
+			continue;
 		const bound = hub.id === current.hubPeer && row.sessionId === boundRef;
 		if (byHub.has(hub.id) && !bound) continue;
 		byHub.set(hub.id, {
@@ -233,4 +234,9 @@ export function peerTargets(
 		});
 	}
 	return [...byHub.values()];
+}
+
+/** A POSIX path with a Windows drive inside it (`/srv/…/c:\\Users\\…`): a folder from another OS, never usable. */
+export function isMixedPath(path: string): boolean {
+	return /^\//.test(path) && /[A-Za-z]:\\/.test(path);
 }

@@ -331,9 +331,16 @@ export function buildThreadStartRequest<TState extends ConnectorThreadState>(
 			? { disabledMcpServers: state.disabledMcpServers }
 			: {}),
 		autoApproveTools: readOnly ? false : autoApproveTools,
-		cwd: state.cwd || base.cwd,
-		workspaceRoot: state.workspaceRoot || base.workspaceRoot,
-		systemPrompt: threadOwnSystemPrompt(base, state) || base.systemPrompt,
+		// On another hub the folder and prompt are that hub's (the base): the
+		// chat's are this machine's, and a Windows folder sent to a Linux hub
+		// became `<its cwd>/c:\Users\…` there (solidpc-test2, 2026-12-03).
+		...(state.hubPeer
+			? {}
+			: {
+					cwd: state.cwd || base.cwd,
+					workspaceRoot: state.workspaceRoot || base.workspaceRoot,
+					systemPrompt: threadOwnSystemPrompt(base, state) || base.systemPrompt,
+				}),
 	};
 }
 
