@@ -160,6 +160,8 @@ export interface LibrarySearchOptions {
 	embedding?: RetrievalEndpoint;
 	reranker?: RetrievalEndpoint;
 	signal?: AbortSignal;
+	/** See \`RetrieveOptions.prefer\`. */
+	prefer?: (collectionId: number) => number;
 }
 
 export class Library {
@@ -175,6 +177,11 @@ export class Library {
 	private readonly embedding = new Set<string>();
 	/** Models whose probe was checked by this process. */
 	private readonly probed = new Set<string>();
+	/**
+	 * Names a search has asked about: whether they are another name for a
+	 * model the Library already has vectors from. Once a process, per name.
+	 */
+	private readonly named = new Map<string, Promise<void>>();
 	/**
 	 * The last write to the vectors. Writes take turns: two runs creating or
 	 * compacting a table at once, LanceDB refuses the second. The requests
@@ -662,6 +669,46 @@ export class Library {
 	}
 
 	/**
+	 * Whether a name a search is about to use is the model of vectors kept
+	 * under another name. Index runs ask this with their probe; a search did
+	 * not, so a model renamed in the settings or by the server searched by
+	 * keyword until the next index run (pandorum, 2026-12-01: "Nothing in
+	 * these collections is embedded with qwen3-embedding:0.6b yet" on every
+	 * message of a nine-hour session, with every book embedded under
+	 * qwen3-embedding-0.6b). Asked once a process per name, and only for a
+	 * name with no vectors of its own; a failure leaves the search as it was.
+	 */
+	private recognizeName(
+		embedding: RetrievalEndpoint,
+		settings: LibrarySettings,
+		signal?: AbortSignal,
+	): Promise<void> {
+		const named = embedding.model;
+		const asked = this.named.get(named);
+		if (asked) return asked;
+		const ask = (async () => {
+			if (this.store.modelKey(named) !== named) return;
+			if (this.store.embeddingSets().some((set) => set.model === named)) {
+				return;
+			}
+			if (this.store.probedModels().length === 0) return;
+			try {
+				const probed = await embedTexts(embedding, [MODEL_PROBE_TEXT], {
+					prefix: settings.embeddingDocumentPrefix || undefined,
+					signal,
+					fetch: this.fetch,
+				});
+				await this.recognizeModel(named, Array.from(probed.vectors[0]));
+			} catch {
+				// Not reached, or not this model: the search says what it could do.
+				this.named.delete(named);
+			}
+		})();
+		this.named.set(named, ask);
+		return ask;
+	}
+
+	/**
 	 * Other names whose vectors share this model's set: the table name keeps
 	 * letters and digits only, so \`qwen3-embedding:0.6b\` and
 	 * \`qwen3-embedding-0.6b\` are one set, while which documents are done
@@ -785,6 +832,9 @@ export class Library {
 					return undefined;
 				})
 			: undefined;
+		if (options.embedding && index) {
+			await this.recognizeName(options.embedding, settings, options.signal);
+		}
 		if (options.embedding && !index && notes.length === 0) {
 			// Without this the search is keywords alone and nothing says so:
 			// "nothing by meaning" and "never searched by meaning" read the same.
@@ -819,6 +869,7 @@ export class Library {
 			topK: settings.topK,
 			topKReranker: settings.topKReranker,
 			relevanceThreshold: settings.relevanceThreshold,
+			...(options.prefer ? { prefer: options.prefer } : {}),
 			signal: options.signal,
 			fetch: this.fetch,
 		});

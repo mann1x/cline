@@ -423,6 +423,7 @@ export {
 	formatSessionSearchTitle,
 	formatUserCommandBlock,
 	formatUserInputBlock,
+	LIBRARY_PASSAGES_TAG,
 	NO_TOOL_CALL_NUDGE_MESSAGE,
 	NON_CONVERGENCE_NUDGE_PREFIX,
 	normalizeUserInput,

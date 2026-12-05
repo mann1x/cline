@@ -20,6 +20,7 @@ import {
 } from "./embedding-client";
 import type { LibraryHit, LibraryStore } from "./library-store";
 import type { VectorSearcher } from "./vector-index";
+import { preferByTier } from "./version-preference";
 
 /** The constant of reciprocal rank fusion: how flat the top of a ranking counts. */
 const RRF_K = 60;
@@ -50,6 +51,14 @@ export interface RetrieveOptions {
 	topK?: number;
 	/** Chunks kept after reranking. Default 3. */
 	topKReranker?: number;
+	/**
+	 * A ranking tier per collection, lowest first: chunks of a higher tier
+	 * are put after every chunk of a lower one, each keeping its order,
+	 * before each cut to \`topK\` and \`topKReranker\`. Used to put a
+	 * project's own version of a piece of software first (see
+	 * \`version-preference.ts\`).
+	 */
+	prefer?: (collectionId: number) => number;
 	/**
 	 * Chunks scoring below this are dropped: the reranker's score (0 to 1)
 	 * when there is one, the cosine similarity of a semantic-only search
@@ -195,6 +204,15 @@ export async function retrieve(
 			{ ids: (vectorHits ?? []).map((hit) => hit.chunkId), weight: 1 - weight },
 		]);
 	}
+	if (options.prefer) {
+		const prefer = options.prefer;
+		const collectionOf = options.store.chunkCollections(
+			ranked.map((entry) => entry.id),
+		);
+		ranked = preferByTier(ranked, (entry) =>
+			prefer(collectionOf.get(entry.id) ?? -1),
+		);
+	}
 	ranked = ranked.slice(0, topK);
 
 	const scoreOf = new Map(ranked.map((entry) => [entry.id, entry.score]));
@@ -237,8 +255,12 @@ export async function retrieve(
 						score: scores[index],
 					}))
 					.filter((hit) => hit.score >= threshold)
-					.sort((a, b) => b.score - a.score)
-					.slice(0, Math.max(1, options.topKReranker ?? 3));
+					.sort((a, b) => b.score - a.score);
+				if (options.prefer) {
+					const prefer = options.prefer;
+					hits = preferByTier(hits, (hit) => prefer(hit.collectionId));
+				}
+				hits = hits.slice(0, Math.max(1, options.topKReranker ?? 3));
 				reranked = true;
 				if (attempt > 0) {
 					notes.push(

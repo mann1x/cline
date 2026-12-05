@@ -14,6 +14,7 @@ import {
 	buildWorkspaceMetadata,
 	type ClineCoreStartInput,
 	type CoreSessionConfig,
+	createLibraryRecaller,
 	createPromptTemplateHooks,
 	type DelegatedAgentConnectionOverride,
 	getProviderAuthHandler,
@@ -93,6 +94,7 @@ import { createEscalationApprover } from "./escalation-approval"
 import { buildAgentHooks } from "./hooks-adapter"
 import { appraiseEscalationWithJev, buildJevPromptSection, isJevConfigured, readJevSettings } from "./jev-config"
 import { readTaskHistory, resolveDataDir } from "./legacy-state-reader"
+import { readLibraryToolsConfig } from "./library-config"
 import { createSessionMemoryRecaller } from "./memory-recall"
 import type { ResolvedModelSelection } from "./model-catalog/contracts"
 import { nonNegativeFiniteNumber, positiveFiniteNumber, toSdkApiFormat } from "./model-catalog/model-values"
@@ -2921,6 +2923,13 @@ export async function buildSessionConfig(input: SessionConfigInput): Promise<Cor
 		// panel on every message, so turning Memory on takes effect in a
 		// running task, and it does nothing while Memory is off.
 		recallMemory: createSessionMemoryRecaller(apiConfig),
+		// The Library's, the same way: it reads the Library panel on every
+		// message and lookup, and does nothing while the Library or its
+		// recall is off.
+		recallLibrary: createLibraryRecaller({
+			getConfig: readLibraryToolsConfig,
+			log: (message) => Logger.log(`[Library] ${message}`),
+		}),
 		...(visionApiConfiguration
 			? {
 					describeImages: createVisionImageDescriber(visionApiConfiguration, visionProviderSettings),

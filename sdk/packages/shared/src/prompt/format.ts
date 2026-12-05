@@ -725,8 +725,11 @@ export function reportsOutcome(text: string | undefined): boolean {
 export function stripModeNotices(input?: string): string {
 	if (!input?.trim()) return "";
 	return removeTagElements(
-		removeTagElements(input, "mode_notice"),
-		RECALLED_MEMORY_TAG,
+		removeTagElements(
+			removeTagElements(input, "mode_notice"),
+			RECALLED_MEMORY_TAG,
+		),
+		LIBRARY_PASSAGES_TAG,
 	).trim();
 }
 
@@ -736,6 +739,13 @@ export function stripModeNotices(input?: string): string {
  * taken out wherever the message is shown or a title is made from it.
  */
 export const RECALLED_MEMORY_TAG = "recalled_memory";
+
+/**
+ * The element the Library's automatic recall puts beside the user's words:
+ * passages from the user's books. Taken out wherever the message is shown,
+ * as \`RECALLED_MEMORY_TAG\` is.
+ */
+export const LIBRARY_PASSAGES_TAG = "library_passages";
 
 // indexOf-based rather than a regex: a lazy dot-all pattern re-scans to the
 // end of the string from every unmatched opening tag, which is polynomial on

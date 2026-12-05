@@ -1044,6 +1044,13 @@ export interface CoreSessionConfig
 	 */
 	recallMemory?: import("../services/retrieval/memory-recall").MemoryRecaller;
 	/**
+	 * The Library's automatic recall: asked with every message the user
+	 * sends, and after each web lookup the model makes, and what it returns
+	 * is put before the model. Absent: the model can still call
+	 * \`search_library\` itself. It never throws. See \`createLibraryRecaller\`.
+	 */
+	recallLibrary?: import("../services/retrieval/library-recall").LibraryRecaller;
+	/**
 	 * Run subagents and teammates on this connection instead of the session's.
 	 *
 	 * Omitted means what it always meant: they inherit the lead's. See

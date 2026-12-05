@@ -917,6 +917,22 @@ export class LibraryStore {
 		};
 	}
 
+	/** The collection of each chunk, by id. Unknown ids are left out. */
+	chunkCollections(chunkIds: readonly number[]): Map<number, number> {
+		const out = new Map<number, number>();
+		for (let start = 0; start < chunkIds.length; start += 500) {
+			const batch = chunkIds.slice(start, start + 500);
+			const rows = this.db
+				.prepare(
+					`SELECT id, collection_id FROM chunks WHERE id IN (${batch.map(() => "?").join(",")})`,
+				)
+				.all(...batch);
+			for (const row of rows)
+				out.set(Number(row.id), Number(row.collection_id));
+		}
+		return out;
+	}
+
 	/** Chunks by id, in the order asked for. Unknown ids are left out. */
 	getChunks(chunkIds: readonly number[]): LibraryHit[] {
 		if (chunkIds.length === 0) {

@@ -1582,38 +1582,39 @@ export async function runCli(): Promise<void> {
 				const parsed = Number(value);
 				return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 			};
+			const libraryGetConfig = () => ({
+				settings: { ...DEFAULT_LIBRARY_SETTINGS, enabled: true },
+				...(embeddingBaseUrl && embeddingModel
+					? {
+							embedding: {
+								baseUrl: embeddingBaseUrl,
+								model: embeddingModel,
+								...(embeddingApiKey ? { apiKey: embeddingApiKey } : {}),
+							},
+						}
+					: {}),
+				...(scrapeBaseUrl
+					? {
+							scrape: {
+								baseUrl: scrapeBaseUrl,
+								...(scrapeApiKey ? { apiKey: scrapeApiKey } : {}),
+								maxPages: limit(
+									process.env.CLINE_SCRAPE_MAX_PAGES,
+									DEFAULT_SCRAPE_SETTINGS.maxPages,
+								),
+								maxDepth: limit(
+									process.env.CLINE_SCRAPE_MAX_DEPTH,
+									DEFAULT_SCRAPE_SETTINGS.maxDepth,
+								),
+								librarianOnly: !webScrape,
+							},
+						}
+					: {}),
+			});
 			const libraryTools = createLibraryTools({
 				cwd,
 				librarian,
-				getConfig: () => ({
-					settings: { ...DEFAULT_LIBRARY_SETTINGS, enabled: true },
-					...(embeddingBaseUrl && embeddingModel
-						? {
-								embedding: {
-									baseUrl: embeddingBaseUrl,
-									model: embeddingModel,
-									...(embeddingApiKey ? { apiKey: embeddingApiKey } : {}),
-								},
-							}
-						: {}),
-					...(scrapeBaseUrl
-						? {
-								scrape: {
-									baseUrl: scrapeBaseUrl,
-									...(scrapeApiKey ? { apiKey: scrapeApiKey } : {}),
-									maxPages: limit(
-										process.env.CLINE_SCRAPE_MAX_PAGES,
-										DEFAULT_SCRAPE_SETTINGS.maxPages,
-									),
-									maxDepth: limit(
-										process.env.CLINE_SCRAPE_MAX_DEPTH,
-										DEFAULT_SCRAPE_SETTINGS.maxDepth,
-									),
-									librarianOnly: !webScrape,
-								},
-							}
-						: {}),
-				}),
+				getConfig: libraryGetConfig,
 				getDescribeImages: () => config.describeImages,
 				log: (message) => loggerAdapter.core.log(message),
 				onError: (message, error) =>
@@ -1622,6 +1623,11 @@ export async function runCli(): Promise<void> {
 					),
 			});
 			config.extraTools = [...(config.extraTools ?? []), ...libraryTools];
+			const { createLibraryRecaller } = await import("@cline/core");
+			config.recallLibrary = createLibraryRecaller({
+				getConfig: libraryGetConfig,
+				log: (message) => loggerAdapter.core.log(`[Library] ${message}`),
+			});
 		}
 
 		// Memory, off unless asked for: `--memory` or `CLINE_MEMORY=1`. The same

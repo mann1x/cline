@@ -481,8 +481,39 @@ function metadataFrom(request: Record<string, unknown>): BookMetadata {
 	if (Number.isInteger(year) && year > 0) metadata.year = year;
 	const tags = strings(request.tags);
 	if (tags.length > 0) metadata.tags = tags;
+	const versions = versionsFrom(request.versions);
+	if (versions) metadata.versions = versions;
 	return metadata;
 }
+
+/**
+ * \`versions\` as given: an object of software to version. A string such as
+ * "Godot 4.x" is read as one entry, the last word being the version.
+ */
+export function versionsFrom(
+	value: unknown,
+): Record<string, string> | undefined {
+	const out: Record<string, string> = {};
+	if (typeof value === "string") {
+		const match = value.trim().match(/^(.+?)\s+(\S+)$/);
+		if (match) out[match[1].trim()] = match[2];
+	} else if (value && typeof value === "object" && !Array.isArray(value)) {
+		for (const [name, version] of Object.entries(value)) {
+			const v = typeof version === "number" ? String(version) : version;
+			if (typeof v === "string" && name.trim() && v.trim()) {
+				out[name.trim()] = v.trim();
+			}
+		}
+	}
+	return Object.keys(out).length > 0 ? out : undefined;
+}
+
+const VERSIONS_SCHEMA = {
+	type: "object",
+	additionalProperties: { type: "string" },
+	description:
+		'The version of each piece of software the book is written for, by what its code uses rather than its title: {"Godot": "4.x"}, {"Godot": "3.x, 4.x"}.',
+} as const;
 
 /** The one book a reference names, or the reason there is not exactly one. */
 function oneBook(
@@ -782,6 +813,7 @@ function createLibraryAddTool(options: CreateLibraryToolsOptions): AgentTool {
 				language: { type: "string" },
 				isbn: { type: "string" },
 				publisher: { type: "string" },
+				versions: VERSIONS_SCHEMA,
 				tags: { type: "array", items: { type: "string" } },
 				if_exists: {
 					type: "string",
@@ -1366,7 +1398,7 @@ function createLibraryOrganizeTool(
 		description: `Reorganise the Library: sections, shelves and the books on them. One action a call.
 - create_section (section, description) · update_section (section, name?, description?) · delete_section (section)
 - create_shelf (section, shelf, description) · update_shelf (shelf, name?, description?, to_section?) · delete_shelf (shelf)
-- move_book (book, shelf, section?) · update_book (book, title?, description?, authors?, edition?, year?, language?, isbn?, publisher?, tags?) · delete_book (book) · restore_book (book, shelf?)
+- move_book (book, shelf, section?) · update_book (book, title?, description?, authors?, edition?, year?, language?, isbn?, publisher?, tags?, versions?) · delete_book (book) · restore_book (book, shelf?)
 - merge_books (book, into): every source of \`book\` moves into \`into\`
 - remove_source (source) · restore_source (source): by the source number list_library gives for a book
 - describe_pictures (book, limit?): has the vision model describe the pictures of a book that have no description yet, and puts the descriptions into the book's text so they are found by search. The book is not read again: its pictures are already kept. Call it again to go on where it stopped
@@ -1425,6 +1457,7 @@ Nothing here is final: a deleted book, the books of a deleted shelf or section, 
 				language: { type: "string" },
 				isbn: { type: "string" },
 				publisher: { type: "string" },
+				versions: VERSIONS_SCHEMA,
 				tags: { type: "array", items: { type: "string" } },
 			},
 			required: ["action"],
@@ -1901,6 +1934,7 @@ If a book already has the same links or title, create adds nothing and says so.`
 					description: "Pages to read at most, within the user's own limit.",
 				},
 				tags: { type: "array", items: { type: "string" } },
+				versions: VERSIONS_SCHEMA,
 				if_exists: {
 					type: "string",
 					enum: ["stop", "add_anyway"],
@@ -2042,12 +2076,14 @@ If a book already has the same links or title, create adds nothing and says so.`
 						const place = placeFor(catalogue, request);
 						if (typeof place === "string") return place;
 						const tags = strings(request.tags);
+						const versions = versionsFrom(request.versions);
 						book = catalogue.createBook({
 							shelfId: place.shelfId,
 							title,
 							description: text(request.description),
 							metadata: {
 								...(tags.length ? { tags } : {}),
+								...(versions ? { versions } : {}),
 								web: {
 									...(text(request.query)
 										? { query: text(request.query) }

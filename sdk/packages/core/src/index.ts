@@ -2014,6 +2014,15 @@ export {
 	resolveLibraryDirectory,
 	sharedLibrary,
 } from "./services/retrieval/library";
+export {
+	type CreateLibraryRecallerOptions,
+	createLibraryRecaller,
+	LIBRARY_LOOKUP_TOOLS,
+	type LibraryRecaller,
+	type LibraryRecallInput,
+	type LibraryRecallResult,
+	libraryPassageIds,
+} from "./services/retrieval/library-recall";
 export type {
 	LibraryCollection,
 	LibraryDocument,
@@ -2053,6 +2062,12 @@ export type {
 	RetrieveResult,
 } from "./services/retrieval/retrieve";
 export { isTarGz } from "./services/retrieval/tar-extract";
+export {
+	majorVersions,
+	type VersionTarget,
+	versionFit,
+	workspaceVersionTargets,
+} from "./services/retrieval/version-preference";
 export {
 	SDD_DATABASE,
 	SDD_DIRECTORY,

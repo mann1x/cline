@@ -134,6 +134,12 @@ export interface BookWebOrigin {
 
 export interface BookMetadata {
 	authors?: string[];
+	/**
+	 * What the book is written for, by software: \`{ "Godot": "4.x" }\`,
+	 * \`{ "Godot": "3.x, 4.x" }\`. Search ranks a project's own major version
+	 * first (see \`version-preference.ts\`).
+	 */
+	versions?: Record<string, string>;
 	edition?: string;
 	year?: number;
 	language?: string;

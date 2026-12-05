@@ -360,6 +360,7 @@ export {
 	formatSessionSearchTitle,
 	formatUserCommandBlock,
 	formatUserInputBlock,
+	LIBRARY_PASSAGES_TAG,
 	normalizeUserInput,
 	parseUserCommandEnvelope,
 	RECALLED_MEMORY_TAG,

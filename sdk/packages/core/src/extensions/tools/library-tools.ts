@@ -25,6 +25,14 @@ import type { RetrievalEndpoint } from "../../services/retrieval/embedding-clien
 import type { ScrapeEndpoint } from "../../services/retrieval/firecrawl";
 import { type Library, sharedLibrary } from "../../services/retrieval/library";
 import type { RetrieveResult } from "../../services/retrieval/retrieve";
+import {
+	mergeVersionTargets,
+	questionVersionTargets,
+	type VersionTarget,
+	versionNote,
+	versionTiers,
+	workspaceVersionTargets,
+} from "../../services/retrieval/version-preference";
 import { isBundledSkillEnabled } from "../config/bundled-skills";
 import type { DocumentReaderSettings } from "./executors/document/ocr";
 import type { DescribeImages } from "./executors/document/recognition";
@@ -167,13 +175,17 @@ export function describeBookLine(book: LibraryBook): string {
 	const edition = [book.metadata.edition, book.metadata.year]
 		.filter(Boolean)
 		.join(", ");
-	return `#${book.id} "${book.title}"${by}${edition ? ` (${edition})` : ""}: ${plural(book.sources, "source")}, ${plural(book.passages, "passage")}`;
+	const versions = Object.entries(book.metadata.versions ?? {})
+		.map(([name, version]) => `${name} ${version}`)
+		.join("; ");
+	return `#${book.id} "${book.title}"${by}${edition ? ` (${edition})` : ""}${versions ? ` [for ${versions}]` : ""}: ${plural(book.sources, "source")}, ${plural(book.passages, "passage")}`;
 }
 
 export function describeSearch(
 	query: string,
 	result: RetrieveResult,
 	collectionName: (id: number) => string,
+	noteFor?: (collectionId: number) => string | undefined,
 ): string {
 	const how = [
 		result.mode === "keyword"
@@ -200,11 +212,47 @@ export function describeSearch(
 		const where = hit.headings.join(" > ");
 		lines.push(
 			"",
-			`[${index + 1}] ${collectionName(hit.collectionId)} — ${hit.source}${where ? ` — ${where}` : ""}${hit.rerankScore !== undefined ? ` (relevance ${hit.rerankScore.toFixed(2)})` : ""}`,
+			`[${index + 1}] ${collectionName(hit.collectionId)} — ${hit.source}${where ? ` — ${where}` : ""}${hit.rerankScore !== undefined ? ` (relevance ${hit.rerankScore.toFixed(2)})` : ""}${(() => {
+				const note = noteFor?.(hit.collectionId);
+				return note ? ` (${note})` : "";
+			})()}`,
 			hit.text.trim(),
 		);
 	});
 	return lines.join("\n");
+}
+
+/**
+ * The version preference of a search: the versions the question names, then
+ * the workspace's, held against what each book says it is written for.
+ */
+export function libraryVersionPreference(
+	catalogue: Catalogue,
+	question: string,
+	cwd: string | undefined,
+): {
+	targets: VersionTarget[];
+	prefer?: (collectionId: number) => number;
+	noteFor: (collectionId: number) => string | undefined;
+} {
+	const books = catalogue.books();
+	const software = new Set<string>();
+	for (const book of books) {
+		for (const name of Object.keys(book.metadata.versions ?? {}))
+			software.add(name);
+	}
+	if (software.size === 0) return { targets: [], noteFor: () => undefined };
+	const targets = mergeVersionTargets(
+		questionVersionTargets(question, software),
+		workspaceVersionTargets(cwd),
+	);
+	const byCollection = new Map(books.map((book) => [book.collectionId, book]));
+	return {
+		targets,
+		prefer: versionTiers(books, targets),
+		noteFor: (collectionId) =>
+			versionNote(byCollection.get(collectionId)?.metadata.versions, targets),
+	};
 }
 
 function createSearchLibraryTool(
@@ -288,10 +336,12 @@ function createSearchLibraryTool(
 							topKReranker: Math.min(50, Math.round(limit)),
 						}
 					: config.settings;
+			const versions = libraryVersionPreference(catalogue, query, options.cwd);
 			try {
 				const result = await library.search(query, {
 					settings,
 					collectionIds,
+					...(versions.prefer ? { prefer: versions.prefer } : {}),
 					embedding: config.embedding,
 					reranker: config.reranker,
 					...(context?.signal ? { signal: context.signal } : {}),
@@ -305,6 +355,7 @@ function createSearchLibraryTool(
 					query,
 					{ ...result, hits },
 					(id) => names.get(id) ?? String(id),
+					versions.noteFor,
 				);
 			} catch (error) {
 				options.onError?.("[library] search failed", error);

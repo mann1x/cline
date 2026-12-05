@@ -22,6 +22,17 @@ export {
 	updateEvidence,
 } from "../../../../sdk/packages/core/src/extensions/browser/browser-launch"
 export { startBrowserProcess, wasAdopted } from "../../../../sdk/packages/core/src/extensions/browser/browser-process"
+export {
+	installOcrLanguages,
+	parseOcrLanguages,
+} from "../../../../sdk/packages/core/src/extensions/tools/executors/document/ocr"
+export { createModelRequestWriter } from "../../../../sdk/packages/core/src/services/llms/model-request-files"
+export {
+	resolveSessionOutputCap,
+	resolveSessionThinkBudgetMessage,
+	resolveSessionThinkingAllowance,
+	sessionThinkingEngine,
+} from "../../../../sdk/packages/core/src/services/llms/session-budget"
 export { boardToPipeline, pipelineToTemplate } from "../../../../sdk/packages/taskboard/src/pipelines/convert"
 export { EXPRESSION_FUNCTIONS } from "../../../../sdk/packages/taskboard/src/pipelines/expr"
 export {
@@ -41,10 +52,6 @@ export {
 	rejectPipeline,
 	savePipeline,
 } from "../../../../sdk/packages/taskboard/src/pipelines/workspace"
-export {
-	installOcrLanguages,
-	parseOcrLanguages,
-} from "../../../../sdk/packages/core/src/extensions/tools/executors/document/ocr"
 export { isTaskEvent } from "../../../../sdk/packages/taskboard/src/task-graph/model"
 export { exportTaskEvents, exportTaskLog } from "../../../../sdk/packages/taskboard/src/task-graph/saved-board"
 export { TaskGraphStore } from "../../../../sdk/packages/taskboard/src/task-graph/store"
@@ -58,13 +65,6 @@ export {
 	taskTemplateDirs,
 	templateSlug,
 } from "../../../../sdk/packages/taskboard/src/task-graph/templates"
-export { createModelRequestWriter } from "../../../../sdk/packages/core/src/services/llms/model-request-files"
-export {
-	resolveSessionOutputCap,
-	resolveSessionThinkBudgetMessage,
-	resolveSessionThinkingAllowance,
-	sessionThinkingEngine,
-} from "../../../../sdk/packages/core/src/services/llms/session-budget"
 
 export interface OAuthCredentials {
 	accessToken?: string
@@ -369,6 +369,7 @@ export {
 	resolveLanceDbRuntimeDirectory,
 	sharedLibrary,
 } from "../../../../sdk/packages/core/src/services/retrieval/library"
+export { createLibraryRecaller } from "../../../../sdk/packages/core/src/services/retrieval/library-recall"
 export {
 	buildMemoryDistillPrompt,
 	closeSharedMemories,

@@ -2485,6 +2485,142 @@ describe("LocalRuntimeHost", () => {
 		);
 	});
 
+	it("puts Library passages after Memory's notes, and passes them again after a web lookup", async () => {
+		const sessionId = "sess-library-recall";
+		const manifest = createManifest(sessionId);
+		const sessionService = {
+			ensureSessionsDir: vi.fn().mockReturnValue("/tmp/sessions"),
+			createRootSessionWithArtifacts: vi.fn().mockResolvedValue({
+				manifestPath: "/tmp/manifest.json",
+				messagesPath: "/tmp/messages.json",
+				manifest,
+			}),
+			persistSessionMessages: vi.fn(),
+			updateSessionStatus: vi.fn().mockResolvedValue({ updated: true }),
+			writeSessionManifest: vi.fn(),
+			listSessions: vi.fn().mockResolvedValue([]),
+			deleteSession: vi.fn().mockResolvedValue({ deleted: true }),
+		};
+		const runtime = { tools: [], shutdown: vi.fn() };
+		const earlier = [
+			{
+				role: "user",
+				content: [
+					{
+						type: "text",
+						text: "First?\n\n<library_passages>\nPassages\n\n[L77] Godot 4 Cookbook — Page 32\nProject Settings.\n</library_passages>",
+					},
+				],
+			},
+		];
+		const agent = {
+			run: vi.fn().mockResolvedValue(createResult()),
+			continue: vi.fn().mockResolvedValue(createResult()),
+			getMessages: vi.fn().mockReturnValue(earlier),
+			getAgentId: vi.fn().mockReturnValue("agent-root-1"),
+			getConversationId: vi.fn().mockReturnValue("conv-root-1"),
+			abort: vi.fn(),
+			subscribeEvents: vi.fn().mockReturnValue(() => {}),
+			canStartRun: vi.fn().mockReturnValue(true),
+			shutdown: vi.fn().mockResolvedValue(undefined),
+		};
+		const recallMemory = vi.fn(async () => ({
+			context:
+				"<recalled_memory>\n[m9] 2026-10-02, main\nBun.\n</recalled_memory>",
+			ids: ["m9"],
+			expanded: false,
+			summary: "Recalled 1 note from Memory (m9).",
+		}));
+		const recallLibrary = vi.fn(async (input: { trigger: string }) => ({
+			context:
+				input.trigger === "lookup"
+					? "<library_passages>\n[L88] Godot-Docs — InputMap\nInputMap.action_add_event.\n</library_passages>"
+					: "<library_passages>\n[L12] Godot 4 Cookbook — Page 32\nThe main scene.\n</library_passages>",
+			ids: [input.trigger === "lookup" ? "L88" : "L12"],
+			summary: "Passed 1 Library passage.",
+		}));
+		let captured:
+			| { hooks?: { afterTool?: (ctx: unknown) => Promise<unknown> } }
+			| undefined;
+		const manager = new RuntimeHostUnderTest({
+			distinctId,
+			sessionService: sessionService as never,
+			runtimeBuilder: { build: vi.fn().mockReturnValue(runtime) } as never,
+			createAgent: ((config: never) => {
+				captured = config;
+				return agent;
+			}) as never,
+		});
+
+		await manager.startSession(
+			normalizeStartInput({
+				config: createConfig({
+					sessionId,
+					contextWindow: 8192,
+					recallMemory,
+					recallLibrary: recallLibrary as never,
+				}),
+				prompt: "Why does the main scene not load?",
+				interactive: true,
+			}),
+		);
+
+		expect(recallLibrary).toHaveBeenCalledWith({
+			query: "Why does the main scene not load?",
+			trigger: "message",
+			cwd: "/tmp/project",
+			sessionId,
+			inConversation: ["L77"],
+			contextWindow: 8192,
+			firstMessage: false,
+		});
+		const call = agent.run.mock.calls[0] ?? agent.continue.mock.calls[0];
+		const sent = String(call?.[0] ?? "");
+		expect(sent.indexOf("[m9]")).toBeGreaterThan(
+			sent.indexOf("Why does the main scene"),
+		);
+		expect(sent.indexOf("[L12]")).toBeGreaterThan(sent.indexOf("[m9]"));
+
+		// A web lookup asks again with the model's own question.
+		const afterTool = captured?.hooks?.afterTool;
+		expect(afterTool).toBeDefined();
+		const snapshot = {
+			agentId: "agent-root-1",
+			conversationId: "conv-root-1",
+			runId: "r1",
+		};
+		const lookup = (await afterTool?.({
+			snapshot,
+			toolCall: { toolName: "fetch_web_content", toolCallId: "t1" },
+			input: {
+				requests: [
+					{
+						url: "https://docs.godotengine.org/x",
+						prompt: "InputMap methods?",
+					},
+				],
+			},
+			result: { output: [], isError: false },
+		})) as { appendContext?: string } | undefined;
+		expect(recallLibrary).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				query: "InputMap methods?",
+				trigger: "lookup",
+				sessionId,
+			}),
+		);
+		expect(lookup?.appendContext).toContain("[L88]");
+		// Any other tool is left alone.
+		const other = await afterTool?.({
+			snapshot,
+			toolCall: { toolName: "read_files", toolCallId: "t2" },
+			input: { files: ["a"] },
+			result: { output: [], isError: false },
+		});
+		expect(other).toBeUndefined();
+		expect(recallLibrary).toHaveBeenCalledTimes(2);
+	});
+
 	it("disposes idle interactive sessions without changing status", async () => {
 		const sessionId = "sess-interactive-dispose";
 		const manifest = createManifest(sessionId);

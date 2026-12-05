@@ -133,6 +133,8 @@ export type PreparedTurnInput = {
 	userFiles?: string[];
 	/** What Memory recalled for this message, to tell the user once the session is on record. */
 	recallSummary?: string;
+	/** What the Library passed on with this message, told the same way. */
+	librarySummary?: string;
 };
 
 // ── Persistence interfaces ────────────────────────────────────────────

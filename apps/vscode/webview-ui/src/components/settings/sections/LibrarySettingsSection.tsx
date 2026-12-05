@@ -255,6 +255,21 @@ const LibrarySettingsSection = ({ renderSectionHeader }: LibrarySettingsSectionP
 
 						<LibraryBrowser retrieval={retrieval} />
 
+						<div>
+							<SettingsCheckbox
+								checked={settings.autoRecall}
+								onChange={(checked) => void save({ autoRecall: checked })}>
+								Recall automatically
+							</SettingsCheckbox>
+							<p className={hint}>
+								The books are searched with every message you send, and again when the model is about to look
+								something up on the web, and the passages that are about it are put before the model. Shelves that
+								match the workspace come first (a Godot project, the Godot shelf), and books for the project's own
+								version before others. You see a line saying which passages; the model sees them. Without this the
+								model has to call <code>search_library</code> itself, which small models seldom do.
+							</p>
+						</div>
+
 						<div className="pt-3 border-t border-(--vscode-panel-border) font-medium">Pictures</div>
 						<SettingsCheckbox
 							checked={settings.describeImages}

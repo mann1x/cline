@@ -93,6 +93,9 @@ For a folder or a list of files:
      out what it does not say; never invent an ISBN.
    - **Description**: two or three sentences on what the book is and covers,
      written from its contents or table of contents, not from its title.
+   - **Versions**: which version of the software, language or standard the
+     book is written for, as `versions` (see *Versions* below). Always set
+     it for a book about a tool that has major versions.
    - **Section and shelf**: the most specific existing shelf that fits. A
      book on Godot's tilemaps goes on a Godot shelf, not on "Programming".
 4. `library_add`, one call per book. Files that are the same book (two
@@ -122,6 +125,38 @@ in common, or another title with most of the text in common), read both
 books' first pages and tables of contents before you decide, and tell the
 user what you found.
 
+## Versions
+
+Search ranks passages by the version the user's project uses: in a Godot 4.7
+project, a Godot 4 book comes before a Godot 3 one, and a passage from the
+wrong major version is marked as such. That only works when every book says
+what it is written for, so set `versions` on each book about software that has
+versions: `{"Godot": "4.x"}`, `{"Python": "3.12"}`, `{"Godot": "3.x, 4.x"}`
+for a book that covers both. Use the major version unless the book is tied to
+a minor one (`"3.0"`). Leave it out for a book that is not about a versioned
+tool, or when you cannot tell.
+
+**Read the code, not the title.** Titles and years mislead. On the user's
+Godot shelf, *Mastering 3D Game Development with Godot 4.x* (2024) uses
+`KinematicBody`, `yield` and `instance()` throughout: Godot 3's API, with not
+one Godot 4 call. *Godot 3D Game Development* (2023) uses `File.new()`, also
+Godot 3. Before you set `versions`, `search_library` the book (`books`) for
+names only one version has, and go by what the code uses:
+
+| Software | Older version | Newer version |
+|---|---|---|
+| Godot 3 → 4 | `KinematicBody`, `yield(`, `File.new`, `instance()`, `export var`, `change_scene(` | `CharacterBody`, `await`, `FileAccess`, `instantiate()`, `@export`, `change_scene_to_file` |
+
+For other software, find the same kind of markers: renamed classes, removed
+keywords, a new import path. When the title and the code disagree, set the
+version the code uses and add one sentence to the description saying so
+("Despite its title, its code uses the Godot 3 API."). For a web book, the
+address often says it (`/4.x/`, `/en/stable/` is the newest), but check one
+page's code as well.
+
+To set or correct it on a book already there: `library_organize` action
+`update_book` with the book and `versions`.
+
 ## A book from the web
 
 "Create a book on GitHub recipes for Godot development, call it
@@ -136,7 +171,8 @@ Godot-Github":
    documentation before aggregators and listicles. Drop link farms, login
    pages and search-result pages.
 4. `library_web_book` action `create`, with the title, a description, the
-   section and shelf, the **`query`** exactly as the user asked it, and the
+   section and shelf, the `versions` the pages are written for (see
+   *Versions*), the **`query`** exactly as the user asked it, and the
    **`links`**. Use `depth` 0 for a list of individual pages; `depth` 1 or 2
    when a link is the front page of documentation whose pages you want.
 5. Report how many pages were read and which links could not be.

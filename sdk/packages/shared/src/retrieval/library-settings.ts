@@ -22,6 +22,12 @@ export interface LibrarySettings {
 	 */
 	autoIndex: boolean;
 	/**
+	 * Search the books by themselves and pass what is about the work to the
+	 * model: with each message the user sends, and when the model is about to
+	 * look something up on the web. Off: only \`search_library\`.
+	 */
+	autoRecall: boolean;
+	/**
 	 * How hard the Library's embedding runs press the embedder. High is
 	 * unpaced; Normal and Low send part of the time and slow down on a busy
 	 * embedder; Background follows its load from idle to almost High.
@@ -68,6 +74,7 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
 	chunkOverlap: 100,
 	chunkMinSize: 0,
 	autoIndex: true,
+	autoRecall: true,
 	embeddingPriority: "normal",
 	embeddingBatchSize: 64,
 	embeddingConcurrency: 4,
@@ -123,6 +130,7 @@ export function resolveLibrarySettings(
 		),
 		chunkMinSize: integer(s.chunkMinSize, d.chunkMinSize, 0, chunkSize),
 		autoIndex: flag(s.autoIndex, d.autoIndex),
+		autoRecall: flag(s.autoRecall, d.autoRecall),
 		embeddingPriority:
 			s.embeddingPriority === "background" ||
 			s.embeddingPriority === "low" ||

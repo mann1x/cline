@@ -124,6 +124,11 @@ import type { HookEventPayload } from "../../hooks";
 import { buildTelemetryAgentIdentity } from "../../services/agent-events";
 import { resolveWorkspacePath } from "../../services/config";
 import { prepareLocalRuntimeBootstrap } from "../../services/local-runtime-bootstrap";
+import {
+	LIBRARY_LOOKUP_TOOLS,
+	libraryPassageIds,
+	lookupQuery,
+} from "../../services/retrieval/library-recall";
 import { recalledMemoryIds } from "../../services/retrieval/memory-recall";
 import { nowIso } from "../../services/session-artifacts";
 import {
@@ -2834,11 +2839,59 @@ export class LocalRuntimeHost implements RuntimeHost {
 					};
 				}
 			: baseBeforeRun;
+		// The Library, asked again when the model looks something up on the
+		// web: its own question is the clearest statement of what it needs, and
+		// it comes mid-task, where no message from the user does (pandorum,
+		// 2026-12-01: 7 fetches for Godot answers the user's Godot shelf held).
+		// The passages follow that round's tool results.
+		const baseAfterTool = agentConfig.hooks?.afterTool;
+		const afterToolWithLibrary = configWithProvider.recallLibrary
+			? async (ctx: Parameters<NonNullable<typeof baseAfterTool>>[0]) => {
+					const base = await baseAfterTool?.(ctx);
+					if (base?.stop || !LIBRARY_LOOKUP_TOOLS.has(ctx.toolCall.toolName)) {
+						return base;
+					}
+					const liveSession = this.sessions.get(sessionId);
+					const recallLibrary = liveSession?.config.recallLibrary;
+					const query = lookupQuery(ctx.input);
+					if (!liveSession || !recallLibrary || !query) return base;
+					const recalled = await recallLibrary({
+						query,
+						trigger: "lookup",
+						cwd: liveSession.config.cwd,
+						sessionId,
+						inConversation: libraryPassageIds(
+							messageTexts(liveSession.agent.getMessages()),
+						),
+						contextWindow:
+							liveSession.config.contextWindow ??
+							liveSession.config.knownModels?.[liveSession.config.modelId]
+								?.contextWindow,
+					}).catch(() => undefined);
+					if (recalled?.summary) {
+						this.eventBridge.dispatchAgentEvent(sessionId, liveSession.config, {
+							type: "notice",
+							noticeType: "status",
+							displayRole: "status",
+							message: recalled.summary,
+							metadata: { kind: "library_recall" },
+						});
+					}
+					if (!recalled?.context) return base;
+					return {
+						...base,
+						appendContext: [base?.appendContext, recalled.context]
+							.filter(Boolean)
+							.join("\n\n"),
+					};
+				}
+			: baseAfterTool;
 		agentConfig.hooks = {
 			...agentConfig.hooks,
 			...(beforeRunWithBoardEdits
 				? { beforeRun: beforeRunWithBoardEdits }
 				: {}),
+			...(afterToolWithLibrary ? { afterTool: afterToolWithLibrary } : {}),
 			onEvent: async (event) => {
 				await bootstrap.hooks?.onEvent?.(event);
 				if (event.type !== "assistant-message") return;
@@ -4265,6 +4318,15 @@ export class LocalRuntimeHost implements RuntimeHost {
 				metadata: { kind: "memory_recall" },
 			});
 		}
+		if (preparedInput.librarySummary) {
+			this.eventBridge.dispatchAgentEvent(session.sessionId, session.config, {
+				type: "notice",
+				noticeType: "status",
+				displayRole: "status",
+				message: preparedInput.librarySummary,
+				metadata: { kind: "library_recall" },
+			});
+		}
 		// A seeded session (fork, checkpoint restore, missing-session
 		// recovery) materializes at start, before any prompt exists, so its
 		// row is created promptless. Backfill it with the first user prompt,
@@ -4674,9 +4736,25 @@ export class LocalRuntimeHost implements RuntimeHost {
 		// Memory, searched with the user's own words -- not with the files a
 		// mention pulled in -- and put after them: the request is read first,
 		// the notes as what is known about it.
-		const history = session.config.recallMemory
-			? session.agent.getMessages()
-			: [];
+		const history =
+			session.config.recallMemory || session.config.recallLibrary
+				? session.agent.getMessages()
+				: [];
+		const contextWindow =
+			session.config.contextWindow ??
+			session.config.knownModels?.[session.config.modelId]?.contextWindow;
+		// The Library, searched at the same time with the same words: its
+		// passages go after Memory's notes. Told which shelves fit the
+		// workspace on the first message of a task.
+		const libraryRecall = session.config.recallLibrary?.({
+			query: normalizedPrompt,
+			trigger: "message",
+			cwd: session.config.cwd,
+			sessionId: session.sessionId,
+			inConversation: libraryPassageIds(messageTexts(history)),
+			contextWindow,
+			firstMessage: !history.some((message) => message.role === "user"),
+		});
 		const recalled = session.config.recallMemory
 			? await session.config.recallMemory({
 					prompt: normalizedPrompt,
@@ -4688,14 +4766,13 @@ export class LocalRuntimeHost implements RuntimeHost {
 					// The files the task has in play, newest first: notes about
 					// them are found by place, not only by the message's words.
 					places: filesInPlay(history, enriched.matchedFiles),
-					contextWindow:
-						session.config.contextWindow ??
-						session.config.knownModels?.[session.config.modelId]?.contextWindow,
+					contextWindow,
 				})
 			: undefined;
-		const body = recalled?.context
-			? `${enriched.prompt}\n\n${recalled.context}`
-			: enriched.prompt;
+		const fromLibrary = await libraryRecall?.catch(() => undefined);
+		const body = [enriched.prompt, recalled?.context, fromLibrary?.context]
+			.filter(Boolean)
+			.join("\n\n");
 		const prompt = formatModePrompt(
 			openingRules ? `${openingRules}\n\n${body}` : body,
 			input.mode ?? session.config.mode,
@@ -4717,6 +4794,7 @@ export class LocalRuntimeHost implements RuntimeHost {
 			userImages: input.userImages,
 			userFiles: mergedUserFiles.length > 0 ? mergedUserFiles : undefined,
 			...(recalled?.summary ? { recallSummary: recalled.summary } : {}),
+			...(fromLibrary?.summary ? { librarySummary: fromLibrary.summary } : {}),
 		};
 	}
 

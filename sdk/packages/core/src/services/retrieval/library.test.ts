@@ -321,6 +321,45 @@ describe("Library", () => {
 			expect(sets.find((set) => set.current)?.vectors).toBe(total);
 		});
 
+		it("searches by meaning under a name the books were not embedded with", async () => {
+			// pandorum, 2026-12-01: every book embedded as qwen3-embedding-0.6b,
+			// the setting renamed qwen3-embedding:0.6b, and nine hours of
+			// searches ran by keyword because no index run had probed the name.
+			const { send } = embedder();
+			open(send, runtimeDirectory);
+			await fill();
+			await library.embedPending({ embedding, probe: true });
+			const renamed = { ...embedding, model: "toy-served-as-gguf" };
+			const result = await library.search("overheating", {
+				embedding: renamed,
+			});
+			expect(result.notes).toEqual([]);
+			expect(result.mode).toBe("hybrid");
+			expect(result.hits[0].source).toBe("cooling.md");
+			expect(library.store.modelKey(renamed.model)).toBe("toy");
+
+			// A different model under a new name is not taken for it.
+			const otherSend = (async (
+				_input: string | URL | Request,
+				init?: RequestInit,
+			) => {
+				const texts = JSON.parse(String(init?.body)).input as string[];
+				return Response.json({
+					data: texts.map((_t, index) => ({
+						index,
+						embedding: [0.3, -0.9, 0.2],
+					})),
+				});
+			}) as typeof fetch;
+			open(otherSend, runtimeDirectory);
+			const stranger = { ...embedding, model: "another-model" };
+			const missed = await library.search("overheating", {
+				embedding: stranger,
+			});
+			expect(missed.mode).toBe("keyword");
+			expect(library.store.modelKey(stranger.model)).toBe(stranger.model);
+		});
+
 		it("embeds what is pending, once, and finds by meaning", async () => {
 			const { send, state } = embedder();
 			open(send, runtimeDirectory);
