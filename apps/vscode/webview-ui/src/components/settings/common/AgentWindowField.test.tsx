@@ -1,5 +1,5 @@
 import { resolveAgentWindowFloor, resolveContextMinimumForWindow } from "@cline/shared"
-import { SELECTABLE_TOOLS_TOTAL_TOKENS } from "@shared/tool-selection"
+import { builtinToolSchemaTokens } from "@shared/tool-selection"
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -33,7 +33,9 @@ function expectedFloor(sharePercent: number): number {
 	const minimum = resolveContextMinimumForWindow({
 		contextWindow: WINDOW,
 		systemPromptTokens: SYSTEM_PROMPT_FALLBACK_TOKENS,
-		toolSchemaTokens: SELECTABLE_TOOLS_TOTAL_TOKENS,
+		// What the warning counts with nothing recorded: the switchable tools
+		// whose feature is on (Pipelines defaults off).
+		toolSchemaTokens: builtinToolSchemaTokens({ surface: undefined, disabled: new Set(), state: {} }),
 	})
 	return resolveAgentWindowFloor({ contextWindow: WINDOW, minimumTokens: minimum.minimumTokens, sharePercent }) ?? 0
 }

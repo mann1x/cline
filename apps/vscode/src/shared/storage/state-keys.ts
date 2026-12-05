@@ -515,6 +515,11 @@ const USER_SETTINGS_FIELDS = {
 	// Pipelines: the `pipeline` tool and its runs. Off by default;
 	// a provider's Tools section can still drop it once this is on.
 	pipelinesEnabled: { default: false as boolean },
+	// Tasks: the conversation's task graph (`task_plan`, `task_update`,
+	// `task_view`) and its board. On by default, which is what every build
+	// since 4.100.292 did; a provider's Tools section can still drop it once
+	// this is on.
+	taskGraphEnabled: { default: true as boolean },
 	// How the Document Reader reads a scanned PDF page: "tesseract" on this
 	// machine, "vision" through the Vision tab's model (or the session's model
 	// when it can see and there is none), or "off".

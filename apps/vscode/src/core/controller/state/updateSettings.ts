@@ -358,6 +358,9 @@ export async function updateSettings(controller: Controller, request: UpdateSett
 		if (request.teammatesEnabled !== undefined) {
 			controller.stateManager.setGlobalState("teammatesEnabled", !!request.teammatesEnabled)
 		}
+		if (request.taskGraphEnabled !== undefined) {
+			controller.stateManager.setGlobalState("taskGraphEnabled", !!request.taskGraphEnabled)
+		}
 		if (request.pipelinesEnabled !== undefined) {
 			controller.stateManager.setGlobalState("pipelinesEnabled", !!request.pipelinesEnabled)
 		}

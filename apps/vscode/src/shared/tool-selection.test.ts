@@ -11,10 +11,12 @@ import {
 	createListFilesTool,
 	createPipelineTool,
 	createRenderImageTool,
+	createRestoreFileTool,
 	createTransformImageTool,
 	MAX_READ_REFUSAL_CHARS,
 	PipelineSession,
 } from "../../node_modules/@cline/core/dist/index.js"
+import { createTaskGraphTools, TaskGraphStore } from "../../node_modules/@cline/taskboard/dist/index.js"
 import { DEFAULT_READ_LIMIT_CHARS, SELECTABLE_TOOLS, TOOL_GROUPS } from "./tool-selection"
 
 /**
@@ -67,6 +69,10 @@ function buildEveryTool(): WireTool[] {
 		}),
 		// Conditional (Features → Pipelines), listed with `requires` by ruling.
 		createPipelineTool(new PipelineSession({ workspaceRoot: stub.cwd, sessionId: "s", tools: () => [] }), stub.cwd),
+		// Conditional (Features → Checkpoints and Features → Tasks), listed
+		// with `requires`; the task graph's three tools as one row.
+		createRestoreFileTool({ controller: {} as never }),
+		...createTaskGraphTools(new TaskGraphStore()),
 	]
 }
 
@@ -85,7 +91,9 @@ describe("the selectable tool catalog", () => {
 
 	it("names a tool that exists for every entry", () => {
 		for (const entry of SELECTABLE_TOOLS) {
-			expect(built.has(entry.name), `no tool named ${entry.name}`).toBe(true)
+			for (const name of entry.members ?? [entry.name]) {
+				expect(built.has(name), `no tool named ${name}`).toBe(true)
+			}
 		}
 	})
 
@@ -94,27 +102,29 @@ describe("the selectable tool catalog", () => {
 		// the panel, or it is a cost nobody can decline. A conditional tool does
 		// not belong here -- see the module's own comment for why -- so this
 		// compares against what an unconditional build produces.
-		const listed = new Set(SELECTABLE_TOOLS.map((entry) => entry.name))
+		const listed = new Set(SELECTABLE_TOOLS.flatMap((entry) => entry.members ?? [entry.name]))
 		for (const name of built.keys()) {
 			expect(listed.has(name), `${name} is built unconditionally but not selectable`).toBe(true)
 		}
 	})
 
 	it("records what each tool actually costs", () => {
+		// Every drifted entry in one failure, so one run says what to write down.
+		const drifted: string[] = []
 		for (const entry of SELECTABLE_TOOLS) {
-			const tool = built.get(entry.name)
-			if (!tool) {
+			const tools = (entry.members ?? [entry.name]).map((name) => built.get(name))
+			if (tools.some((tool) => !tool)) {
 				continue
 			}
-			const measured = wireTokens(tool)
+			const measured = tools.reduce((total, tool) => total + wireTokens(tool as WireTool), 0)
 			// Five percent: enough that a reworded sentence does not fail the
 			// build, tight enough that a new parameter or a rewritten
 			// description does.
-			expect(
-				Math.abs(measured - entry.tokens) / entry.tokens,
-				`${entry.name} is ${measured} tokens, catalog says ${entry.tokens}`,
-			).toBeLessThan(0.05)
+			if (Math.abs(measured - entry.tokens) / entry.tokens >= 0.05) {
+				drifted.push(`${entry.name} is ${measured} tokens, catalog says ${entry.tokens}`)
+			}
 		}
+		expect(drifted).toEqual([])
 	})
 
 	// The panel renders one block per entry in TOOL_GROUPS and filters the

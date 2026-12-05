@@ -390,6 +390,7 @@ export const ExtensionStateContextProvider: React.FC<{
 		teammatesEnabled: false,
 		extractDocumentEnabled: false,
 		pipelinesEnabled: false,
+		taskGraphEnabled: true,
 		extractDocumentOcr: "tesseract",
 		extractDocumentOcrLanguages: "eng",
 		extractDocumentDescribeImages: false,

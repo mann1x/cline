@@ -1,10 +1,11 @@
 import { type ContextMinimum, describeContextShortfall, estimateTokens, resolveContextMinimumForWindow } from "@cline/shared"
 import { getContextWindowUsage } from "@shared/getApiMetrics"
 import type { McpServer } from "@shared/mcp"
-import { SELECTABLE_TOOLS } from "@shared/tool-selection"
+import { builtinToolSchemaTokens, surfaceExtras } from "@shared/tool-selection"
 import { useMemo } from "react"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useProviderConfig } from "@/hooks/useProviderConfig"
+import { useToolSurface } from "@/hooks/useToolSurface"
 
 /**
  * The system prompt's size when no task has measured it yet.
@@ -45,28 +46,37 @@ export function mcpSchemaTokens(servers: readonly McpServer[] | undefined): numb
  *
  * The fixed price is read from what already measures it rather than estimated
  * afresh: the system prompt from the context bar's segment when a task has
- * one, the built-in tools from the per-tool prices the Tools section shows
- * (so switching a tool off moves this number in the same render), and MCP
- * from the servers' own schemas. The output room is the resolved output cap
+ * one, the built-in tools from what the Tools section counts -- every tool
+ * the provider's last conversation was sent, as measured, those another
+ * setting sends included, so switching a tool off moves this number in the
+ * same render -- and MCP from that conversation's MCP tools, or the servers'
+ * own schemas before any was recorded. Summing only the switchable tools'
+ * catalogue figures said 10.6k on pandorum where requests carried 24.5k
+ * (2026-12-05). The output room is the resolved output cap
  * for that window -- a typed `num_predict` first, then the output budget.
  */
 export function useContextMinimum(providerId: string, contextWindow: number | undefined): ContextMinimum | undefined {
 	const { config } = useProviderConfig(providerId as never)
-	const { clineMessages, mcpServers } = useExtensionState()
+	const extensionState = useExtensionState()
+	const { clineMessages, mcpServers } = extensionState
+	const surface = useToolSurface(providerId)
 	const measuredSystemPrompt = useMemo(
 		() => getContextWindowUsage(clineMessages ?? []).breakdown?.systemPromptTokens,
 		[clineMessages],
 	)
-	const mcpTokens = useMemo(() => mcpSchemaTokens(mcpServers), [mcpServers])
+	const mcpTokens = useMemo(() => {
+		const recorded = surfaceExtras(surface).mcp
+		return recorded.length > 0 ? recorded.reduce((total, tool) => total + tool.tokens, 0) : mcpSchemaTokens(mcpServers)
+	}, [surface, mcpServers])
 	return useMemo(() => {
 		if (config === undefined) {
 			return undefined
 		}
-		const disabled = new Set(config.tools?.disabled ?? [])
-		const toolSchemaTokens = SELECTABLE_TOOLS.filter((tool) => !disabled.has(tool.name)).reduce(
-			(total, tool) => total + tool.tokens,
-			0,
-		)
+		const toolSchemaTokens = builtinToolSchemaTokens({
+			surface,
+			disabled: new Set(config.tools?.disabled ?? []),
+			state: extensionState as unknown as Record<string, unknown>,
+		})
 		const budget = config.outputBudget as { mode?: "auto" | "manual"; maxTokens?: number } | undefined
 		return resolveContextMinimumForWindow({
 			contextWindow,
@@ -79,7 +89,7 @@ export function useContextMinimum(providerId: string, contextWindow: number | un
 				...(positive(budget?.maxTokens) !== undefined ? { maxTokens: positive(budget?.maxTokens) } : {}),
 			},
 		})
-	}, [config, contextWindow, measuredSystemPrompt, mcpTokens])
+	}, [config, contextWindow, measuredSystemPrompt, mcpTokens, surface, extensionState])
 }
 
 /**

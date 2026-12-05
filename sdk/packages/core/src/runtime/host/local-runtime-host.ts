@@ -299,6 +299,13 @@ import {
 	STEER_SIDE_TURN_MAX_ITERATIONS,
 } from "./steer-side-turn";
 
+/**
+ * The name a provider's `tools.disabled` uses for the whole task graph
+ * (`task_plan`, `task_update`, `task_view`): one switch in the Tools section,
+ * since a board with one of its three tools missing is no board.
+ */
+export const TASK_GRAPH_TOOL_SWITCH = "task_graph";
+
 const MAX_SCAN_LIMIT = 5000;
 
 // Detached-log retention timers are process-local and intentionally unref'd.
@@ -1336,7 +1343,14 @@ export class LocalRuntimeHost implements RuntimeHost {
 		// @cline/taskboard's attachTaskBoard, as any application embedding the
 		// board builds it: the tracker brought in line with this history, the
 		// team's tasks on the board, the pipeline runs, the panel's handles.
-		const taskGraphOn = taskGraphConfig?.enabled !== false;
+		// And off for a provider whose Tools section switches it off
+		// (`tools.disabled` names `task_graph`): its three tools are added
+		// here, after the provider's selection has filtered the rest.
+		const taskGraphOn =
+			taskGraphConfig?.enabled !== false &&
+			!(configWithProvider.providerConfig?.tools?.disabled ?? []).includes(
+				TASK_GRAPH_TOOL_SWITCH,
+			);
 		const legacy = taskGraphOn
 			? findLatestTaskProgress(
 					initialMessages as readonly { content?: unknown }[] | undefined,
@@ -2331,7 +2345,17 @@ export class LocalRuntimeHost implements RuntimeHost {
 				// against the same log and adds its own `restore_file`, and doing
 				// both would record every write twice and offer the tool twice.
 				revisionsEnabled
-				? sessionRevisions.decorate([...tools, ...sessionRevisions.tools])
+				? sessionRevisions.decorate([
+						...tools,
+						// The history is kept either way; a provider whose Tools
+						// section switches `restore_file` off is not offered it.
+						...sessionRevisions.tools.filter(
+							(tool) =>
+								!(
+									bootstrap.config.providerConfig?.tools?.disabled ?? []
+								).includes(tool.name),
+						),
+					])
 				: // Checkpoints off and no protocol: nothing records the
 					// writing tools, and a session that cannot delegate is
 					// offered no way back, which is what the switch says it

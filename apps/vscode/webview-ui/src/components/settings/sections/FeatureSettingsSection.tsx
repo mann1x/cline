@@ -113,6 +113,16 @@ const agentFeatures: FeatureToggle[] = [
 		settingKey: "pipelinesEnabled",
 	},
 	{
+		// Default on: every build since 4.100.292 has had the task graph, and
+		// it had no switch. Each provider's Tools section can drop it again.
+		id: "tasks",
+		label: "Tasks",
+		description:
+			"Let the model plan the work as a task board: tasks with dependencies, checks and progress, shown in the task panel and kept with the conversation. Adds three tools to every request (task_plan, task_update, task_view). A provider's Tools section can switch them off for that connection.",
+		stateKey: "taskGraphEnabled",
+		settingKey: "taskGraphEnabled",
+	},
+	{
 		// Default on: it is what every build did before the switch existed, and
 		// inside a coding task it is the right reading -- a turn that called
 		// nothing is nearly always one that should have acted, a needless nudge
@@ -162,7 +172,8 @@ const editorFeatures: FeatureToggle[] = [
 	{
 		id: "checkpoints",
 		label: "Checkpoints",
-		description: "Save progress at key points for easy rollback",
+		description:
+			"Save progress at key points for easy rollback, and keep each file's earlier versions in the conversation so the model can put one back (the restore_file tool, which a provider's Tools section can switch off).",
 		stateKey: "enableCheckpointsSetting",
 		settingKey: "enableCheckpointsSetting",
 	},
@@ -307,6 +318,7 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
 		teammatesEnabled,
 		extractDocumentEnabled,
 		pipelinesEnabled,
+		taskGraphEnabled,
 		extractDocumentOcr,
 		extractDocumentOcrLanguages,
 		extractDocumentDescribeImages,
@@ -334,6 +346,7 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
 		// extension state that predates the key must not render as off.
 		strongNudgesEnabled: strongNudgesEnabled ?? true,
 		toolIntentGuardEnabled: toolIntentGuardEnabled ?? true,
+		taskGraphEnabled: taskGraphEnabled ?? true,
 		worktreesEnabled: worktreesEnabled?.user,
 		backgroundEditEnabled,
 	}

@@ -1221,6 +1221,12 @@ export {
 	FULL_COMPACTION_SECTIONS,
 } from "./extensions/context/full-compaction";
 export { DEFAULT_REPLAY_COMPACTION_PROMPT } from "./extensions/context/replay-compaction";
+export {
+	readToolSurface,
+	type ToolSurface,
+	type ToolSurfaceTool,
+	toolSurfacePath,
+} from "./extensions/context/tool-surface";
 // The host halves every host without an editor needs, one copy for all of
 // them: language servers behind ask_lsp, check_file and the post-edit report;
 // diagnostics read from them (or from VS Code) and rendered one way; a Chrome

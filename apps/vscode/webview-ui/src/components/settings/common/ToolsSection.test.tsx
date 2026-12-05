@@ -10,6 +10,14 @@ const mocks = vi.hoisted(() => ({
 	write: vi.fn(),
 	config: { current: {} as Config },
 	state: { current: { pipelinesEnabled: true } as { pipelinesEnabled?: boolean } },
+	surface: { current: "" },
+}))
+
+// What core recorded for the provider's last conversation; "" for none.
+vi.mock("@/services/grpc-client", () => ({
+	ModelsServiceClient: {
+		readToolSurface: vi.fn(async () => ({ value: mocks.surface.current })),
+	},
 }))
 
 vi.mock("@/context/ExtensionStateContext", () => ({
@@ -75,6 +83,7 @@ describe("the tools section", () => {
 		mocks.write.mockResolvedValue(undefined)
 		mocks.config.current = {}
 		mocks.state.current = { pipelinesEnabled: true }
+		mocks.surface.current = ""
 	})
 
 	it("offers every tool when the profile names none", () => {
@@ -130,9 +139,10 @@ describe("the tools section", () => {
 		// `transform_image` did, and so did `check_file` at 849 tokens, and so did
 		// read_files, ask_lsp and browser re-measured in 4.100.277, and so did
 		// sed at 686 in 4.100.289, and so did browser at 828 in 4.100.299 (its
-		// browser list).
+		// browser list), and in 4.100.317 restore_file and the task graph joined
+		// (both on by default) and run_commands and browser were re-measured.
 		const total = screen.getByTestId("tools-section-total").textContent ?? ""
-		expect(total).toContain("8.6k of 10.6k tokens")
+		expect(total).toContain("11.7k of 13.7k tokens")
 		// On the collapsed header, deliberately: the price is the reason to
 		// open the section, so it cannot be behind it.
 		expect(screen.queryByTestId("tool-editor")).toBeNull()
@@ -250,6 +260,7 @@ describe("the tools section, grouped", () => {
 		mocks.write.mockResolvedValue(undefined)
 		mocks.config.current = {}
 		mocks.state.current = { pipelinesEnabled: true }
+		mocks.surface.current = ""
 	})
 
 	it("puts every selectable tool under exactly one heading", () => {
@@ -278,8 +289,9 @@ describe("the tools section, grouped", () => {
 		mocks.config.current = { tools: { disabled: ["editor"] } }
 		renderExpanded()
 
-		// editor is 1,987 of the write group's 2,673; sed is the 686 left.
-		expect(screen.getByTestId("tool-group-total-write").textContent).toContain("686 of 2.7k")
+		// editor is 1,987 of the write group's 3,415; sed (686) and
+		// restore_file (742) are the 1,428 left.
+		expect(screen.getByTestId("tool-group-total-write").textContent).toContain("1.4k of 3.4k")
 		// And a group it does not belong to is untouched.
 		expect(screen.getByTestId("tool-group-total-check").textContent).toContain("1.8k of 1.8k")
 	})
@@ -324,5 +336,67 @@ describe("the tools section, grouped", () => {
 		expect(toggle.checked).toBe(true)
 		expect(toggle.disabled).toBe(false)
 		expect(screen.queryByTestId("tool-requires-pipeline")).toBeNull()
+	})
+
+	it("lists every tool the last conversation was sent, priced as measured, with the setting that sends the rest", async () => {
+		// The shape of pandorum's request of 2026-12-05 13:51, cut down.
+		mocks.surface.current = JSON.stringify({
+			at: "2026-12-05T12:51:37.639Z",
+			providerId: "ollama",
+			modelId: "omnimerge-v6",
+			tools: [
+				{ name: "run_commands", tokens: 1858, source: "builtin" },
+				{ name: "subagent_researcher", tokens: 1555, source: "builtin" },
+				{ name: "restore_file", tokens: 689, source: "builtin" },
+				{ name: "task_plan", tokens: 486, source: "builtin" },
+				{ name: "freecad__create_object", tokens: 1770, source: "mcp", server: "freecad" },
+				{ name: "freecad__get_view", tokens: 377, source: "mcp", server: "freecad" },
+			],
+		})
+		renderExpanded()
+		await act(async () => {})
+
+		// Measured, not the catalogue's figure.
+		expect(screen.getByTestId("tool-row-run_commands").textContent).toContain("1.9k")
+		expect(screen.getByTestId("tool-governed-subagent_researcher").textContent).toContain("Features → Subagents")
+		// Switched here (Features → Checkpoints, Features → Tasks), not "sent by other settings".
+		expect(screen.getByTestId("tool-row-restore_file").textContent).toContain("689")
+		expect(screen.queryByTestId("tool-governed-restore_file")).toBeNull()
+		expect(screen.queryByTestId("tool-governed-task_plan")).toBeNull()
+		expect(screen.getByTestId("tool-group-total-governed").textContent).toBe("1.6k")
+		expect(screen.getByTestId("tool-mcp-freecad").textContent).toContain("2 tools")
+		expect(screen.getByTestId("tool-group-total-mcp").textContent).toBe("2.1k")
+		// The header is what a request costs: the governed and MCP tools are in it.
+		// task_graph keeps the catalogue figure: only one of its three tools was recorded.
+		const switchable = SELECTABLE_TOOLS.filter((tool) => !["run_commands", "restore_file"].includes(tool.name)).reduce(
+			(total, tool) => total + tool.tokens,
+			0,
+		)
+		const sent = switchable + 1858 + 689 + 1555 + 1770 + 377
+		expect(screen.getByTestId("tools-section-total").textContent).toBe(
+			`${(sent / 1000).toFixed(1)}k of ${(sent / 1000).toFixed(1)}k tokens`,
+		)
+		expect(screen.getByTestId("tools-surface-source").textContent).toContain("omnimerge-v6")
+	})
+
+	it("says when nothing has been recorded yet", async () => {
+		renderExpanded()
+		await act(async () => {})
+		expect(screen.getByTestId("tools-surface-source").textContent).toContain("No conversation on this provider")
+		expect(screen.queryByTestId("tool-group-governed")).toBeNull()
+	})
+
+	it("draws the task graph and restore_file off, with the feature that sends them, while that feature is off", () => {
+		mocks.state.current = { pipelinesEnabled: true, taskGraphEnabled: false, enableCheckpointsSetting: false } as never
+		renderExpanded()
+		expect((screen.getByTestId("tool-task_graph") as HTMLInputElement).disabled).toBe(true)
+		expect(screen.getByTestId("tool-requires-task_graph").textContent).toContain("Needs Features → Tasks")
+		expect(screen.getByTestId("tool-requires-restore_file").textContent).toContain("Needs Features → Checkpoints")
+	})
+
+	it("offers both by default, since both features default on", () => {
+		renderExpanded()
+		expect((screen.getByTestId("tool-task_graph") as HTMLInputElement).checked).toBe(true)
+		expect((screen.getByTestId("tool-restore_file") as HTMLInputElement).checked).toBe(true)
 	})
 })

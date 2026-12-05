@@ -138,6 +138,11 @@ service ModelsService {
   // loads no model. Where that list is the server's own word on what it serves,
   // the selected model is looked up in it as well.
   rpc readProviderStatus(ProviderStatusRequest) returns (ProviderStatusResponse);
+  // The tools this provider's last conversation was actually sent, each with
+  // its cost, as JSON (core's ToolSurface), or "" when none was recorded yet.
+  // The Tools section lists every one of them, the ones it cannot switch
+  // included, so its total is what a request costs.
+  rpc readToolSurface(StringRequest) returns (String);
 }
 
 message ProviderStatusRequest {

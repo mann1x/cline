@@ -2466,6 +2466,9 @@ export async function buildSessionConfig(input: SessionConfigInput): Promise<Cor
 		input.taskSettings?.extractDocumentEnabled ?? stateManager.getGlobalSettingsKey("extractDocumentEnabled") ?? false
 	const pipelinesEnabled =
 		input.taskSettings?.pipelinesEnabled ?? stateManager.getGlobalSettingsKey("pipelinesEnabled") ?? false
+	// Features → Tasks. On unless switched off; a provider's Tools section can
+	// drop it for one connection (`tools.disabled` names `task_graph`).
+	const taskGraphEnabled = stateManager.getGlobalSettingsKey("taskGraphEnabled") !== false
 	// How it reads a scanned page and whether it describes pictures. The vision
 	// model it uses for both is the describer installed below, when the Vision
 	// tab names one.
@@ -2840,6 +2843,10 @@ export async function buildSessionConfig(input: SessionConfigInput): Promise<Cor
 		// Features → Pipelines. The provider's Tools section drops the tool
 		// for one connection through `tools.disabled`, read by core.
 		...(pipelinesEnabled ? { pipelines: { enabled: true } } : {}),
+		// Features → Tasks. The builder adds the board's callbacks and keeps
+		// this answer; core also drops it for a provider whose Tools section
+		// switches the task graph off.
+		taskGraph: { enabled: taskGraphEnabled },
 		// Sent whether or not auto compaction is on. `enabled` is the only thing
 		// that decides whether the transcript gets compacted — the runtime
 		// returns no compaction pass without it — but this object is also where

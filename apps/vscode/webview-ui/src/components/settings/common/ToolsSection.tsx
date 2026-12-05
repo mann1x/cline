@@ -1,9 +1,20 @@
-import { DEFAULT_READ_LIMIT_CHARS, SELECTABLE_TOOLS, TOOL_GROUPS } from "@shared/tool-selection"
+import {
+	DEFAULT_READ_LIMIT_CHARS,
+	measuredToolPrices,
+	SELECTABLE_TOOLS,
+	type SurfaceTool,
+	selectableToolFeatureOff,
+	selectableToolPrice,
+	surfaceExtras,
+	TOOL_GROUPS,
+	toolGovernor,
+} from "@shared/tool-selection"
 import { useRef, useState } from "react"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useProviderConfig } from "@/hooks/useProviderConfig"
+import { useToolSurface } from "@/hooks/useToolSurface"
 import { DebouncedTextField } from "./DebouncedTextField"
 
 /**
@@ -30,7 +41,19 @@ import { DebouncedTextField } from "./DebouncedTextField"
  * easy to mistake. The headings are what a reader is actually scanning for —
  * can this profile still write files — and the running total stays on the
  * collapsed header, because the price is the reason to open it.
+ *
+ * **Every tool sent, not only the switchable ones.** The figures come from
+ * what this provider's last conversation was actually sent (core records it,
+ * `readToolSurface`), and the tools another setting sends -- subagents, the
+ * task graph, skills, MCP servers -- are listed with their price and the
+ * setting that governs them. Pricing only a hand-kept list said 10.6k on
+ * pandorum while the request's schemas cost 24.5k (2026-12-05).
  */
+
+function formatWhen(iso: string): string {
+	const date = new Date(iso)
+	return Number.isNaN(date.getTime()) ? iso : date.toLocaleString()
+}
 
 function formatTokens(tokens: number): string {
 	return tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : String(tokens)
@@ -47,6 +70,7 @@ export const ToolsSection = ({ providerId }: { providerId: string }) => {
 	const { config, write } = useProviderConfig(providerId as never)
 	const extensionState = useExtensionState()
 	const [expanded, setExpanded] = useState(false)
+	const surface = useToolSurface(providerId)
 	// What this panel has sent and not yet seen answered. The list is written
 	// whole, so two switches flipped inside one round trip would otherwise both
 	// compose from the pre-write list and the second would undo the first —
@@ -78,13 +102,28 @@ export const ToolsSection = ({ providerId }: { providerId: string }) => {
 	// is off, whatever this provider's switch says: it is drawn off and
 	// disabled, with the reason, and it costs nothing.
 	const unavailable = (tool: (typeof SELECTABLE_TOOLS)[number]) =>
-		tool.requires !== undefined && extensionState[tool.requires.feature] !== true
+		selectableToolFeatureOff(tool, extensionState as unknown as Record<string, unknown>)
+	// What a tool was measured at when it was last sent; the catalogue's
+	// figure for one that was not (switched off, or nothing recorded yet).
+	const measured = measuredToolPrices(surface)
+	const price = (tool: (typeof SELECTABLE_TOOLS)[number]) => selectableToolPrice(tool, measured)
+	// Sent, and not this panel's to switch: priced, with the setting that is.
+	const { governed, mcp } = surfaceExtras(surface)
+	const governedTokens = governed.reduce((total, tool) => total + tool.tokens, 0)
+	const mcpServers = new Map<string, SurfaceTool[]>()
+	for (const tool of mcp) {
+		const server = tool.server ?? "on call"
+		mcpServers.set(server, [...(mcpServers.get(server) ?? []), tool])
+	}
+	const mcpTokens = [...mcpServers.values()].flat().reduce((total, tool) => total + tool.tokens, 0)
 	const offered = SELECTABLE_TOOLS.filter((tool) => !disabled.has(tool.name) && !unavailable(tool))
-	const offeredTokens = offered.reduce((total, tool) => total + tool.tokens, 0)
+	const offeredTokens = offered.reduce((total, tool) => total + price(tool), 0)
 	// Counted and priced over what this panel can switch on: a tool whose
 	// feature is off is not "off" here and not part of what is on offer.
 	const available = SELECTABLE_TOOLS.filter((tool) => !unavailable(tool))
-	const availableTokens = available.reduce((total, tool) => total + tool.tokens, 0)
+	const availableTokens = available.reduce((total, tool) => total + price(tool), 0)
+	const sentTokens = offeredTokens + governedTokens + mcpTokens
+	const possibleTokens = availableTokens + governedTokens + mcpTokens
 	const offCount = available.length - offered.length
 	const readLimitOn = section.readLimitEnabled !== false
 
@@ -140,17 +179,22 @@ export const ToolsSection = ({ providerId }: { providerId: string }) => {
 				{/* On the header rather than inside, because the price is the
 				    reason to open the section at all. */}
 				<span className="ml-auto text-xs text-description" data-testid="tools-section-total">
-					{formatTokens(offeredTokens)} of {formatTokens(availableTokens)} tokens
+					{formatTokens(sentTokens)} of {formatTokens(possibleTokens)} tokens
 				</span>
 			</button>
 
 			{expanded && (
 				<>
 					<p className="text-xs mt-[8px] mb-[10px] text-(--vscode-descriptionForeground)">
-						Every tool offered here is sent with every request, whatever the model does with it, and no compaction can
-						reclaim those tokens. On a small window that fixed price is worth spending deliberately. Tools that exist
-						only when something else is configured — image generation, skills, delegation — are governed by that
-						setting instead, and MCP servers are switched per server in the MCP panel.
+						Every tool listed here is sent with every request, whatever the model does with it, and no compaction can
+						reclaim those tokens. On a small window that fixed price is worth spending deliberately. The tools at the
+						end are sent because of another setting — subagents, skills, the task graph — and are switched there; MCP
+						servers are switched per server in the MCP panel.
+					</p>
+					<p className="text-xs mt-0 mb-[10px] text-description" data-testid="tools-surface-source">
+						{surface
+							? `Measured from the last conversation on this provider (${surface.modelId}, ${formatWhen(surface.at)}). A setting changed since shows after the next conversation.`
+							: "No conversation on this provider has been recorded yet, so only the tools switched here are counted, at the figures this build measured."}
 					</p>
 
 					{TOOL_GROUPS.map((group) => {
@@ -162,10 +206,10 @@ export const ToolsSection = ({ providerId }: { providerId: string }) => {
 						}
 						const groupTotal = inGroup
 							.filter((tool) => !unavailable(tool))
-							.reduce((total, tool) => total + tool.tokens, 0)
+							.reduce((total, tool) => total + price(tool), 0)
 						const groupOffered = inGroup
 							.filter((tool) => !disabled.has(tool.name) && !unavailable(tool))
-							.reduce((total, tool) => total + tool.tokens, 0)
+							.reduce((total, tool) => total + price(tool), 0)
 						return (
 							<div className="mt-[14px]" key={group.id}>
 								<div className="flex items-center justify-between w-full">
@@ -195,7 +239,7 @@ export const ToolsSection = ({ providerId }: { providerId: string }) => {
 											<Label className="text-xs font-medium text-foreground" htmlFor={`tool-${tool.name}`}>
 												<code>{tool.label}</code>
 												<span className="ml-[6px] font-normal text-description">
-													{formatTokens(tool.tokens)}
+													{formatTokens(price(tool))}
 												</span>
 											</Label>
 											<Switch
@@ -220,6 +264,70 @@ export const ToolsSection = ({ providerId }: { providerId: string }) => {
 							</div>
 						)
 					})}
+
+					{governed.length > 0 && (
+						<div className="mt-[14px]" data-testid="tool-group-governed">
+							<div className="flex items-center justify-between w-full">
+								<Label className="text-xs font-medium uppercase tracking-wider text-description">
+									Sent by other settings
+								</Label>
+								<span className="text-xs text-description" data-testid="tool-group-total-governed">
+									{formatTokens(governedTokens)}
+								</span>
+							</div>
+							<p className="text-xs mt-[2px] mb-[6px] text-description">
+								Not switched here. Each line names the setting that sends it.
+							</p>
+							{governed.map((tool, index) => (
+								<div
+									className={`flex items-center justify-between w-full px-[6px] py-[5px] rounded-sm ${
+										index % 2 === 1 ? "bg-(--vscode-textBlockQuote-background)" : ""
+									}`}
+									data-testid={`tool-governed-${tool.name}`}
+									key={tool.name}>
+									<span className="text-xs text-foreground">
+										<code>{tool.name}</code>
+										<span className="ml-[6px] text-description">{formatTokens(tool.tokens)}</span>
+									</span>
+									<span className="text-xs text-description text-right ml-[8px]">
+										{toolGovernor(tool.name)}
+									</span>
+								</div>
+							))}
+						</div>
+					)}
+
+					{mcpServers.size > 0 && (
+						<div className="mt-[14px]" data-testid="tool-group-mcp">
+							<div className="flex items-center justify-between w-full">
+								<Label className="text-xs font-medium uppercase tracking-wider text-description">
+									MCP servers
+								</Label>
+								<span className="text-xs text-description" data-testid="tool-group-total-mcp">
+									{formatTokens(mcpTokens)}
+								</span>
+							</div>
+							<p className="text-xs mt-[2px] mb-[6px] text-description">Switched per server in the MCP panel.</p>
+							{[...mcpServers.entries()].map(([server, tools], index) => (
+								<div
+									className={`flex items-center justify-between w-full px-[6px] py-[5px] rounded-sm ${
+										index % 2 === 1 ? "bg-(--vscode-textBlockQuote-background)" : ""
+									}`}
+									data-testid={`tool-mcp-${server}`}
+									key={server}>
+									<span className="text-xs text-foreground">
+										<code>{server}</code>
+										<span className="ml-[6px] text-description">
+											{tools.length} tool{tools.length === 1 ? "" : "s"}
+										</span>
+									</span>
+									<span className="text-xs text-description">
+										{formatTokens(tools.reduce((total, tool) => total + tool.tokens, 0))}
+									</span>
+								</div>
+							))}
+						</div>
+					)}
 
 					<div className="flex flex-col gap-1 mt-[14px] pt-[10px] border-t border-(--vscode-panel-border)">
 						<div className="flex items-center justify-between w-full">

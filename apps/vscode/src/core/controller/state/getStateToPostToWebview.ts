@@ -90,6 +90,7 @@ export async function getStateToPostToWebview(controller: {
 	const teammatesEnabled = stateManager.getGlobalSettingsKey("teammatesEnabled")
 	const extractDocumentEnabled = stateManager.getGlobalSettingsKey("extractDocumentEnabled")
 	const pipelinesEnabled = stateManager.getGlobalSettingsKey("pipelinesEnabled")
+	const taskGraphEnabled = stateManager.getGlobalSettingsKey("taskGraphEnabled") !== false
 	const extractDocumentOcr = stateManager.getGlobalSettingsKey("extractDocumentOcr")
 	const extractDocumentOcrLanguages = stateManager.getGlobalSettingsKey("extractDocumentOcrLanguages")
 	const extractDocumentDescribeImages = stateManager.getGlobalSettingsKey("extractDocumentDescribeImages")
@@ -268,6 +269,7 @@ export async function getStateToPostToWebview(controller: {
 		teammatesEnabled,
 		extractDocumentEnabled,
 		pipelinesEnabled,
+		taskGraphEnabled,
 		extractDocumentOcr,
 		extractDocumentOcrLanguages,
 		extractDocumentDescribeImages,

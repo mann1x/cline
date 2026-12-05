@@ -291,6 +291,8 @@ export interface ExtensionState {
 	/** Whether the model is offered extract_document; see state-keys.ts. */
 	extractDocumentEnabled?: boolean
 	pipelinesEnabled?: boolean
+	/** Features → Tasks: the task graph and its tools; see state-keys.ts. */
+	taskGraphEnabled?: boolean
 	/** How the Document Reader reads scanned pages; see state-keys.ts. */
 	extractDocumentOcr?: string
 	/** tesseract languages, comma-separated; see state-keys.ts. */

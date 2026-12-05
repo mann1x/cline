@@ -9,7 +9,13 @@
  * tool is the only thing that buys that room back, and the number beside each
  * one is what it buys.
  *
- * Only the tools that are always there are listed. A tool that exists because
+ * Listed: the tools that are always there, and the ones a Features switch
+ * turns on that a provider may still want to drop -- pipelines, the task
+ * graph, restore_file (Checkpoints) -- drawn disabled with the reason while
+ * the feature is off. Every other tool a conversation is sent is shown by the
+ * panel from the recorded surface, with the setting that sends it.
+ *
+ * Originally only the tools that are always there were listed. A tool that exists because
  * some other thing is configured -- `generate_image` needs an image endpoint,
  * `skills` needs a skills executor, `spawn_agent` needs a free delegation slot
  * -- already has a switch, and a second one that does nothing until the first
@@ -36,7 +42,7 @@
  * outside world -- a shell and a browser -- so it is the group whose contents
  * warrant the most thought, not the leftovers.
  */
-export type ToolGroup = "read" | "write" | "check" | "other"
+export type ToolGroup = "read" | "write" | "check" | "plan" | "other"
 
 /** The groups in the order the panel shows them, least dangerous first. */
 export const TOOL_GROUPS: readonly {
@@ -59,6 +65,11 @@ export const TOOL_GROUPS: readonly {
 		id: "check",
 		label: "Check",
 		summary: "Ask the tooling about the code rather than reading the bytes.",
+	},
+	{
+		id: "plan",
+		label: "Plan",
+		summary: "Track the work as it goes. Nothing outside the conversation changes.",
 	},
 	{
 		id: "other",
@@ -85,7 +96,18 @@ export interface SelectableTool {
 	 * disabled with this reason while the feature is off -- never as a switch
 	 * that does nothing.
 	 */
-	readonly requires?: { readonly feature: "pipelinesEnabled"; readonly label: string }
+	readonly requires?: {
+		readonly feature: "pipelinesEnabled" | "taskGraphEnabled" | "enableCheckpointsSetting"
+		readonly label: string
+		/** The feature's value while the state does not say (it defaults on). */
+		readonly defaultOn?: boolean
+	}
+	/**
+	 * The tools the row stands for, when it is not one tool: the task graph is
+	 * switched whole (stored as its row's name, which core reads) and priced
+	 * as the sum of its tools.
+	 */
+	readonly members?: readonly string[]
 }
 
 export const SELECTABLE_TOOLS: readonly SelectableTool[] = [
@@ -128,7 +150,7 @@ export const SELECTABLE_TOOLS: readonly SelectableTool[] = [
 		name: "browser",
 		label: "browser",
 		summary: "Drives a real Chrome: loads a page, clicks, types and reads the console.",
-		tokens: 828,
+		tokens: 938,
 		group: "other",
 	},
 	{
@@ -156,7 +178,7 @@ export const SELECTABLE_TOOLS: readonly SelectableTool[] = [
 		name: "run_commands",
 		label: "run_commands",
 		summary: "Runs shell commands in the workspace terminal.",
-		tokens: 603,
+		tokens: 1753,
 		group: "other",
 	},
 	{
@@ -188,6 +210,23 @@ export const SELECTABLE_TOOLS: readonly SelectableTool[] = [
 		group: "read",
 	},
 	{
+		name: "restore_file",
+		label: "restore_file",
+		summary: "Puts a file back to an earlier version of it from this conversation.",
+		tokens: 742,
+		group: "write",
+		requires: { feature: "enableCheckpointsSetting", label: "Features → Checkpoints", defaultOn: true },
+	},
+	{
+		name: "task_graph",
+		label: "task_plan · task_update · task_view",
+		summary: "The conversation's task board: plans the work as tasks with dependencies and tracks them.",
+		tokens: 1120,
+		group: "plan",
+		requires: { feature: "taskGraphEnabled", label: "Features → Tasks", defaultOn: true },
+		members: ["task_plan", "task_update", "task_view"],
+	},
+	{
 		name: "pipeline",
 		label: "pipeline",
 		summary: "Writes, tests and runs pipelines in the background. Switch it off for a model that cannot handle them.",
@@ -209,3 +248,112 @@ export const SELECTABLE_TOOLS_TOTAL_TOKENS = SELECTABLE_TOOLS.reduce((total, too
  * would put a number on screen that no session uses.
  */
 export const DEFAULT_READ_LIMIT_CHARS = 24_000
+
+/**
+ * Who sends a tool this panel has no switch for, in the words of the setting
+ * that does. The panel lists every tool a conversation was sent (core's
+ * recorded surface), and one it cannot switch is shown with this, priced
+ * like the rest: leaving it out made the section say 10.6k for a request
+ * whose schemas cost 24.5k (pandorum, 2026-12-05).
+ */
+const GOVERNORS: readonly { readonly match: (name: string) => boolean; readonly label: string }[] = [
+	{ match: (name) => name.startsWith("subagent_"), label: "Features → Subagents (one tool per agent file)" },
+	{
+		match: (name) =>
+			[
+				"spawn_agent",
+				"spawn_swarm",
+				"create_agent",
+				"agents_status",
+				"stop_agents",
+				"resume_agent",
+				"compact_agents",
+				"requeue_agent",
+				"restart_agent",
+				"retry_failed",
+				"await_agents",
+				"message_agents",
+			].includes(name),
+		label: "Features → Subagents",
+	},
+	{ match: (name) => name.startsWith("team_"), label: "Features → Teammates" },
+	{ match: (name) => name === "extract_document", label: "Features → Document Reader" },
+	{ match: (name) => name === "skills", label: "Installed skills" },
+	{ match: (name) => name === "search_library" || name.endsWith("_library") || name.startsWith("library_"), label: "Library" },
+	{ match: (name) => ["recall", "remember", "forget"].includes(name), label: "Memory" },
+	{ match: (name) => name === "image_generation", label: "Image generation" },
+	{ match: (name) => name.startsWith("remote_"), label: "Remote terminals" },
+]
+
+/** The setting that sends a tool this panel cannot switch; "Always sent" for one nothing switches. */
+export function toolGovernor(name: string): string {
+	return GOVERNORS.find((entry) => entry.match(name))?.label ?? "Always sent"
+}
+
+/** A tool as a conversation on this provider was sent it (core's ToolSurface row). */
+export interface SurfaceTool {
+	readonly name: string
+	readonly tokens: number
+	readonly source: "builtin" | "mcp"
+	readonly server?: string
+}
+
+/** What core recorded for the provider's last conversation. */
+export interface ToolSurface {
+	readonly at: string
+	readonly providerId: string
+	readonly modelId: string
+	readonly tools: readonly SurfaceTool[]
+}
+
+/** What each tool was measured at when the provider's last conversation was sent it. */
+export function measuredToolPrices(surface: ToolSurface | undefined): Map<string, number> {
+	return new Map((surface?.tools ?? []).map((tool) => [tool.name, tool.tokens]))
+}
+
+/**
+ * A selectable row's price: as measured when it was last sent, the
+ * catalogue's figure otherwise (switched off, or nothing recorded). A row
+ * that stands for several tools is measured only when all of them were.
+ */
+export function selectableToolPrice(tool: SelectableTool, measured: ReadonlyMap<string, number>): number {
+	if (!tool.members) return measured.get(tool.name) ?? tool.tokens
+	const parts = tool.members.map((name) => measured.get(name))
+	return parts.every((part) => part !== undefined) ? parts.reduce((total: number, part) => total + (part ?? 0), 0) : tool.tokens
+}
+
+/** Whether a row's Features switch is off, reading a missing value as the feature's default. */
+export function selectableToolFeatureOff(tool: SelectableTool, state: Readonly<Record<string, unknown>>): boolean {
+	return tool.requires !== undefined && (state[tool.requires.feature] ?? tool.requires.defaultOn === true) !== true
+}
+
+/**
+ * The recorded tools this panel has no switch for: the ones another setting
+ * sends, and the MCP servers' tools.
+ */
+export function surfaceExtras(surface: ToolSurface | undefined): { governed: SurfaceTool[]; mcp: SurfaceTool[] } {
+	const switchable = new Set(SELECTABLE_TOOLS.flatMap((tool) => [tool.name, ...(tool.members ?? [])]))
+	const tools = surface?.tools ?? []
+	return {
+		governed: tools.filter((tool) => tool.source !== "mcp" && !switchable.has(tool.name)),
+		mcp: tools.filter((tool) => tool.source === "mcp"),
+	}
+}
+
+/**
+ * What the built-in tool schemas of a request on this provider cost: the
+ * switchable tools that are on, priced as measured, plus the ones other
+ * settings send. The context-window warning and the Tools section's total
+ * both read this, so the two never disagree.
+ */
+export function builtinToolSchemaTokens(input: {
+	surface: ToolSurface | undefined
+	disabled: ReadonlySet<string>
+	state: Readonly<Record<string, unknown>>
+}): number {
+	const measured = measuredToolPrices(input.surface)
+	const offered = SELECTABLE_TOOLS.filter(
+		(tool) => !input.disabled.has(tool.name) && !selectableToolFeatureOff(tool, input.state),
+	).reduce((total, tool) => total + selectableToolPrice(tool, measured), 0)
+	return offered + surfaceExtras(input.surface).governed.reduce((total, tool) => total + tool.tokens, 0)
+}

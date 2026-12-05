@@ -164,6 +164,7 @@ export {
 // pass while the two drifted apart. The compaction threshold below is here for
 // the same reason and guarded the same way.
 export { FORCE_FULL_FROM_COMPACTION } from "../../../../sdk/packages/core/src/extensions/context/compaction-shared"
+export { readToolSurface, toolSurfacePath } from "../../../../sdk/packages/core/src/extensions/context/tool-surface"
 export {
 	createDiagnosticsCheckFileTool,
 	DIAGNOSTICS_CHECK_FILE_TOOL_DESCRIPTION,
