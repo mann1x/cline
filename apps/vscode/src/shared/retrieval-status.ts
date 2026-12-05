@@ -291,6 +291,8 @@ export type RetrievalAction =
 	| { action: "status" }
 	| { action: "installVectors" }
 	| { action: "embeddingModels" }
+	/** The models the reranking endpoint lists, to choose the name from. */
+	| { action: "rerankingModels" }
 	/** The embedding server's load and this window's requests to it; cheap, for polling. */
 	| { action: "embedderMonitor" }
 	| { action: "checkEmbedding" }

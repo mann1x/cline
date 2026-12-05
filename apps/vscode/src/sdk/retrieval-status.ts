@@ -33,6 +33,7 @@ import {
 	checkRerankingEndpoint,
 	describeEmbeddingEndpoint,
 	listConfiguredEmbeddingModels,
+	listConfiguredRerankingModels,
 } from "./embedding-endpoint"
 import { listImageModels, readImageSupport } from "./image-support"
 import { readLibraryCatalogue, readScrapeState, runLibraryAction } from "./library-catalogue"
@@ -481,6 +482,9 @@ async function act(request: RetrievalAction, outcome: Outcome, host: RetrievalHo
 			return undefined
 		case "embeddingModels":
 			outcome.models = await listConfiguredEmbeddingModels()
+			return undefined
+		case "rerankingModels":
+			outcome.models = await listConfiguredRerankingModels()
 			return undefined
 		case "embedderMonitor":
 			outcome.embedder = await readEmbedderMonitor()

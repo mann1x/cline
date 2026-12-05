@@ -41,6 +41,8 @@ const EmbeddingTab = () => {
 	const retrieval = useRetrievalStatus()
 	const [models, setModels] = useState<RetrievalEmbeddingModels>()
 	const [typing, setTyping] = useState(false)
+	const [rerankModels, setRerankModels] = useState<RetrievalEmbeddingModels>()
+	const [typingReranker, setTypingReranker] = useState(false)
 	const [embeddingCheck, setEmbeddingCheck] = useState<RetrievalEndpointCheck>()
 	const [rerankingCheck, setRerankingCheck] = useState<RetrievalEndpointCheck>()
 	const [checking, setChecking] = useState<"embedding" | "reranking">()
@@ -53,10 +55,13 @@ const EmbeddingTab = () => {
 	 * pandorum 2026-12-02) came back last and replaced the real list.
 	 */
 	const asked = useRef(0)
+	const askedReranker = useRef(0)
 	const refreshModels = useCallback(async () => {
 		const ticket = ++asked.current
-		const result = await run({ action: "embeddingModels" })
-		if (ticket === asked.current) setModels(result?.models)
+		const rerankTicket = ++askedReranker.current
+		const [embedding, reranking] = await Promise.all([run({ action: "embeddingModels" }), run({ action: "rerankingModels" })])
+		if (ticket === asked.current) setModels(embedding?.models)
+		if (rerankTicket === askedReranker.current) setRerankModels(reranking?.models)
 	}, [run])
 
 	const save = useCallback(
@@ -124,6 +129,9 @@ const EmbeddingTab = () => {
 	// A list worth a dropdown: the server answered with at least one model.
 	const listed = models !== undefined && models.models.length > 0
 	const rerankingOn = stored.reranking.enabled === true
+	// The reranking server's own names, so the name sent is one it serves: a
+	// one-model server answers to any name, and the name sets the score cutoff.
+	const rerankListed = rerankModels !== undefined && rerankModels.models.length > 0
 
 	return (
 		<div className="flex flex-col gap-3">
@@ -300,13 +308,62 @@ const EmbeddingTab = () => {
 
 			{rerankingOn ? (
 				<>
-					<DebouncedTextField
-						className="w-full"
-						initialValue={stored.reranking.model}
-						onChange={(value) => saveReranking({ model: value.trim() })}
-						placeholder="bge-reranker-v2-m3">
-						<span className="font-medium">Reranking model</span>
-					</DebouncedTextField>
+					{rerankListed && !typingReranker ? (
+						<div>
+							<label className="font-medium text-sm block mb-1" htmlFor="reranking-model">
+								Reranking model
+							</label>
+							<FilterableNameSelect
+								fixed={[
+									...(stored.reranking.model && !rerankModels.models.includes(stored.reranking.model)
+										? [
+												{
+													value: stored.reranking.model,
+													label: `${stored.reranking.model} (not on this server)`,
+												},
+											]
+										: []),
+									{ value: TYPE_A_NAME, label: "Type a name…" },
+								]}
+								id="reranking-model"
+								names={rerankModels.models}
+								noMatch={(query) => `No model on this server matches “${query}”.`}
+								onChange={(value) => {
+									if (value === TYPE_A_NAME) setTypingReranker(true)
+									else if (value !== stored.reranking.model) saveReranking({ model: value })
+								}}
+								placeholder="Choose a model, or type to search"
+								value={stored.reranking.model}
+							/>
+							<p className="text-xs mt-1 text-(--vscode-descriptionForeground)">
+								{`The ${rerankModels.models.length === 1 ? "model" : `${rerankModels.models.length} models`} on ${rerankModels.baseUrl}; the server does not say which of them rerank, the check does.`}
+							</p>
+						</div>
+					) : (
+						<div>
+							<DebouncedTextField
+								className="w-full"
+								initialValue={stored.reranking.model}
+								onChange={(value) => saveReranking({ model: value.trim() })}
+								placeholder="e.g. jina-reranker-v2">
+								<span className="font-medium">Reranking model</span>
+							</DebouncedTextField>
+							{rerankListed ? (
+								<VSCodeButton appearance="icon" onClick={() => setTypingReranker(false)}>
+									Pick from the server's list
+								</VSCodeButton>
+							) : rerankModels?.kind === "ollama" ? (
+								<p className="text-xs mt-1 text-(--vscode-errorForeground)">{rerankModels.error}</p>
+							) : rerankModels?.error && stored.reranking.baseUrl ? (
+								<p className="text-xs mt-1 text-(--vscode-descriptionForeground)">{rerankModels.error}</p>
+							) : null}
+						</div>
+					)}
+					{stored.reranking.model && rerankListed && !rerankModels.models.includes(stored.reranking.model) ? (
+						<p className="text-xs -mt-2 text-(--vscode-errorForeground)">
+							{`${rerankModels.baseUrl} serves no model named “${stored.reranking.model}”. A server with one model answers with it whatever name it is sent, so results look fine while the score cutoff is chosen for the wrong model.`}
+						</p>
+					) : null}
 
 					<DebouncedTextField
 						className="w-full"
@@ -338,7 +395,7 @@ const EmbeddingTab = () => {
 					<div>
 						<VSCodeButton
 							appearance="secondary"
-							disabled={checking !== undefined || stored.reranking.model === "" || stored.reranking.baseUrl === ""}
+							disabled={checking !== undefined || stored.reranking.baseUrl === ""}
 							onClick={() => void check("reranking")}>
 							{checking === "reranking" ? "Checking…" : "Check the reranking model"}
 						</VSCodeButton>

@@ -13,6 +13,7 @@ const updateSettings = vi.fn(async (_request: Record<string, unknown>) => ({}))
 /** What the host answers the tab's questions with. */
 const host = {
 	models: undefined as Record<string, unknown> | undefined,
+	rerankModels: undefined as Record<string, unknown> | undefined,
 	check: undefined as Record<string, unknown> | undefined,
 	embedding: { enabled: true, useProvider: false, model: "" } as Record<string, unknown>,
 	actions: [] as string[],
@@ -29,6 +30,7 @@ const retrievalAction = vi.fn(async (request: { value: string }) => {
 		value: JSON.stringify({
 			ok: true,
 			...(action === "embeddingModels" && host.models ? { models: host.models } : {}),
+			...(action === "rerankingModels" && host.rerankModels ? { models: host.rerankModels } : {}),
 			...(action.startsWith("check") && host.check ? { check: host.check } : {}),
 			status: { lancedb: { installing: false }, embedding: host.embedding, embedJobs: {}, ...host.stores },
 		}),
@@ -53,6 +55,7 @@ describe("the Embedding tab", () => {
 		state.rerankingApiKeySet = false
 		updateSettings.mockClear()
 		host.models = undefined
+		host.rerankModels = undefined
 		host.check = undefined
 		host.embedding = { enabled: true, useProvider: false, model: "" }
 		host.actions = []
@@ -172,6 +175,37 @@ describe("the Embedding tab", () => {
 		fireEvent.click(screen.getByText("Check the reranking model"))
 		expect(await screen.findByText(/Works\. bge-reranker-v2-m3 reranks/)).toBeTruthy()
 		expect(host.actions).toContain("checkReranking")
+	})
+
+	it("offers the reranking server's models, and says when the name is not one of them", async () => {
+		state.retrievalEndpoints = JSON.stringify({
+			reranking: { baseUrl: "http://192.168.178.2:38093", model: "asdsadsa", enabled: true },
+		})
+		host.rerankModels = {
+			kind: "openai",
+			filtered: false,
+			models: ["jina-reranker-v2"],
+			baseUrl: "http://192.168.178.2:38093",
+		}
+		render(<EmbeddingTab />)
+		expect(await screen.findByText(/serves no model named “asdsadsa”/)).toBeTruthy()
+		expect(screen.getByText(/The model on http:\/\/192\.168\.178\.2:38093/)).toBeTruthy()
+		expect(host.actions).toContain("rerankingModels")
+	})
+
+	it("lets the reranker be checked before a model is named, and says when the server is an Ollama", async () => {
+		state.retrievalEndpoints = JSON.stringify({ reranking: { baseUrl: "http://o:11434", model: "", enabled: true } })
+		host.rerankModels = {
+			kind: "ollama",
+			filtered: true,
+			models: [],
+			baseUrl: "http://o:11434",
+			error: "http://o:11434 is Ollama 0.33.3, which has no rerank route: none of its models can rerank there.",
+		}
+		render(<EmbeddingTab />)
+		expect(await screen.findByText(/is Ollama 0\.33\.3, which has no rerank route/)).toBeTruthy()
+		const button = screen.getByText("Check the reranking model").closest("vscode-button") as HTMLElement
+		expect(button.hasAttribute("disabled")).toBe(false)
 	})
 
 	it("says what a change of model leaves to embed, and that the old vectors are kept", async () => {

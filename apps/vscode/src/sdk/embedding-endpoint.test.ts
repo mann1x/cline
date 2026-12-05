@@ -28,6 +28,7 @@ import {
 	describeEmbeddingEndpoint,
 	listConfiguredEmbeddingModels,
 	listEmbeddingModels,
+	listRerankingModels,
 } from "./embedding-endpoint"
 
 type Handler = (request: IncomingMessage, body: string, response: ServerResponse) => void
@@ -54,6 +55,9 @@ const json = (response: ServerResponse, status: number, data: unknown) => {
 
 /** An Ollama: three models, one of which embeds, and it says which. */
 const ollama: Handler = (request, body, response) => {
+	if (request.url === "/api/version") {
+		return json(response, 200, { version: "0.33.3" })
+	}
 	if (request.url === "/api/tags") {
 		return json(response, 200, {
 			models: [{ name: "qwen3.5:9b" }, { name: "snowflake-arctic-embed2:latest" }, { name: "gemma4:e4b" }],
@@ -215,9 +219,53 @@ describe("the embedding endpoint, as a panel needs to know it", () => {
 		tab({ embedding: { baseUrl: "", model: "" }, reranking: { baseUrl: a.url, model: "bge-reranker-v2-m3", enabled: true } })
 		const onOllama = await checkRerankingEndpoint()
 		expect(onOllama.ok).toBe(false)
-		expect(onOllama.detail).toContain("Ollama has no rerank route")
+		expect(onOllama.detail).toBe(
+			`${a.url} is Ollama 0.33.3, which has no rerank route: none of its models can rerank there. Serve the reranker with llama.cpp (llama-server --reranking) or opencoti and give that address.`,
+		)
 
 		tab({ embedding: { baseUrl: "", model: "" }, reranking: { baseUrl: "", model: "", enabled: true } })
-		expect((await checkRerankingEndpoint()).detail).toBe("Name a reranking model and its endpoint first.")
+		expect((await checkRerankingEndpoint()).detail).toBe("No reranking endpoint is typed.")
+	})
+
+	it("fails a name the server does not serve, though the server reranked with its own model", async () => {
+		// pandorum 2026-12-05: "asdsadsa" passed against a one-model jina server.
+		state.settings.embeddingEnabled = true
+		tab({ embedding: { baseUrl: "", model: "" }, reranking: { baseUrl: b.url, model: "asdsadsa", enabled: true } })
+		const wrong = await checkRerankingEndpoint()
+		expect(wrong.ok).toBe(false)
+		expect(wrong.detail).toContain(`${b.url} reranked, but it serves no model named “asdsadsa”`)
+		expect(wrong.detail).toContain("bge-reranker-v2-m3, some-chat-model")
+
+		tab({ embedding: { baseUrl: "", model: "" }, reranking: { baseUrl: b.url, model: "", enabled: true } })
+		expect((await checkRerankingEndpoint()).detail).toBe(
+			`No reranking model is named. ${b.url} serves bge-reranker-v2-m3, some-chat-model: choose one.`,
+		)
+	})
+
+	it("lists a reranking server's models, aliases too, and none for an Ollama or xOllama", async () => {
+		const aliased = await serve((request, _body, response) =>
+			request.url === "/v1/models"
+				? json(response, 200, { data: [{ id: "jina-reranker-v2", aliases: ["jina"] }] })
+				: json(response, 404, {}),
+		)
+		const xollama = await serve((request, _body, response) =>
+			request.url === "/api/version"
+				? json(response, 200, { version: "0.40.19-xollama.2" })
+				: request.url === "/api/xollama"
+					? json(response, 200, { xollama: true })
+					: request.url === "/v1/models"
+						? json(response, 200, { data: [{ id: "qwen3.5:9b" }] })
+						: json(response, 404, {}),
+		)
+		try {
+			expect((await listRerankingModels(aliased.url, undefined)).models).toEqual(["jina", "jina-reranker-v2"])
+			const onX = await listRerankingModels(xollama.url, undefined)
+			expect(onX.kind).toBe("ollama")
+			expect(onX.models).toEqual([])
+			expect(onX.error).toContain("is xOllama 0.40.19-xollama.2, which has no rerank route")
+		} finally {
+			aliased.server.close()
+			xollama.server.close()
+		}
 	})
 })
