@@ -2063,6 +2063,11 @@ export {
 	type MemoryRecallResult,
 	recalledMemoryIds,
 } from "./services/retrieval/memory-recall";
+export {
+	knownRerankLimits,
+	pairBudget,
+	type RerankLimits,
+} from "./services/retrieval/rerank-limits";
 export type {
 	RetrievedHit,
 	RetrieveResult,

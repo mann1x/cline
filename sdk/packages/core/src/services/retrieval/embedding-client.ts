@@ -23,6 +23,15 @@ import {
 	type EmbedService,
 	noteEmbedRequest,
 } from "./embedding-gate";
+import {
+	cutTo,
+	knownRerankLimits,
+	noteRefusal,
+	noteUsage,
+	pairBudget,
+	type RerankLimits,
+	rerankLimits,
+} from "./rerank-limits";
 
 export interface RetrievalEndpoint {
 	/** With or without a trailing `/v1`; `/v1` is added when the path has none. */
@@ -140,7 +149,7 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
 export function isInputTooLarge(error: unknown): boolean {
 	return (
 		error instanceof RetrievalEndpointError &&
-		/too (?:large|long)|exceeds?\b|maximum (?:context|sequence)/i.test(
+		/too (?:large|long)|exceeds?\b|exceed_context_size|maximum (?:context|sequence)/i.test(
 			error.message,
 		)
 	);
@@ -370,6 +379,9 @@ export async function embedTexts(
 	};
 }
 
+/** Size refusals a rerank request is cut again after, each lowering the learned window. */
+const RERANK_REFUSALS = 3;
+
 /**
  * Score each document against the query. One score per document, in the
  * order the documents were given; higher is more relevant.
@@ -383,24 +395,78 @@ export async function rerankDocuments(
 	if (documents.length === 0) {
 		return [];
 	}
-	const url = `${resolveRetrievalBaseUrl(endpoint.baseUrl)}/rerank`;
+	const v1 = resolveRetrievalBaseUrl(endpoint.baseUrl);
+	const url = `${v1}/rerank`;
 	const batchSize = Math.max(1, options.batchSize ?? 32);
 	const scores = new Array<number>(documents.length);
+	// What the model reads, from its server (rerank-limits.ts): each pair is
+	// cut to fit, so one long passage does not fail the whole request.
+	const { authorization } = requestHeaders(endpoint);
+	let limits: RerankLimits = await rerankLimits(endpoint, {
+		headers: {
+			...(authorization ? { authorization } : {}),
+			...endpoint.headers,
+		},
+		fetch: options.fetch,
+		v1,
+	});
+	const fit = (batch: readonly string[]) => {
+		const budget = pairBudget(limits, query.length);
+		return budget
+			? {
+					query: cutTo(query, budget.queryChars),
+					documents: batch.map((text) => cutTo(text, budget.passageChars)),
+				}
+			: { query, documents: [...batch] };
+	};
+	type RerankAnswer =
+		| { results?: unknown; data?: unknown; usage?: { prompt_tokens?: number } }
+		| { index?: number; score?: number }[];
 	for (let start = 0; start < documents.length; start += batchSize) {
 		const batch = documents.slice(start, start + batchSize);
-		const answer = (await postJson(
-			url,
-			endpoint,
-			{
-				model: endpoint.model,
-				query,
-				documents: batch,
-				top_n: batch.length,
-			},
-			options,
-		)) as
-			| { results?: unknown; data?: unknown }
-			| { index?: number; score?: number }[];
+		let sent = fit(batch);
+		const send = () =>
+			postJson(
+				url,
+				endpoint,
+				{
+					model: endpoint.model,
+					query: sent.query,
+					documents: sent.documents,
+					top_n: batch.length,
+				},
+				options,
+			) as Promise<RerankAnswer>;
+		let answer: RerankAnswer | undefined;
+		for (let refusals = 0; answer === undefined; refusals++) {
+			try {
+				answer = await send();
+			} catch (error) {
+				if (!isInputTooLarge(error) || refusals >= RERANK_REFUSALS) throw error;
+				// The refusal names the size, or the longest pair sent is
+				// halved; sent again, cut to that.
+				const longest = Math.max(
+					...sent.documents.map((text) => sent.query.length + text.length),
+				);
+				limits = noteRefusal(
+					endpoint,
+					(error as RetrievalEndpointError).body ?? (error as Error).message,
+					longest,
+				);
+				sent = fit(batch);
+			}
+		}
+		if (!Array.isArray(answer)) {
+			noteUsage(
+				endpoint,
+				sent.documents.reduce(
+					(sum, text) => sum + sent.query.length + text.length,
+					0,
+				),
+				answer?.usage?.prompt_tokens,
+			);
+			limits = knownRerankLimits(endpoint) ?? limits;
+		}
 		const rows = Array.isArray(answer)
 			? answer
 			: Array.isArray(answer?.results)

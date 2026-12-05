@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
 	embedTexts,
 	isInputTooLarge,
@@ -6,6 +6,7 @@ import {
 	rerankDocuments,
 	resolveRetrievalBaseUrl,
 } from "./embedding-client";
+import { knownRerankLimits, resetRerankLimits } from "./rerank-limits";
 
 const endpoint = { baseUrl: "http://host:1", model: "embed" };
 
@@ -19,6 +20,11 @@ function stub(
 ) {
 	const calls: Call[] = [];
 	const fetchStub = (async (url: string, init: RequestInit) => {
+		// The reranker's limits are asked for once (rerank-limits.ts); a
+		// server that does not say answers 404, and it is not a call here.
+		if (/\/(props|models|info|tokenize)$/.test(url)) {
+			return new Response("{}", { status: 404 });
+		}
 		const call = {
 			url,
 			body: JSON.parse(String(init.body)),
@@ -150,6 +156,8 @@ describe("embedTexts", () => {
 });
 
 describe("rerankDocuments", () => {
+	beforeEach(() => resetRerankLimits());
+
 	it("returns one score per document in the order given, across batches", async () => {
 		const documents = ["a", "bb", "ccc"];
 		const { calls, fetch } = stub((call) => ({
@@ -200,22 +208,108 @@ describe("rerankDocuments", () => {
 		).rejects.toThrow("malformed score");
 	});
 
-	it("does not ask again when the server says the input is too large", async () => {
+	it("does not retry a size refusal as busy, and sends it again cut to the size it names", async () => {
 		// llama.cpp answers 500 for this; it is the request that is wrong.
-		let calls = 0;
-		const send = (async () => {
-			calls++;
+		const sent: Array<{ query: string; documents: string[] }> = [];
+		const send = (async (url: string, init: RequestInit) => {
+			if (!url.endsWith("/rerank")) return new Response("{}", { status: 404 });
+			sent.push(JSON.parse(String(init.body)));
 			return new Response(
 				'{"error":{"code":500,"message":"input (543 tokens) is too large to process. increase the physical batch size (current batch size: 512)"}}',
 				{ status: 500 },
 			);
 		}) as typeof fetch;
-		const error = await rerankDocuments(endpoint, "q", ["a"], {
+		const long = "word ".repeat(1000);
+		const error = await rerankDocuments(endpoint, "q", [long], {
 			fetch: send,
 			retryDelayMs: 1,
 		}).catch((caught) => caught);
-		expect(calls).toBe(1);
+		// Sent whole, then cut to the 512 tokens named, then shorter each time
+		// the same refusal comes back ("543 tokens" for ever fewer characters
+		// lowers the ratio), until three refusals give up.
+		expect(sent).toHaveLength(4);
+		expect(sent[0].documents[0]).toBe(long);
+		expect(sent[1].documents[0].length).toBeLessThan(1200);
+		expect(sent[2].documents[0].length).toBeLessThan(
+			sent[1].documents[0].length,
+		);
+		expect(sent[3].documents[0].length).toBeLessThan(
+			sent[2].documents[0].length,
+		);
+		expect(knownRerankLimits(endpoint)?.windowTokens).toBe(512);
 		expect(isInputTooLarge(error)).toBe(true);
 		expect(isInputTooLarge(new Error("too large"))).toBe(false);
+	});
+
+	it("cuts each pair to the window the server reports, at the ratio its tokenizer measures", async () => {
+		// solidpc's jina-reranker-v2, 2026-12-05: a 1024-token slot.
+		const sent: Array<{ query: string; documents: string[] }> = [];
+		const send = (async (url: string, init: RequestInit) => {
+			if (url.endsWith("/props")) {
+				return Response.json({ default_generation_settings: { n_ctx: 1024 } });
+			}
+			if (url.endsWith("/v1/models")) {
+				return Response.json({
+					data: [
+						{
+							id: "jina-reranker-v2",
+							meta: { n_ctx: 1024, n_ctx_train: 1024 },
+						},
+					],
+				});
+			}
+			if (url.endsWith("/tokenize")) {
+				// Four characters a token.
+				const content = JSON.parse(String(init.body)).content as string;
+				return Response.json({
+					tokens: Array(Math.ceil(content.length / 4)).fill(1),
+				});
+			}
+			if (!url.endsWith("/rerank")) return new Response("{}", { status: 404 });
+			const body = JSON.parse(String(init.body));
+			sent.push(body);
+			return Response.json({
+				results: body.documents.map((_: string, index: number) => ({
+					index,
+					relevance_score: 1,
+				})),
+				usage: { prompt_tokens: 900 },
+			});
+		}) as typeof fetch;
+		const jina = { baseUrl: "http://r:38093", model: "jina-reranker-v2" };
+		await rerankDocuments(jina, "x".repeat(2000), ["short", "y".repeat(5000)], {
+			fetch: send,
+		});
+		const [{ query, documents }] = sent;
+		// (1024 - 16) tokens x ~4 x 0.9 = ~3,600 characters for the pair, a
+		// quarter at most for the question.
+		expect(query.length).toBeLessThan(950);
+		expect(query.length).toBeGreaterThan(800);
+		expect(documents[0]).toBe("short");
+		expect(query.length + documents[1].length).toBeLessThan(3700);
+		expect(documents[1].length).toBeGreaterThan(2500);
+		expect(knownRerankLimits(jina)).toMatchObject({
+			windowTokens: 1024,
+			measured: true,
+		});
+
+		// A short question leaves the rest of the window to the passage.
+		sent.length = 0;
+		await rerankDocuments(jina, "q", ["y".repeat(5000)], { fetch: send });
+		expect(sent[0].documents[0].length).toBeGreaterThan(documents[1].length);
+	});
+
+	it("cuts nothing when the server does not say what it reads", async () => {
+		const { calls, fetch } = stub((call) => ({
+			json: {
+				results: (call.body.documents as string[]).map((_text, index) => ({
+					index,
+					relevance_score: 1,
+				})),
+			},
+		}));
+		const long = "z".repeat(20_000);
+		await rerankDocuments(endpoint, long, [long], { fetch });
+		expect(calls[0].body).toMatchObject({ query: long, documents: [long] });
 	});
 });

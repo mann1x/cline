@@ -19,6 +19,7 @@ import {
 	rerankDocuments,
 } from "./embedding-client";
 import type { LibraryHit, LibraryStore } from "./library-store";
+import { knownRerankLimits, pairBudget } from "./rerank-limits";
 import type { VectorSearcher } from "./vector-index";
 import { preferByTier } from "./version-preference";
 
@@ -303,9 +304,16 @@ export async function retrieve(
 				}
 				hits = hits.slice(0, Math.max(1, options.topKReranker ?? 3));
 				reranked = true;
-				if (attempt > 0) {
+				// What the reranker reads is learned from its server and each
+				// pair cut to it (rerank-limits.ts); said, as the halving below is.
+				const learned = knownRerankLimits(options.reranker);
+				const budget = learned ? pairBudget(learned, query.length) : undefined;
+				const read = Math.min(limit, budget?.passageChars ?? limit);
+				if (read < Math.max(...documents.map((text) => text.length))) {
 					notes.push(
-						`The reranker could not take the longest chunks whole; it read the first ${limit} characters of each.`,
+						attempt === 0 && budget && learned?.windowTokens && !learned.guessed
+							? `The reranker reads ${learned.windowTokens} tokens of question and passage together (${learned.windowFrom}); it read the first ${read} characters of the longest chunks.`
+							: `The reranker could not take the longest chunks whole; it read the first ${read} characters of each.`,
 					);
 				}
 				break;

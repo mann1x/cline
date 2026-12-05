@@ -1,6 +1,8 @@
 import {
 	embedTexts,
+	knownRerankLimits,
 	mediaServerOrigin,
+	pairBudget,
 	type RetrievalEndpoint,
 	rerankDocuments,
 	resolveRetrievalBaseUrl,
@@ -347,10 +349,17 @@ export async function checkRerankingEndpoint(): Promise<RetrievalEndpointCheck> 
 			}
 		}
 		const right = scores[1] > scores[0]
+		// What the model reads, as learned from the server on the way.
+		const limits = knownRerankLimits(endpoint)
+		const fits = limits ? pairBudget(limits, 200) : undefined
+		const reads =
+			limits?.windowTokens && fits
+				? ` It reads ${limits.windowTokens} tokens of question and passage together (${limits.windowFrom}); with a 200-character question, passages past about ${fits.passageChars.toLocaleString("en")} characters are cut for it.`
+				: " The server does not say how much it reads, so nothing is cut until it refuses a size."
 		return {
 			ok: right,
 			detail: right
-				? `${model} reranks at ${baseUrl}: it put the right passage first, ${ms} ms.${listed.models.length === 0 ? " The server does not list its models, so the name itself could not be checked." : ""}`
+				? `${model} reranks at ${baseUrl}: it put the right passage first, ${ms} ms.${reads}${listed.models.length === 0 ? " The server does not list its models, so the name itself could not be checked." : ""}`
 				: `${model} answered at ${baseUrl} but scored the unrelated passage higher (${scores.map((score) => score.toFixed(2)).join(" vs ")}): it may not be a reranking model.`,
 		}
 	} catch (error) {

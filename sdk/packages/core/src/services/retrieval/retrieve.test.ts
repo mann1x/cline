@@ -350,8 +350,9 @@ describe("retrieve", () => {
 			const longest = Math.max(...documents.map((text) => text.length));
 			lengths.push(longest);
 			if (longest > 600) {
+				// As llama.cpp says it: the pair's tokens, four characters each here.
 				return new Response(
-					'{"error":{"message":"input (543 tokens) is too large to process"}}',
+					`{"error":{"message":"input (${Math.ceil(longest / 4)} tokens) is too large to process"}}`,
 					{ status: 400 },
 				);
 			}
@@ -371,9 +372,12 @@ describe("retrieve", () => {
 		expect(result.hits[0].source).toBe("gearbox.md");
 		// The hit keeps its whole text; only what the reranker read was cut.
 		expect(result.hits[0].text.length).toBe(long.trim().length);
-		expect(lengths).toEqual([long.trim().length, 1116, 558]);
+		// The refusal names no size, so the client halves the longest pair
+		// it sent and lowers its learned window each time (rerank-limits.ts),
+		// cutting at a word boundary.
+		expect(lengths).toEqual([long.trim().length, 904, 308]);
 		expect(result.notes).toEqual([
-			"The reranker could not take the longest chunks whole; it read the first 558 characters of each.",
+			"The reranker could not take the longest chunks whole; it read the first 311 characters of each.",
 		]);
 	});
 

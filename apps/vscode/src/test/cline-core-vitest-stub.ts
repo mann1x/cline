@@ -378,6 +378,7 @@ export {
 	sharedMemory,
 } from "../../../../sdk/packages/core/src/services/retrieval/memory"
 export { createMemoryRecaller } from "../../../../sdk/packages/core/src/services/retrieval/memory-recall"
+export { knownRerankLimits, pairBudget } from "../../../../sdk/packages/core/src/services/retrieval/rerank-limits"
 export { isTarGz } from "../../../../sdk/packages/core/src/services/retrieval/tar-extract"
 export { captureGitSnapshot } from "../../../../sdk/packages/core/src/services/telemetry/core-events"
 // From source: `resumed-compaction.ts` rebases a saved compaction with these,

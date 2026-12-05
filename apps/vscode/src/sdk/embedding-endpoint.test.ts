@@ -85,6 +85,9 @@ const ollama: Handler = (request, body, response) => {
 
 /** A llama.cpp: no /api/tags, an OpenAI model list, and a rerank route. */
 const llamacpp: Handler = (request, body, response) => {
+	if (request.url === "/props") {
+		return json(response, 200, { default_generation_settings: { n_ctx: 512 } })
+	}
 	if (request.url === "/v1/models") {
 		return json(response, 200, { data: [{ id: "bge-reranker-v2-m3" }, { id: "some-chat-model" }] })
 	}
@@ -215,6 +218,7 @@ describe("the embedding endpoint, as a panel needs to know it", () => {
 		const good = await checkRerankingEndpoint()
 		expect(good.ok).toBe(true)
 		expect(good.detail).toContain("put the right passage first")
+		expect(good.detail).toContain("It reads 512 tokens of question and passage together (the server's slot size (/props))")
 
 		tab({ embedding: { baseUrl: "", model: "" }, reranking: { baseUrl: a.url, model: "bge-reranker-v2-m3", enabled: true } })
 		const onOllama = await checkRerankingEndpoint()
