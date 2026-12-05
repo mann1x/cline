@@ -35,6 +35,11 @@ export interface RerankLimits {
 	charsPerToken: number;
 	/** Whether the ratio was measured or is the starting guess. */
 	measured: boolean;
+	/**
+	 * The server's pooling (`/props` pooling_type, opencoti r26+): "rank" for a
+	 * reranker; anything else means the endpoint serves no reranking model.
+	 */
+	pooling?: string;
 }
 
 /** Before anything is measured: low, so a guess cuts a little early rather than overflowing. */
@@ -131,11 +136,28 @@ async function discover(
 		}),
 	]);
 	const windows: Array<[number, string]> = [];
-	const slot = positive(
-		(props as { default_generation_settings?: { n_ctx?: unknown } })
-			?.default_generation_settings?.n_ctx,
-	);
+	const reported = props as
+		| {
+				default_generation_settings?: { n_ctx?: unknown };
+				n_batch?: unknown;
+				n_ubatch?: unknown;
+				pooling_type?: unknown;
+		  }
+		| undefined;
+	const slot = positive(reported?.default_generation_settings?.n_ctx);
 	if (slot) windows.push([slot, "the server's slot size (/props)"]);
+	// opencoti c14 r26 (props_batch_v1): the batch sizes in effect after the
+	// server's own clamping. A whole pair has to fit one physical batch, so
+	// a server started with -ub below its slot size refuses at -ub.
+	const ubatch = positive(reported?.n_ubatch);
+	if (ubatch) windows.push([ubatch, "the server's batch size (/props)"]);
+	const batch = positive(reported?.n_batch);
+	if (batch && batch !== ubatch)
+		windows.push([batch, "the server's batch size (/props)"]);
+	const pooling =
+		typeof reported?.pooling_type === "string"
+			? reported.pooling_type
+			: undefined;
 	const meta = modelEntry(models, model)?.meta as
 		| { n_ctx_train?: unknown; n_ctx?: unknown }
 		| undefined;
@@ -162,6 +184,7 @@ async function discover(
 			: {}),
 		charsPerToken: ratio ?? STARTING_CHARS_PER_TOKEN,
 		measured: ratio !== undefined,
+		...(pooling ? { pooling } : {}),
 	};
 }
 

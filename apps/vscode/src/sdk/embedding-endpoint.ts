@@ -352,6 +352,12 @@ export async function checkRerankingEndpoint(): Promise<RetrievalEndpointCheck> 
 		// What the model reads, as learned from the server on the way.
 		const limits = knownRerankLimits(endpoint)
 		const fits = limits ? pairBudget(limits, 200) : undefined
+		if (limits?.pooling && limits.pooling !== "rank") {
+			return {
+				ok: false,
+				detail: `${baseUrl} answered, but its model pools by “${limits.pooling}”: it is an embedding or chat server, not a reranker. A reranker is served with --reranking (pooling “rank”).`,
+			}
+		}
 		const reads =
 			limits?.windowTokens && fits
 				? ` It reads ${limits.windowTokens} tokens of question and passage together (${limits.windowFrom}); with a 200-character question, passages past about ${fits.passageChars.toLocaleString("en")} characters are cut for it.`

@@ -299,6 +299,29 @@ describe("rerankDocuments", () => {
 		expect(sent[0].documents[0].length).toBeGreaterThan(documents[1].length);
 	});
 
+	it("takes the batch size from /props when it is below the slot size", async () => {
+		// opencoti c14 r26 publishes n_batch / n_ubatch / pooling_type.
+		const send = (async (url: string) => {
+			if (url.endsWith("/props")) {
+				return Response.json({
+					default_generation_settings: { n_ctx: 2048 },
+					n_batch: 1024,
+					n_ubatch: 512,
+					pooling_type: "rank",
+				});
+			}
+			if (!url.endsWith("/rerank")) return new Response("{}", { status: 404 });
+			return Response.json({ results: [{ index: 0, relevance_score: 1 }] });
+		}) as typeof fetch;
+		const small = { baseUrl: "http://r:38094", model: "m" };
+		await rerankDocuments(small, "q", ["d"], { fetch: send });
+		expect(knownRerankLimits(small)).toMatchObject({
+			windowTokens: 512,
+			windowFrom: "the server's batch size (/props)",
+			pooling: "rank",
+		});
+	});
+
 	it("cuts nothing when the server does not say what it reads", async () => {
 		const { calls, fetch } = stub((call) => ({
 			json: {
