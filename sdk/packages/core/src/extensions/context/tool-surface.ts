@@ -14,6 +14,13 @@
  * Only the lead's: a delegated agent has a tool set of its own, and writing
  * it here would show the panel a surface the user's conversation never had.
  *
+ * Recorded from the lead's turn preparation itself, not from compaction's:
+ * with Auto Compact off there is no compaction pass, and nothing was
+ * recorded at all. Priced at the session's calibrated characters per token,
+ * which is stored with it so the panel prices the tools the conversation
+ * was not sent at the same rate (4 characters per token, the catalogue's
+ * figure, read 13.7k where this ratio read 20.2k on pandorum, 2026-12-05).
+ *
  * Best-effort, as the manifest beside it is: a write that fails leaves the
  * previous surface in place and never touches the turn.
  */
@@ -26,6 +33,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { charsPerToken } from "@cline/shared";
 import { resolveClineDataDir } from "@cline/shared/storage";
 
 export interface ToolSurfaceTool {
@@ -43,6 +51,8 @@ export interface ToolSurface {
 	providerId: string;
 	modelId: string;
 	sessionId?: string;
+	/** The ratio the tokens were counted at: the session's, calibrated against the server's own counts. */
+	charsPerToken?: number;
 	/** Most expensive first. */
 	tools: ToolSurfaceTool[];
 }
@@ -84,4 +94,74 @@ export function readToolSurface(providerId: string): ToolSurface | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+/** Sessions already recorded, by tool count: a tool joining mid-session records again. */
+const recordedSurfaces = new Set<string>();
+
+/** Price a tool array as it goes on the wire and record it as the provider's surface. */
+export function recordToolSurface(input: {
+	providerId: string;
+	modelId: string;
+	sessionId?: string;
+	tools: readonly unknown[];
+}): void {
+	const key = `${input.sessionId ?? "no-session"}-${input.tools.length}`;
+	if (recordedSurfaces.has(key)) return;
+	recordedSurfaces.add(key);
+	try {
+		const ratio = charsPerToken();
+		const tools = input.tools
+			.map((entry): ToolSurfaceTool => {
+				// The three fields that go on the wire; executors and timeouts
+				// stay on this side of it and are not part of the price.
+				const tool = (entry ?? {}) as {
+					name?: string;
+					description?: string;
+					inputSchema?: unknown;
+					source?: string;
+				};
+				const name = tool.name ?? "(unnamed)";
+				const chars = JSON.stringify({
+					name,
+					description: tool.description,
+					inputSchema: tool.inputSchema,
+				}).length;
+				const server = tool.source === "mcp" ? mcpServerOf(name) : undefined;
+				return {
+					name,
+					tokens: Math.ceil(chars / ratio),
+					source: tool.source === "mcp" ? "mcp" : "builtin",
+					...(server ? { server } : {}),
+				};
+			})
+			.sort((left, right) => right.tokens - left.tokens);
+		writeToolSurface({
+			at: new Date().toISOString(),
+			providerId: input.providerId,
+			modelId: input.modelId,
+			...(input.sessionId ? { sessionId: input.sessionId } : {}),
+			charsPerToken: Math.round(ratio * 100) / 100,
+			tools,
+		});
+	} catch {
+		// Best-effort, like the write.
+	}
+}
+
+/**
+ * The lead's turn preparation, recording the tools of every lead turn on the
+ * way through; a delegated agent's turn (`parentAgentId` set) passes untouched.
+ * With no preparation to wrap, one that only records.
+ */
+export function withToolSurfaceRecording<T extends (context: never) => unknown>(
+	inner: T | undefined,
+	info: { providerId: string; modelId: string; sessionId?: string },
+): T {
+	return ((context: { tools?: unknown[]; parentAgentId?: string | null }) => {
+		if (context?.parentAgentId == null) {
+			recordToolSurface({ ...info, tools: context?.tools ?? [] });
+		}
+		return inner ? inner(context as never) : undefined;
+	}) as unknown as T;
 }

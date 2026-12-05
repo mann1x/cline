@@ -91,7 +91,6 @@ import {
 	resolveGrantedContextWindow,
 } from "./polykv-session";
 import { DEFAULT_REPLAY_COMPACTION_PROMPT } from "./replay-compaction";
-import { mcpServerOf, writeToolSurface } from "./tool-surface";
 
 export interface ContextPipelinePrepareTurnInput {
 	agentId: string;
@@ -495,11 +494,9 @@ function writeToolManifest(input: {
 	tools: ContextPipelinePrepareTurnInput["tools"];
 	systemPromptTokens: number;
 	toolSchemaTokens: number;
-	/** The lead's turn, whose tools the settings panel lists. */
-	lead: boolean;
 }): void {
 	const tools = input.tools ?? [];
-	const key = `${input.sessionId ?? "no-session"}-${input.lead ? "lead" : "agent"}-${tools.length}`;
+	const key = `${input.sessionId ?? "no-session"}-${tools.length}`;
 	if (dumpedToolManifests.has(key)) {
 		return;
 	}
@@ -517,7 +514,6 @@ function writeToolManifest(input: {
 					name?: string;
 					description?: string;
 					inputSchema?: unknown;
-					source?: string;
 				};
 				const wire = {
 					name: tool.name ?? "(unnamed)",
@@ -528,7 +524,6 @@ function writeToolManifest(input: {
 				return {
 					chars,
 					tokens: Math.ceil(chars / ratio),
-					mcp: tool.source === "mcp",
 					descriptionChars: (tool.description ?? "").length,
 					schemaChars: JSON.stringify(tool.inputSchema ?? {}).length,
 					...wire,
@@ -546,26 +541,9 @@ function writeToolManifest(input: {
 			toolSchemaTokens: input.toolSchemaTokens,
 			toolChars: rows.reduce((total, row) => total + row.chars, 0),
 		};
-		if (input.lead) {
-			writeToolSurface({
-				at: header.at,
-				providerId: input.providerId,
-				modelId: input.modelId,
-				...(input.sessionId ? { sessionId: input.sessionId } : {}),
-				tools: rows.map((row) => {
-					const server = row.mcp ? mcpServerOf(row.name) : undefined;
-					return {
-						name: row.name,
-						tokens: row.tokens,
-						source: row.mcp ? ("mcp" as const) : ("builtin" as const),
-						...(server ? { server } : {}),
-					};
-				}),
-			});
-		}
 		writeFileSync(
 			join(tmpdir(), "cline-tools.json"),
-			`${JSON.stringify({ ...header, tools: rows.map(({ mcp: _mcp, ...row }) => row) }, null, 2)}\n`,
+			`${JSON.stringify({ ...header, tools: rows }, null, 2)}\n`,
 		);
 		appendFileSync(
 			join(tmpdir(), "cline-tools.jsonl"),
@@ -1146,7 +1124,6 @@ export function createContextCompactionPrepareTurn(
 			tools: context.tools,
 			systemPromptTokens,
 			toolSchemaTokens,
-			lead: context.parentAgentId === null,
 		});
 		const maxInputTokens =
 			resolveEffectiveMaxInputTokens({

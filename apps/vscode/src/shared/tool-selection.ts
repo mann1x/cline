@@ -303,6 +303,8 @@ export interface ToolSurface {
 	readonly at: string
 	readonly providerId: string
 	readonly modelId: string
+	/** The characters per token the tools were counted at (the session's calibrated ratio). */
+	readonly charsPerToken?: number
 	readonly tools: readonly SurfaceTool[]
 }
 
@@ -312,14 +314,27 @@ export function measuredToolPrices(surface: ToolSurface | undefined): Map<string
 }
 
 /**
- * A selectable row's price: as measured when it was last sent, the
- * catalogue's figure otherwise (switched off, or nothing recorded). A row
- * that stands for several tools is measured only when all of them were.
+ * What a catalogue figure (4 characters per token) is worth at the ratio the
+ * provider's conversation was measured at: the same text, counted the way
+ * the rest of the surface was. On pandorum's model that ratio was about 2.9,
+ * so a catalogue figure read a third low beside the measured ones.
  */
-export function selectableToolPrice(tool: SelectableTool, measured: ReadonlyMap<string, number>): number {
-	if (!tool.members) return measured.get(tool.name) ?? tool.tokens
+export function catalogueScale(surface: ToolSurface | undefined): number {
+	const ratio = surface?.charsPerToken
+	return ratio && ratio > 0 ? 4 / ratio : 1
+}
+
+/**
+ * A selectable row's price: as measured when it was last sent, the
+ * catalogue's figure otherwise (switched off, or nothing recorded), scaled
+ * to the measured ratio when there is one. A row that stands for several
+ * tools is measured only when all of them were.
+ */
+export function selectableToolPrice(tool: SelectableTool, measured: ReadonlyMap<string, number>, scale = 1): number {
+	const catalogue = Math.round(tool.tokens * scale)
+	if (!tool.members) return measured.get(tool.name) ?? catalogue
 	const parts = tool.members.map((name) => measured.get(name))
-	return parts.every((part) => part !== undefined) ? parts.reduce((total: number, part) => total + (part ?? 0), 0) : tool.tokens
+	return parts.every((part) => part !== undefined) ? parts.reduce((total: number, part) => total + (part ?? 0), 0) : catalogue
 }
 
 /** Whether a row's Features switch is off, reading a missing value as the feature's default. */
@@ -352,8 +367,9 @@ export function builtinToolSchemaTokens(input: {
 	state: Readonly<Record<string, unknown>>
 }): number {
 	const measured = measuredToolPrices(input.surface)
+	const scale = catalogueScale(input.surface)
 	const offered = SELECTABLE_TOOLS.filter(
 		(tool) => !input.disabled.has(tool.name) && !selectableToolFeatureOff(tool, input.state),
-	).reduce((total, tool) => total + selectableToolPrice(tool, measured), 0)
+	).reduce((total, tool) => total + selectableToolPrice(tool, measured, scale), 0)
 	return offered + surfaceExtras(input.surface).governed.reduce((total, tool) => total + tool.tokens, 0)
 }

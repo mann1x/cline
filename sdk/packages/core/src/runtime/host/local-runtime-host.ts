@@ -46,6 +46,7 @@ import {
 import type { CompactionRevisions } from "../../extensions/context/compaction-revisions";
 import { releasePolykvSession } from "../../extensions/context/polykv-session";
 import { buildToolLedger } from "../../extensions/context/tool-ledger";
+import { withToolSurfaceRecording } from "../../extensions/context/tool-surface";
 import type { ToolExecutors } from "../../extensions/tools";
 import {
 	DefaultToolNames,
@@ -2692,7 +2693,13 @@ export class LocalRuntimeHost implements RuntimeHost {
 			systemPrompt: configWithProvider.systemPrompt,
 			maxIterations: configWithProvider.maxIterations,
 			execution: configWithProvider.execution,
-			prepareTurn,
+			// Records the tools of each lead turn for the API tab's Tools
+			// section, whether or not compaction runs.
+			prepareTurn: withToolSurfaceRecording(prepareTurn, {
+				providerId: providerConfig.providerId,
+				modelId: providerConfig.modelId,
+				sessionId,
+			}),
 			condenseDiscardedReasoning: condenseLeadDiscardedReasoning,
 			// The lead waits out a refusal as its agents do. It had no way to:
 			// woken beside an agent that held the server's only window, its

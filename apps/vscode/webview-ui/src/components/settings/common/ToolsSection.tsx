@@ -1,4 +1,5 @@
 import {
+	catalogueScale,
 	DEFAULT_READ_LIMIT_CHARS,
 	measuredToolPrices,
 	SELECTABLE_TOOLS,
@@ -106,7 +107,8 @@ export const ToolsSection = ({ providerId }: { providerId: string }) => {
 	// What a tool was measured at when it was last sent; the catalogue's
 	// figure for one that was not (switched off, or nothing recorded yet).
 	const measured = measuredToolPrices(surface)
-	const price = (tool: (typeof SELECTABLE_TOOLS)[number]) => selectableToolPrice(tool, measured)
+	const scale = catalogueScale(surface)
+	const price = (tool: (typeof SELECTABLE_TOOLS)[number]) => selectableToolPrice(tool, measured, scale)
 	// Sent, and not this panel's to switch: priced, with the setting that is.
 	const { governed, mcp } = surfaceExtras(surface)
 	const governedTokens = governed.reduce((total, tool) => total + tool.tokens, 0)
@@ -179,7 +181,9 @@ export const ToolsSection = ({ providerId }: { providerId: string }) => {
 				{/* On the header rather than inside, because the price is the
 				    reason to open the section at all. */}
 				<span className="ml-auto text-xs text-description" data-testid="tools-section-total">
+					{surface ? "" : "≈"}
 					{formatTokens(sentTokens)} of {formatTokens(possibleTokens)} tokens
+					{surface ? "" : " (estimate)"}
 				</span>
 			</button>
 
@@ -194,7 +198,7 @@ export const ToolsSection = ({ providerId }: { providerId: string }) => {
 					<p className="text-xs mt-0 mb-[10px] text-description" data-testid="tools-surface-source">
 						{surface
 							? `Measured from the last conversation on this provider (${surface.modelId}, ${formatWhen(surface.at)}). A setting changed since shows after the next conversation.`
-							: "No conversation on this provider has been recorded yet, so only the tools switched here are counted, at the figures this build measured."}
+							: "Estimate: no conversation on this provider has been recorded yet, so only the tools switched here are counted, at 4 characters per token. A model's own tokenizer usually counts more, and tools other settings send are not in it; the measured figures replace this once a conversation starts."}
 					</p>
 
 					{TOOL_GROUPS.map((group) => {

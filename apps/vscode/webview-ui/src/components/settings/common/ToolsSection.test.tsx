@@ -143,6 +143,8 @@ describe("the tools section", () => {
 		// (both on by default) and run_commands and browser were re-measured.
 		const total = screen.getByTestId("tools-section-total").textContent ?? ""
 		expect(total).toContain("11.7k of 13.7k tokens")
+		// Nothing recorded yet: said to be an estimate on the header itself.
+		expect(total).toContain("(estimate)")
 		// On the collapsed header, deliberately: the price is the reason to
 		// open the section, so it cannot be behind it.
 		expect(screen.queryByTestId("tool-editor")).toBeNull()
@@ -344,6 +346,7 @@ describe("the tools section, grouped", () => {
 			at: "2026-12-05T12:51:37.639Z",
 			providerId: "ollama",
 			modelId: "omnimerge-v6",
+			charsPerToken: 4,
 			tools: [
 				{ name: "run_commands", tokens: 1858, source: "builtin" },
 				{ name: "subagent_researcher", tokens: 1555, source: "builtin" },
@@ -382,7 +385,9 @@ describe("the tools section, grouped", () => {
 	it("says when nothing has been recorded yet", async () => {
 		renderExpanded()
 		await act(async () => {})
-		expect(screen.getByTestId("tools-surface-source").textContent).toContain("No conversation on this provider")
+		expect(screen.getByTestId("tools-surface-source").textContent).toContain(
+			"no conversation on this provider has been recorded yet",
+		)
 		expect(screen.queryByTestId("tool-group-governed")).toBeNull()
 	})
 
@@ -398,5 +403,22 @@ describe("the tools section, grouped", () => {
 		renderExpanded()
 		expect((screen.getByTestId("tool-task_graph") as HTMLInputElement).checked).toBe(true)
 		expect((screen.getByTestId("tool-restore_file") as HTMLInputElement).checked).toBe(true)
+	})
+
+	it("prices a tool the conversation was not sent at the conversation's ratio, not the catalogue's", async () => {
+		// pandorum's model counted 2.9 characters per token where the catalogue counts 4.
+		mocks.config.current = { tools: { disabled: ["editor"] } }
+		mocks.surface.current = JSON.stringify({
+			at: "2026-12-05T14:09:41.738Z",
+			providerId: "ollama",
+			modelId: "omnimerge-v6",
+			charsPerToken: 2.9,
+			tools: [{ name: "run_commands", tokens: 2415, source: "builtin" }],
+		})
+		renderExpanded()
+		await act(async () => {})
+		const editor = SELECTABLE_TOOLS.find((tool) => tool.name === "editor")?.tokens ?? 0
+		expect(screen.getByTestId("tool-row-editor").textContent).toContain(`${((editor * 4) / 2.9 / 1000).toFixed(1)}k`)
+		expect(screen.getByTestId("tools-section-total").textContent).not.toContain("estimate")
 	})
 })
