@@ -331,6 +331,13 @@ describe("the pieces of automatic recall", () => {
 		).toBe(false);
 		// A one-word search is satisfied by its word.
 		expect(isAboutTheSearch("jest?", note("Never jest."))).toBe(true);
+		// The reranker's word alone counts above its model's own floor: a
+		// Qwen3 reranker scores half of everything above 0.5.
+		const scored = note("Les essais passent par le lanceur de node.", {
+			relevance: 0.8,
+		});
+		expect(isAboutTheSearch("tests", scored)).toBe(true);
+		expect(isAboutTheSearch("tests", scored, 0.97)).toBe(false);
 		// Found by meaning with no word in common: close enough, or not.
 		const french = "Les essais passent par le lanceur de node.";
 		expect(isAboutTheSearch("tests", note(french, { similarity: 0.71 }))).toBe(

@@ -4,7 +4,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chunkText } from "./chunker";
 import { LibraryStore } from "./library-store";
-import { fuseRankings, normalizeRerankScores, retrieve } from "./retrieve";
+import {
+	DEFAULT_RERANKER_GATE,
+	fuseRankings,
+	normalizeRerankScores,
+	rerankerGate,
+	retrieve,
+} from "./retrieve";
 import type { VectorHit, VectorSearcher } from "./vector-index";
 
 const embedding = { baseUrl: "http://embed.test", model: "embed" };
@@ -49,6 +55,30 @@ describe("normalizeRerankScores", () => {
 		expect(scores[0]).toBeGreaterThan(0.99);
 		expect(scores[1]).toBeCloseTo(0.5347, 3);
 		expect(scores[2]).toBeLessThan(0.01);
+	});
+
+	it("keeps reading an endpoint's scores as logits once it has sent one", () => {
+		// jina-reranker-v2 through llama.cpp: logits from about -4 to 1.2, so
+		// a short list can hold only values inside 0..1.
+		const jina = { baseUrl: "http://rerank.test/sticky", model: "jina" };
+		expect(normalizeRerankScores([0.9, 0.2], jina)).toEqual([0.9, 0.2]);
+		normalizeRerankScores([1.24, -3.7], jina);
+		expect(normalizeRerankScores([0.9, 0.2], jina)[0]).toBeCloseTo(0.711, 3);
+		// Another model on the same server keeps its own scale.
+		const other = { ...jina, model: "qwen3" };
+		expect(normalizeRerankScores([0.9, 0.2], other)).toEqual([0.9, 0.2]);
+	});
+});
+
+describe("rerankerGate", () => {
+	it("raises the floor for rerankers that score everything high", () => {
+		expect(rerankerGate("Qwen3-Reranker-4B")).toBe(0.97);
+		expect(rerankerGate("qwen3-reranker-0.6b-q8_0")).toBe(0.97);
+		expect(rerankerGate("jina-reranker-v2-base-multilingual")).toBe(
+			DEFAULT_RERANKER_GATE,
+		);
+		expect(rerankerGate("bge-reranker-v2-m3")).toBe(0.5);
+		expect(rerankerGate(undefined)).toBe(0.5);
 	});
 });
 

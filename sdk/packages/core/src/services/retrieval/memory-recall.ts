@@ -42,6 +42,7 @@ import {
 import { queryTerms } from "./library-store";
 import { type Memory, type RecalledMemory, sharedMemory } from "./memory";
 import { type DescribedPlaceCheck, describeNote } from "./memory-note";
+import { rerankerGate } from "./retrieve";
 
 /** A message shorter than this is "yes", "continue", "go on": nothing to search for. */
 export const MEMORY_RECALL_MIN_PROMPT_CHARS = 12;
@@ -183,14 +184,12 @@ export function contentWords(text: string): Set<string> {
 export function isAboutTheSearch(
 	search: string,
 	item: RecalledMemory,
+	rerankGate: number = AUTO_RECALL_MIN_RELEVANCE,
 ): boolean {
 	// The reranker read the two together. Its score passes a note only above
 	// a floor of its own; the user's threshold, at its default of 0, passes
 	// every note, and the gate is the only floor there is.
-	if (
-		item.relevance !== undefined &&
-		item.relevance >= AUTO_RECALL_MIN_RELEVANCE
-	) {
+	if (item.relevance !== undefined && item.relevance >= rerankGate) {
 		return true;
 	}
 	if (
@@ -420,7 +419,9 @@ export function createMemoryRecaller(
 			searchNotes.push(...result.notes);
 			return {
 				found: result.items,
-				about: result.items.filter((item) => isAboutTheSearch(text, item)),
+				about: result.items.filter((item) =>
+					isAboutTheSearch(text, item, rerankerGate(config.reranker?.model)),
+				),
 			};
 		};
 		try {

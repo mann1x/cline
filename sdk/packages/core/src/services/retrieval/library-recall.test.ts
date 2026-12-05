@@ -10,6 +10,7 @@ import {
 	libraryPassageIds,
 	lookupQuery,
 } from "./library-recall";
+import { rerankerGate } from "./retrieve";
 
 /**
  * A small copy of pandorum's Library (2026-12-05): a Godot shelf with a book
@@ -241,6 +242,15 @@ describe("isPassageAboutTheQuery", () => {
 		expect(isPassageAboutTheQuery("commit and push the repo", hit, false)).toBe(
 			false,
 		);
+		// Under a Qwen3 reranker, 0.8 is the best of a poor lot.
+		expect(
+			isPassageAboutTheQuery(
+				"commit and push the repo",
+				{ ...hit, rerankScore: 0.8 },
+				false,
+				rerankerGate("Qwen3-Reranker-4B"),
+			),
+		).toBe(false);
 		expect(isPassageAboutTheQuery("commit and push the repo", hit, true)).toBe(
 			true,
 		);

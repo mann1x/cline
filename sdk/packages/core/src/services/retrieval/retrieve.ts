@@ -92,12 +92,52 @@ export interface RetrieveResult {
  * Rerankers answer on two scales: a probability, or the raw logit behind it
  * (llama.cpp). Anything outside 0..1 marks the second, and is put through
  * the logistic function so that one threshold means the same on both.
+ *
+ * A short list of logits can all fall inside 0..1 (jina-reranker-v2 scores
+ * run from about -4 to 1.2), so once an endpoint's model has answered with
+ * a logit, its answers are read as logits from then on. The scale is the
+ * server's, not the model's: Jina's own API gives the same model's scores
+ * as probabilities.
  */
-export function normalizeRerankScores(scores: readonly number[]): number[] {
-	if (scores.every((score) => score >= 0 && score <= 1)) {
+const logitRerankers = new Set<string>();
+
+export function normalizeRerankScores(
+	scores: readonly number[],
+	endpoint?: Pick<RetrievalEndpoint, "baseUrl" | "model">,
+): number[] {
+	const key = endpoint ? `${endpoint.baseUrl}\n${endpoint.model}` : undefined;
+	const logits =
+		scores.some((score) => score < 0 || score > 1) ||
+		(key !== undefined && logitRerankers.has(key));
+	if (!logits) {
 		return [...scores];
 	}
+	if (key !== undefined) logitRerankers.add(key);
 	return scores.map((score) => 1 / (1 + Math.exp(-score)));
+}
+
+/** The reranker probability that passes a passage on its own, for a model not in RERANKER_GATES. */
+export const DEFAULT_RERANKER_GATE = 0.5;
+
+/**
+ * Rerankers whose probabilities sit high for everything. Measured on
+ * pandorum's Godot shelf (2026-12-05, 30 questions, top-30 hybrid pools,
+ * graded by deepseek-v4.1-flash): Qwen3-Reranker 0.6B and 4B scored about
+ * half of all passages 0.5 or more, and 0.5 passed 126 irrelevant passages
+ * of 870 for the 4B; at 0.97 it passed 7. bge-reranker-v2-m3 and
+ * jina-reranker-v2 (logits, through the logistic) are best near 0.5.
+ */
+const RERANKER_GATES: readonly { family: RegExp; gate: number }[] = [
+	{ family: /qwen3[\W_]*reranker/i, gate: 0.97 },
+];
+
+/** The probability, after normalizeRerankScores, that passes a passage on the reranker's word alone. */
+export function rerankerGate(model: string | undefined): number {
+	if (!model) return DEFAULT_RERANKER_GATE;
+	return (
+		RERANKER_GATES.find((entry) => entry.family.test(model))?.gate ??
+		DEFAULT_RERANKER_GATE
+	);
 }
 
 /**
@@ -247,6 +287,7 @@ export async function retrieve(
 						documents.map((text) => text.slice(0, limit)),
 						{ ...shared, batchSize: options.reranker.batchSize },
 					),
+					options.reranker,
 				);
 				hits = hits
 					.map((hit, index) => ({

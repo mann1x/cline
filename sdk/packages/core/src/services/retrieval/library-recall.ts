@@ -33,7 +33,7 @@ import type { LibraryToolsConfig } from "../../extensions/tools/library-tools";
 import type { LibraryShelf } from "./catalogue";
 import { type Library, sharedLibrary } from "./library";
 import { contentWords } from "./memory-recall";
-import type { RetrievedHit } from "./retrieve";
+import { type RetrievedHit, rerankerGate } from "./retrieve";
 import {
 	mergeVersionTargets,
 	questionVersionTargets,
@@ -166,11 +166,9 @@ export function isPassageAboutTheQuery(
 		"text" | "headings" | "title" | "rerankScore" | "similarity"
 	>,
 	onMatchingShelf: boolean,
+	rerankGate: number = LIBRARY_RECALL_MIN_SCORE,
 ): boolean {
-	if (
-		hit.rerankScore !== undefined &&
-		hit.rerankScore >= LIBRARY_RECALL_MIN_SCORE
-	)
+	if (hit.rerankScore !== undefined && hit.rerankScore >= rerankGate)
 		return true;
 	if (
 		hit.similarity !== undefined &&
@@ -332,6 +330,7 @@ export function createLibraryRecaller(
 						question,
 						hit,
 						matchingCollections.has(hit.collectionId),
+						rerankerGate(config.reranker?.model),
 					),
 				);
 				const unseen = about.filter((hit) => !already.has(`L${hit.chunkId}`));
