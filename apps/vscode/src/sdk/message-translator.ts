@@ -1135,6 +1135,15 @@ export class MessageTranslatorState {
 		return false
 	}
 
+	/** Commands left running in this session, by the id their result gave them. */
+	private runningCommands = new Map<string, string>()
+
+	noteRunningCommand(id: string, command: string): void {
+		if (command) this.runningCommands.set(id, command)
+	}
+
+	runningCommand = (id: string): string | undefined => this.runningCommands.get(id)
+
 	/** Clear streaming tool */
 	clearStreamingTool(): number {
 		const ts = this.streamingTools.get(this.streamingToolCallId)?.ts ?? this.nextTs()
@@ -2943,7 +2952,7 @@ function buildMcpToolPayload(mcpInfo: { serverName: string; toolName: string }, 
 	} satisfies ClineAskUseMcpServer)
 }
 
-function extractCommandText(input: unknown): string {
+function extractCommandText(input: unknown, commandOf?: (id: string) => string | undefined): string {
 	if (Array.isArray(input)) {
 		return input.map(formatStructuredCommand).join(" && ")
 	}
@@ -2957,8 +2966,61 @@ function extractCommandText(input: unknown): string {
 		(typeof parsedInput?.commands === "object" ? formatStructuredCommand(parsedInput.commands) : undefined) ??
 		getStringField(parsedInput, "commands") ??
 		(typeof parsedInput?.command === "string" ? formatStructuredCommand(parsedInput) : undefined) ??
+		describeCommandInput(parsedInput, commandOf) ??
 		""
 	)
+}
+
+/**
+ * What a run_commands call with only `input` does to a command already
+ * running: wait for it, type into it, stop it, list them. It has no command
+ * of its own, and its card used to show an empty box under "wants to execute
+ * this command" while the agent waited minutes on a slow script (pandorum,
+ * 2026-12-07), which read as a hang.
+ */
+export function describeCommandInput(
+	parsedInput: Record<string, unknown> | undefined,
+	commandOf?: (id: string) => string | undefined,
+): string | undefined {
+	const input = parsedInput?.input
+	if (!input || typeof input !== "object" || Array.isArray(input)) return undefined
+	const request = input as Record<string, unknown>
+	if (request.list === true) return "List the commands still running"
+	const id = typeof request.id === "string" && request.id.trim() ? request.id.trim() : undefined
+	const query = id ? commandOf?.(id) : undefined
+	const target = id ? `${id}${query ? ` (${query})` : ""}` : "the running command"
+	if (request.stop === true) return `Stop ${target}`
+	const window = request.window
+	if (window && typeof window === "object" && !Array.isArray(window)) {
+		const action = window as Record<string, unknown>
+		const doing =
+			action.close === true
+				? "close"
+				: Array.isArray(action.click)
+					? "click in"
+					: typeof action.text === "string" || Array.isArray(action.keys)
+						? "type into"
+						: "look at"
+		return `${doing[0].toUpperCase()}${doing.slice(1)} the window of ${target}`
+	}
+	const text = typeof request.text === "string" && request.text ? request.text : undefined
+	const keys = Array.isArray(request.keys) ? request.keys.map(String).filter(Boolean) : []
+	const seconds = typeof request.wait_seconds === "number" ? request.wait_seconds : undefined
+	if (text || keys.length > 0) {
+		const typed = [
+			text ? `Type ${JSON.stringify(text)}` : undefined,
+			keys.length > 0 ? `press ${keys.join(", ")}` : undefined,
+		]
+			.filter(Boolean)
+			.join(", then ")
+		return `${typed} in ${target}`
+	}
+	return `Wait up to ${seconds ?? 30} s for more output from ${target}`
+}
+
+/** The id a run_commands result gave a command left running: "Still running as cmd-15 after 5.1 s". */
+export function runningCommandId(output: string): string | undefined {
+	return /\brunning as (cmd-\d+)\b/.exec(output)?.[1]
 }
 
 /**
@@ -3582,7 +3644,7 @@ function translateAgentEvent(event: AgentEvent, state: MessageTranslatorState): 
 					// command tools use say="command" (not say="tool")
 					// because the webview renders commands differently
 					if (toolName === "run_commands" || toolName === "execute_command") {
-						const commandText = extractCommandText(input)
+						const commandText = extractCommandText(input, state.runningCommand)
 						// ChatRow treats a command row as "executing" while the COMMAND_OUTPUT_STRING
 						// marker is present in the text (and the row isn't yet completed). Include the
 						// marker on the running row so it reflects the executing state. content_end
@@ -3724,7 +3786,7 @@ function translateAgentEvent(event: AgentEvent, state: MessageTranslatorState): 
 					ts: state.getStreamingToolTs(),
 					type: "say",
 					say: "command",
-					text: `${extractCommandText(state.getStreamingToolInput())}\n${COMMAND_OUTPUT_STRING}\n${output}`,
+					text: `${extractCommandText(state.getStreamingToolInput(), state.runningCommand)}\n${COMMAND_OUTPUT_STRING}\n${output}`,
 					partial: true,
 				})
 				break
@@ -4084,8 +4146,12 @@ function translateAgentEvent(event: AgentEvent, state: MessageTranslatorState): 
 					// by combineCommandSequences in the chat pipeline).
 					if (toolName === "run_commands" || toolName === "execute_command") {
 						const storedInput = state.getStreamingToolInput()
-						const commandText = extractCommandText(storedInput)
+						const commandText = extractCommandText(storedInput, state.runningCommand)
 						const outputStr = event.error ? `Error: ${event.error}` : extractToolOutputText(event.output)
+						const leftRunning = outputStr ? runningCommandId(outputStr) : undefined
+						if (leftRunning && getCommandArrayField(parseToolInput(storedInput), "commands")?.length === 1) {
+							state.noteRunningCommand(leftRunning, commandText)
+						}
 						const ts = state.clearStreamingTool()
 						messages.push({
 							ts,

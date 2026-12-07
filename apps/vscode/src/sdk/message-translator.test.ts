@@ -3155,6 +3155,43 @@ describe("translateSessionEvent — agent_event content_update", () => {
 		expect(update(state, { chunk: "late output" }, toolName)).toEqual([])
 	})
 
+	it("describes a call to a running command instead of showing an empty box", () => {
+		// pandorum, 2026-12-07: three waits on cmd-15 showed empty command cards.
+		const state = new MessageTranslatorState()
+		translate(state, {
+			type: "content_start",
+			contentType: "tool",
+			toolName: "run_commands",
+			toolCallId: "call-1",
+			input: { commands: ["& 'extract.ps1'"], wait_seconds: 120 },
+		})
+		translate(state, {
+			type: "content_end",
+			contentType: "tool",
+			toolName: "run_commands",
+			output: [{ result: "[Still running as cmd-15 after 5.1 s; it has printed nothing yet.]", success: true }],
+		})
+		const call = (input: Record<string, unknown>, toolCallId: string) =>
+			translate(state, {
+				type: "content_start",
+				contentType: "tool",
+				toolName: "run_commands",
+				toolCallId,
+				input: { input },
+			})[0].text
+		expect(call({ id: "cmd-15", wait_seconds: 60 }, "call-2")).toBe(
+			`Wait up to 60 s for more output from cmd-15 (& 'extract.ps1')\n${COMMAND_OUTPUT_STRING}`,
+		)
+		expect(call({ id: "cmd-15", stop: true }, "call-3")).toBe(`Stop cmd-15 (& 'extract.ps1')\n${COMMAND_OUTPUT_STRING}`)
+		expect(call({ id: "cmd-9", text: "y", keys: ["enter"] }, "call-4")).toBe(
+			`Type "y", then press enter in cmd-9\n${COMMAND_OUTPUT_STRING}`,
+		)
+		expect(call({ list: true }, "call-5")).toBe(`List the commands still running\n${COMMAND_OUTPUT_STRING}`)
+		expect(buildToolApprovalAskMessage("run_commands", { input: { id: "cmd-2" } }, 1).text).toBe(
+			"Wait up to 30 s for more output from cmd-2",
+		)
+	})
+
 	it("uses the active command name when completion omits it", () => {
 		const state = new MessageTranslatorState()
 		const initial = start(state, "run_commands", "call-1")
