@@ -222,6 +222,11 @@ export class RunningCommands {
 		return [...this.commands.values()];
 	}
 
+	/** The commands still running, not the ones that ended unread. */
+	active(): RunningCommand[] {
+		return this.list().filter((command) => !command.done);
+	}
+
 	/**
 	 * Output from the command. `raw` is the same text with its escape
 	 * sequences, when the host removed them from `chunk` itself; otherwise
@@ -526,4 +531,90 @@ export function describeStillRunning(
 		`to read more output {"input": {"id": "${command.id}", "wait_seconds": 30}}. ${inputHint} ` +
 		`To end it: {"input": {"id": "${command.id}", "stop": true}}.]`
 	);
+}
+
+/**
+ * Where a run_commands tool keeps its running commands, so the runtime can
+ * ask at the end of a turn. A symbol property survives the `{...tool}`
+ * spreads of the wrappers the runtime puts around tools.
+ */
+export const RUNNING_COMMANDS = Symbol.for("cline.run_commands.running");
+
+export function runningCommandsOf(tool: unknown): RunningCommands | undefined {
+	const held =
+		tool && typeof tool === "object"
+			? (tool as Record<symbol, unknown>)[RUNNING_COMMANDS]
+			: undefined;
+	return held instanceof RunningCommands ? held : undefined;
+}
+
+/** A command not read, driven or started for this long has been left behind. */
+export const LEFT_BEHIND_MS = 60_000;
+
+function sameWork(left: string, right: string): boolean {
+	const norm = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+	const a = norm(left);
+	const b = norm(right);
+	if (!a || !b) return false;
+	if (a === b) return true;
+	// The same script typed again with a small change: pandorum, 2026-12-07,
+	// a byte loop over a 105 MB file started as cmd-10, cmd-11 and again.
+	const prefix = Math.min(40, a.length, b.length);
+	return prefix >= 20 && a.slice(0, prefix) === b.slice(0, prefix);
+}
+
+function shortQuery(query: string): string {
+	const flat = query.replace(/\s+/g, " ").trim();
+	return flat.length > 100 ? `${flat.slice(0, 97)}...` : flat;
+}
+
+/**
+ * Before a command starts: the running commands it repeats, and those nobody
+ * has looked at for a minute. On pandorum (2026-12-07) the model left cmd-11,
+ * a byte-by-byte string loop over a 105 MB file, running and wrote the same
+ * loop as a script twice more; the only sign was "3 commands are running" at
+ * the end of each result, and cmd-11 held a core and swung the terminal's
+ * memory by hundreds of megabytes for 69 minutes.
+ */
+export function describeOtherRunning(
+	running: RunningCommands,
+	query: string,
+	now = Date.now(),
+): string | undefined {
+	const rows: string[] = [];
+	for (const command of running.active()) {
+		const repeats = sameWork(command.query, query);
+		const idle = now - command.lastTouchedAt;
+		if (!repeats && idle < LEFT_BEHIND_MS) continue;
+		rows.push(
+			`${command.id} (${shortQuery(command.query)}), running ${seconds(now - command.startedAt)}${
+				repeats
+					? ", looks like the same work as this command"
+					: `, not read for ${seconds(idle)}`
+			}`,
+		);
+	}
+	if (rows.length === 0) return undefined;
+	return `[Still running from earlier: ${rows.join("; ")}. If this command replaces ${rows.length === 1 ? "it" : "them"}, stop ${rows.length === 1 ? "it" : "each"} with {"input": {"id": "<id>", "stop": true}}; a command left running keeps its CPU and memory.]`;
+}
+
+/**
+ * The completion guard for commands left running: asks once per command, so
+ * a server meant to keep running costs one reminder, not a loop.
+ */
+export function createRunningCommandsGuard(
+	running: RunningCommands,
+): () => string | undefined {
+	const asked = new Set<string>();
+	return () => {
+		const left = running.active().filter((command) => !asked.has(command.id));
+		if (left.length === 0) return undefined;
+		for (const command of left) asked.add(command.id);
+		const now = Date.now();
+		const rows = left.map(
+			(command) =>
+				`- ${command.id}: ${shortQuery(command.query)} (running ${seconds(now - command.startedAt)})`,
+		);
+		return `Before you finish: ${left.length === 1 ? "a command you started is" : `${left.length} commands you started are`} still running.\n${rows.join("\n")}\nStop each one you no longer need with run_commands {"input": {"id": "<id>", "stop": true}}, or say in your answer why it should keep running (a server the user will use).`;
+	};
 }

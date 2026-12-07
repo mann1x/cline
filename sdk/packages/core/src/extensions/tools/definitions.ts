@@ -60,11 +60,13 @@ import {
 	type CommandInputWriter,
 	type CommandKey,
 	collapseCarriageReturns,
+	describeOtherRunning,
 	describeRunningCommands,
 	ESCAPES_REMOVED_NOTE,
 	finalTail,
 	normalizeKeyName,
 	RUN_COMMANDS_EXIT_GRACE_MS,
+	RUNNING_COMMANDS,
 	type RunningCommand,
 	RunningCommands,
 	showEscapes,
@@ -365,6 +367,10 @@ async function executeShellCommands(
 				);
 				// Under a timeout of a couple of seconds (tests, a user who chose it)
 				// the timeout decides alone, as it always did.
+				const others =
+					timeoutMs > 2_000 && running
+						? describeOtherRunning(running, query)
+						: undefined;
 				const entry =
 					timeoutMs > 2_000 ? running?.start(query, stop) : undefined;
 				// Once this call has returned, the command's output is kept for the
@@ -509,9 +515,20 @@ async function executeShellCommands(
 					exitGraceMs: RUN_COMMANDS_EXIT_GRACE_MS,
 				});
 				returned = true;
+				const withOthers = (
+					result: ToolOperationResult,
+				): ToolOperationResult =>
+					others
+						? {
+								...result,
+								result: `${result.result ? `${result.result}\n` : ""}${others}`,
+							}
+						: result;
 				if (entry.done && entry.outcome) {
 					running.forget(entry);
-					return withEscapes(entry.outcome, entry, options.colors === true);
+					return withOthers(
+						withEscapes(entry.outcome, entry, options.colors === true),
+					);
 				}
 				// Still running: hand back what it printed and keep it under its id.
 				// The timeout no longer applies; nobody reading it for a while does.
@@ -520,11 +537,11 @@ async function executeShellCommands(
 				const partial = redact(
 					running.takeUnread(entry, { colors: options.colors === true }),
 				).trimEnd();
-				return {
+				return withOthers({
 					query,
 					result: `${partial ? `${partial}\n` : ""}${running.stillRunningLine(entry, { end, waitedMs: Date.now() - waitStart })}`,
 					success: true,
-				};
+				});
 			},
 		),
 	);
@@ -1384,6 +1401,7 @@ export function createShellTool(
 			enumerable: true,
 		});
 	}
+	(tool as unknown as Record<symbol, unknown>)[RUNNING_COMMANDS] = running;
 	return tool;
 }
 

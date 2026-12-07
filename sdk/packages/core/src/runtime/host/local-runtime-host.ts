@@ -69,6 +69,10 @@ import {
 	LIST_FILES_TOOL_NAME,
 } from "../../extensions/tools/list-files";
 import {
+	createRunningCommandsGuard,
+	runningCommandsOf,
+} from "../../extensions/tools/running-commands";
+import {
 	buildTaskProgressState,
 	findLatestTaskProgress,
 	TASK_PROGRESS_PARAM,
@@ -1624,6 +1628,19 @@ export class LocalRuntimeHost implements RuntimeHost {
 				guard: checklistCloseOutGuard,
 				notice:
 					"The checklist still has open items — asking the model to close them before it finishes.",
+			});
+		}
+		// Commands the model started and left running: asked about once each,
+		// last, since a server left on purpose is the model's call to make.
+		const runningCommands = runningCommandsOf(
+			tools.find((tool) => tool.name === "run_commands"),
+		);
+		if (runningCommands) {
+			composedGuards.push({
+				kind: "running_commands",
+				guard: createRunningCommandsGuard(runningCommands),
+				notice:
+					"Commands the model started are still running — asking it to stop the ones it no longer needs before it finishes.",
 			});
 		}
 		const guardAttempts = new Map<string, number>();

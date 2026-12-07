@@ -6,10 +6,14 @@ import { createShellTool } from "./definitions";
 import { createShellExecutor } from "./executors/bash";
 import {
 	collapseCarriageReturns,
+	createRunningCommandsGuard,
+	describeOtherRunning,
 	ESCAPES_REMOVED_NOTE,
 	keySequence,
+	LEFT_BEHIND_MS,
 	normalizeKeyName,
 	RunningCommands,
+	runningCommandsOf,
 } from "./running-commands";
 import { checkShellSyntax, describeSyntaxRefusal } from "./shell-syntax-check";
 import type { ToolOperationResult } from "./types";
@@ -446,4 +450,52 @@ describe.runIf(posix)("colours, screenshots and the end of a command", () => {
 		expect(ended[0]?.result).toContain("done");
 		expect(ended[0]?.result).toContain("The command has finished");
 	}, 60_000);
+});
+
+describe("commands left running", () => {
+	const loop =
+		'$bytes = [System.IO.File]::ReadAllBytes("run_game.exe"); $out = ""; foreach($b in $bytes){ $cur += [char]$b }';
+
+	it("names a running command that repeats the new one", () => {
+		const running = new RunningCommands(60_000);
+		running.start(loop, new AbortController());
+		const note = describeOtherRunning(running, `${loop}; Write-Output DONE`);
+		expect(note).toContain("cmd-1");
+		expect(note).toContain("looks like the same work");
+		expect(note).toContain('{"input": {"id": "<id>", "stop": true}}');
+		expect(describeOtherRunning(running, "node check.js")).toBeUndefined();
+	});
+
+	it("names one nobody has read for a minute, whatever it runs", () => {
+		// pandorum, 2026-12-07: cmd-11 was an inline loop, the next ones a script.
+		const running = new RunningCommands(60_000);
+		const left = running.start(loop, new AbortController());
+		left.lastTouchedAt = Date.now() - LEFT_BEHIND_MS - 1_000;
+		const note = describeOtherRunning(running, "& 'extract.ps1'");
+		expect(note).toMatch(/cmd-1 .*not read for \d+\.\d s/);
+		left.done = true;
+		expect(describeOtherRunning(running, "& 'extract.ps1'")).toBeUndefined();
+	});
+
+	it("asks once per command before the turn ends", () => {
+		const running = new RunningCommands(60_000);
+		const guard = createRunningCommandsGuard(running);
+		expect(guard()).toBeUndefined();
+		running.start("npm run dev", new AbortController());
+		expect(guard()).toContain("- cmd-1: npm run dev");
+		expect(guard()).toBeUndefined();
+		running.start("node check.js", new AbortController());
+		const second = guard();
+		expect(second).toContain("cmd-2");
+		expect(second).not.toContain("cmd-1");
+	});
+
+	it("is reachable from the tool, through a wrapper's spread", () => {
+		const t = createShellTool(createShellExecutor({ shell: "/bin/bash" }), {
+			cwd: tmpdir(),
+			bashTimeoutMs: 60_000,
+		});
+		expect(runningCommandsOf({ ...t })).toBeInstanceOf(RunningCommands);
+		expect(runningCommandsOf({})).toBeUndefined();
+	});
 });
