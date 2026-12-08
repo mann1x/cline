@@ -262,6 +262,11 @@ export interface LanceDbStatus {
 	working: boolean;
 	/** Why it did not load, when it is installed and did not. */
 	error?: string;
+	/**
+	 * Installed and not loaded, because nothing here uses it: `working` is
+	 * then unknown rather than false.
+	 */
+	idle?: boolean;
 	/** Why it cannot run here at all. */
 	unsupported?: string;
 	/** What a download unpacks to, when known. */
@@ -269,13 +274,29 @@ export interface LanceDbStatus {
 	root: string;
 }
 
+/** Whether this process has already loaded LanceDB from that directory. */
+export function isLanceDbLoaded(
+	options: Pick<LanceDbRuntimeOptions, "directory" | "manifest">,
+): boolean {
+	return loaded.has(lanceDbRuntimeRoot(options));
+}
+
 /**
  * Whether LanceDB is installed and actually loads. Loading is the part
  * worth checking: the files being there says nothing about whether this
  * process, with its Node and its C library, can open the native library.
+ *
+ * But loading it is not free and cannot be undone: the native library
+ * starts a thread pool and stays in the process for its lifetime. With
+ * `load: false` an installed LanceDB that is not loaded yet is reported
+ * `idle` instead. On pandorum (2026-12-08) opening Settings, with the
+ * Library, Memory and the code index all off, loaded it into the extension
+ * host for the rest of the session only to say "working".
  */
 export function lanceDbStatus(
-	options: Pick<LanceDbRuntimeOptions, "directory" | "manifest">,
+	options: Pick<LanceDbRuntimeOptions, "directory" | "manifest"> & {
+		load?: boolean;
+	},
 ): LanceDbStatus {
 	const manifest = options.manifest ?? LANCEDB_RUNTIME_MANIFEST;
 	const unsupported = lanceDbUnsupportedReason({ manifest });
@@ -289,6 +310,9 @@ export function lanceDbStatus(
 	};
 	if (!isLanceDbInstalled(options)) {
 		return { ...base, installed: false, working: false };
+	}
+	if (options.load === false && !isLanceDbLoaded(options)) {
+		return { ...base, installed: true, working: false, idle: true };
 	}
 	try {
 		loadLanceDb(options);

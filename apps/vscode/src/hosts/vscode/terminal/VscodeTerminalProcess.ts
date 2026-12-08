@@ -25,6 +25,7 @@ import type { MarkerlessCompletionCause } from "@/services/telemetry/TelemetrySe
 import { Logger } from "@/shared/services/Logger"
 import { Osc633EventType, Osc633Parser } from "./osc633Parser"
 import { POWERSHELL_EXIT_CODE_PROPERTY } from "./powershell-profile"
+import type { PromptCheck } from "./shell-prompt-verdict"
 import { classifyShellPrompt, getLastLine, isPowerShellContinuationPrompt, isWindowsShellPrompt } from "./shellPromptHeuristics"
 import { shouldFallBackToTerminalSnapshot, terminalSnapshotFallbackMessage } from "./terminal-output-fallback"
 
@@ -89,6 +90,13 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 	private exitCode: number | null | undefined = undefined
 	/** The real exit code a PowerShell terminal reported (powershell-profile.ts). */
 	private reportedExitCode: number | undefined = undefined
+	/**
+	 * Whether the prompt this command ended at can be told apart: it ended
+	 * normally, with the markers, so a shell that prints the exit-code marker
+	 * at its prompt printed it here too. Undefined until the command ends.
+	 */
+	private promptCheck: PromptCheck | undefined = undefined
+	private foreignPrompt = false
 	private signal: NodeJS.Signals | null = null
 	private terminalClosedMidCommand = false
 	private unobservedCommand: UnobservedTerminalCommand | undefined
@@ -100,6 +108,8 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 	async run(terminal: vscode.Terminal, command: string) {
 		this.exitCode = undefined
 		this.reportedExitCode = undefined
+		this.promptCheck = undefined
+		this.foreignPrompt = false
 		this.signal = null
 		this.unobservedCommand = undefined
 
@@ -271,6 +281,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 			let didSeeCommandFinished = false
 			// No end of any kind, but the shell's prompt came back and stayed.
 			let promptReturned = false
+			let interrupted = false
 			// The last of everything printed since the command started, to see
 			// whether it ends on the shell's prompt.
 			let postCommandTail = ""
@@ -352,6 +363,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 
 				// Ctrl+C detection: if user presses Ctrl+C, treat as command terminated
 				if (data.includes("^C") || data.includes("\u0003")) {
+					interrupted = true
 					if (this.hotTimer) {
 						clearTimeout(this.hotTimer)
 					}
@@ -646,6 +658,17 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 			if (completedWithoutMarkers && !incompleteInput) {
 				this.markCommandUnobserved("markerlessShellIntegration")
 			}
+			this.promptCheck = {
+				checkable:
+					didSeeCommandExecuted &&
+					!completedWithoutMarkers &&
+					!incompleteInput &&
+					!promptReturned &&
+					!interrupted &&
+					!terminalClosed &&
+					!exitCodeEventTimedOut,
+				shellMarkerSeen: this.reportedExitCode !== undefined,
+			}
 			this.emit("completed", this.getCompletionDetails())
 			this.emit("continue")
 		} else {
@@ -787,7 +810,21 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 			signal: this.signal,
 			terminalClosed: this.terminalClosedMidCommand,
 			unobservedCommand: this.unobservedCommand,
+			...(this.foreignPrompt ? { endedAtForeignPrompt: true } : {}),
 		}
+	}
+
+	/** How the prompt this command ended at can be judged; see promptCheck. */
+	getPromptCheck(): PromptCheck | undefined {
+		return this.promptCheck
+	}
+
+	/**
+	 * The terminal manager's verdict: the command ended at a prompt that is not
+	 * the shell's, so something it started (a REPL) holds the terminal.
+	 */
+	markEndedAtForeignPrompt(): void {
+		this.foreignPrompt = true
 	}
 
 	// some processing to remove artifacts like '%' at the end of the buffer (it seems that since vsode uses % at the beginning of newlines in terminal, it makes its way into the stream)

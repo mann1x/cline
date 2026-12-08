@@ -9,6 +9,7 @@ import {
 } from "@/integrations/terminal/types"
 import { Logger } from "@/shared/services/Logger"
 import { isPowerShell, POWERSHELL_EXIT_CODE_REPORTER } from "./powershell-profile"
+import { judgeEndedPrompt } from "./shell-prompt-verdict"
 import { DEFAULT_MAX_TERMINALS, normalizeMaxTerminals, TerminalLimitReachedError } from "./terminal-limit"
 import { mergePromise, VscodeTerminalProcess } from "./VscodeTerminalProcess"
 import { TerminalInfo, TerminalRegistry } from "./VscodeTerminalRegistry"
@@ -106,6 +107,27 @@ export class VscodeTerminalManager {
 		}
 		terminalInfo.exitCodeReporter = true
 		return `${POWERSHELL_EXIT_CODE_REPORTER}; ${command}`
+	}
+
+	/**
+	 * Acts on which prompt a finished command ended at (shell-prompt-verdict.ts):
+	 * a terminal left at another program's prompt is not used again, and
+	 * closes at the next command, which ends the program holding it.
+	 */
+	static judgePrompt(
+		terminalInfo: TerminalInfo,
+		process: Pick<VscodeTerminalProcess, "getPromptCheck" | "markEndedAtForeignPrompt">,
+	): void {
+		const verdict = judgeEndedPrompt(process.getPromptCheck(), terminalInfo.shellMarkerSeen === true)
+		if (verdict === "shell") {
+			terminalInfo.shellMarkerSeen = true
+		} else if (verdict === "foreign") {
+			Logger.warn(
+				`[TerminalManager] Terminal ${terminalInfo.id} ended "${terminalInfo.lastCommand}" at a prompt that is not the shell's; closing it at the next command`,
+			)
+			process.markEndedAtForeignPrompt()
+			TerminalRegistry.queueTerminalForCleanup(terminalInfo, "left-in-a-program")
+		}
 	}
 
 	constructor() {
@@ -243,6 +265,7 @@ export class VscodeTerminalManager {
 		process.once("completed", () => {
 			Logger.log(`[TerminalManager] Terminal ${vscodeTerminalInfo.id} completed, setting busy to false`)
 			vscodeTerminalInfo.busy = false
+			VscodeTerminalManager.judgePrompt(vscodeTerminalInfo, process)
 		})
 		process.once("error", () => {
 			// A stream/API failure does not prove the launched command stopped, so

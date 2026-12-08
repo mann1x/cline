@@ -28,6 +28,7 @@ export default defineConfig({
 			"src/hosts/vscode/terminal/terminal-output-fallback.test.ts",
 			"src/hosts/vscode/terminal/ansiUtils.test.ts",
 			"src/hosts/vscode/terminal/powershell-profile.test.ts",
+			"src/hosts/vscode/terminal/shell-prompt-verdict.test.ts",
 			"src/shared/vsCodeSelectorUtils.test.ts",
 			"src/shared/services/log-file-sink.test.ts",
 			"src/shared/api-config-snapshot.test.ts",

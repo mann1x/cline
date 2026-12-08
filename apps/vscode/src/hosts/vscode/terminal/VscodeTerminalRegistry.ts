@@ -12,6 +12,11 @@ export interface TerminalInfo {
 	lastActive: number
 	/** The real-exit-code reporter is installed (powershell-profile.ts). */
 	exitCodeReporter?: boolean
+	/**
+	 * The shell has printed the exit-code marker at its prompt at least once,
+	 * so a command that ends without it ended at some other program's prompt.
+	 */
+	shellMarkerSeen?: boolean
 	pendingCwdChange?: string
 	cwdResolved?: {
 		resolve: () => void
@@ -28,9 +33,16 @@ export interface TerminalInfo {
  * never be confirmed, so every acquisition abandons the terminal it tried to
  * reuse. `unobserved-command` is a managed command whose completion Cerebriline lost
  * track of. `over-limit` is an idle terminal closed to make room for a new one
- * under the "Maximum terminals" setting.
+ * under the "Maximum terminals" setting. `left-in-a-program` is a terminal a
+ * command left at another program's prompt (a REPL waiting for keyboard
+ * input), which would take the next command as its own input.
  */
-export type TerminalCleanupReason = "abandoned-during-preparation" | "unobserved-command" | "over-limit" | "stopped"
+export type TerminalCleanupReason =
+	| "abandoned-during-preparation"
+	| "unobserved-command"
+	| "over-limit"
+	| "stopped"
+	| "left-in-a-program"
 
 /** The terminal name every Cline-created terminal carries. */
 export const CLINE_TERMINAL_NAME = "Cerebriline"

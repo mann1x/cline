@@ -30,6 +30,12 @@ export function describeLanceDb(lancedb: RetrievalStatus["lancedb"]): { state: s
 	if (!lancedb.installed) {
 		return { state: `LanceDB ${lancedb.version} is not downloaded`, tone: "off" }
 	}
+	if (lancedb.idle) {
+		return {
+			state: `LanceDB ${lancedb.version} is downloaded. It loads when the Library, Memory or a code index needs it.`,
+			tone: "off",
+		}
+	}
 	if (!lancedb.working) {
 		return {
 			state: `LanceDB ${lancedb.version} is downloaded but did not load: ${lancedb.error ?? "no reason given"}`,

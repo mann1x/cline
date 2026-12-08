@@ -1999,6 +1999,7 @@ export {
 	ensureLanceDb,
 	installLanceDb,
 	isLanceDbInstalled,
+	isLanceDbLoaded,
 	type LanceDbInstallProgress,
 	type LanceDbStatus,
 	LanceDbUnavailableError,

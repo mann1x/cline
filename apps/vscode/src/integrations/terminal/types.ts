@@ -50,6 +50,12 @@ export interface TerminalCompletionDetails {
 	 * must both derive from this value.
 	 */
 	unobservedCommand?: UnobservedTerminalCommand
+	/**
+	 * The command ended at a prompt that is not the shell's: something it
+	 * started -- an interactive Python, node, another shell -- now holds the
+	 * terminal and would take the next command as its own input.
+	 */
+	endedAtForeignPrompt?: boolean
 }
 
 export interface TerminalProcessEvents {

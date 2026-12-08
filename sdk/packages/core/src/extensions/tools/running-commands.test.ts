@@ -200,6 +200,21 @@ describe.runIf(posix)("a command that outlives its call", () => {
 		expect(refused.success).toBe(false);
 		expect(refused.error).toContain("Not run");
 	});
+
+	it("does not start an interpreter that would wait for keyboard input", async () => {
+		const t = tool();
+		const refused = await call(t, { commands: ["python3 - menu.py"] });
+		expect(refused.success).toBe(false);
+		expect(refused.error).toContain(
+			"`python3 -` starts an interactive interpreter",
+		);
+		// Its input given another way, it runs.
+		const ran = await call(t, {
+			commands: ["printf 'print(6*7)' | python3 -"],
+		});
+		expect(ran.success).toBe(true);
+		expect(ran.result).toContain("42");
+	});
 });
 
 describe.runIf(posix)("the still-running line", () => {

@@ -12,6 +12,8 @@ export interface RetrievalLanceDbStatus {
 	/** Installed, and the native library loaded in the extension host. */
 	working: boolean
 	error?: string
+	/** Installed and not loaded, because the Library, Memory and the code index are all off. */
+	idle?: boolean
 	/** Why it cannot run on this machine at all. */
 	unsupported?: string
 	installBytes?: number

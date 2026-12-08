@@ -361,6 +361,7 @@ export { scrapePage } from "../../../../sdk/packages/core/src/services/retrieval
 export {
 	installLanceDb,
 	isLanceDbInstalled,
+	isLanceDbLoaded,
 	lanceDbInstallBytes,
 	lanceDbStatus,
 	lanceDbUnsupportedReason,

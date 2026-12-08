@@ -4,6 +4,7 @@ import {
 	createEmbedPacer,
 	type EmbedPacer,
 	embedGateState,
+	isLanceDbLoaded,
 	lanceDbStatus,
 	memoryWorkspaceKey,
 	readServerLoad,
@@ -14,6 +15,7 @@ import {
 	sharedLibrary,
 	sharedMemory,
 } from "@cline/core"
+import { isCodeIndexWorkspace } from "@cline/shared"
 import type {
 	MemoryNoteView,
 	RetrievalAction,
@@ -363,6 +365,21 @@ export async function readEmbedderMonitor(fetcher: typeof fetch = fetch): Promis
 /** The last status read, for actions polled too often to read it again. */
 let lastStatus: RetrievalStatus | undefined
 
+/**
+ * Whether anything here uses LanceDB: the Library, Memory, or a code index
+ * for this folder (which needs an embedding model as well).
+ *
+ * Settings reads the status as soon as it opens, the provider page included,
+ * and the native library, once loaded, stays in the extension host with its
+ * thread pool until the host ends. On pandorum (2026-12-08) it was loaded
+ * that way with all three off, and was still there when the host ran out of
+ * memory. A status read loads it only when one of them is on.
+ */
+export function lanceDbInUse(folder: string, hasEmbedding: boolean): boolean {
+	const library = readLibrarySettings()
+	return library.enabled || readMemorySettings().enabled || (hasEmbedding && isCodeIndexWorkspace(library, folder))
+}
+
 export async function readRetrievalStatus(): Promise<RetrievalStatus> {
 	const path = await getCwd()
 	const embedding = readEmbeddingEndpoint()
@@ -370,17 +387,22 @@ export async function readRetrievalStatus(): Promise<RetrievalStatus> {
 	const libraryCounts = sharedLibrary().store.counts(embedding?.model)
 	const memory = sharedMemory()
 	const memoryCounts = memory.counts(embedding?.model)
+	const lanceDirectory = resolveLanceDbRuntimeDirectory()
+	const vectorsUsed = lanceDbInUse(path, embedding !== undefined) || isLanceDbLoaded({ directory: lanceDirectory })
 	// Opening LanceDB is what listing its sets takes; where it does not load,
-	// there are none to list and the box above says why.
-	const [libraryVectorSets, memoryVectorSets] = await Promise.all([
-		sharedLibrary()
-			.vectorSets(embedding?.model)
-			.catch(() => []),
-		memory.vectorSets(embedding?.model).catch(() => []),
-	])
+	// there are none to list and the box above says why. Where nothing uses
+	// it, it is not opened just to list them: see lanceDbInUse.
+	const [libraryVectorSets, memoryVectorSets] = vectorsUsed
+		? await Promise.all([
+				sharedLibrary()
+					.vectorSets(embedding?.model)
+					.catch(() => []),
+				memory.vectorSets(embedding?.model).catch(() => []),
+			])
+		: [[], []]
 	const status: RetrievalStatus = {
 		lancedb: {
-			...lanceDbStatus({ directory: resolveLanceDbRuntimeDirectory() }),
+			...lanceDbStatus({ directory: lanceDirectory, load: vectorsUsed }),
 			installing: install.installing,
 			...(install.progress ? { progress: install.progress } : {}),
 			...(install.lastError ? { lastInstallError: install.lastError } : {}),

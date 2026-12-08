@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
@@ -49,8 +49,8 @@ vi.mock("@/hosts/host-provider", () => ({
 	},
 }))
 
-import { closeSharedCodeIndex, sharedLibrary, sharedMemory } from "@cline/core"
-import { readRetrievalStatus, runRetrievalAction } from "./retrieval-status"
+import { closeSharedCodeIndex, resolveLanceDbRuntimeDirectory, sharedLibrary, sharedMemory } from "@cline/core"
+import { lanceDbInUse, readRetrievalStatus, runRetrievalAction } from "./retrieval-status"
 
 describe("what the Library and Memory panels ask of the host", () => {
 	let root: string
@@ -86,6 +86,40 @@ describe("what the Library and Memory panels ask of the host", () => {
 		expect(status.embedJobs).toEqual({})
 		expect(status.memory).toMatchObject({ enabled: false, notes: 0, memories: [{ name: "main", main: true, notes: 0 }] })
 		expect(status.workspace).toEqual({ path: "C:\\Dev\\tally", key: "c:/dev/tally", name: "tally" })
+	})
+
+	it("leaves an installed LanceDB unloaded while the Library, Memory and the code index are off", async () => {
+		// Installed as far as the marker says, with nothing loadable behind it:
+		// a status that tried to load it would come back with an error.
+		const runtime = join(resolveLanceDbRuntimeDirectory(), "0.39.0")
+		mkdirSync(runtime, { recursive: true })
+		writeFileSync(join(runtime, ".installed.json"), JSON.stringify({ version: "0.39.0" }))
+		try {
+			const status = await readRetrievalStatus()
+			expect(status.lancedb).toMatchObject({ installed: true, working: false, idle: true })
+			expect(status.lancedb.error).toBeUndefined()
+		} finally {
+			rmSync(runtime, { recursive: true, force: true })
+		}
+	})
+
+	it("counts LanceDB as used by the Library, Memory, or this folder's code index with an embedding model", () => {
+		const saved = { ...host.settings }
+		try {
+			expect(lanceDbInUse("C:\\Dev\\tally", true)).toBe(false)
+			host.settings.libraryEnabled = true
+			expect(lanceDbInUse("C:\\Dev\\tally", false)).toBe(true)
+			host.settings.libraryEnabled = false
+			host.settings.memoryEnabled = true
+			expect(lanceDbInUse("C:\\Dev\\tally", false)).toBe(true)
+			host.settings.memoryEnabled = false
+			host.settings.librarySettings = JSON.stringify({ codeIndexWorkspaces: ["c:\\dev\\tally"] })
+			expect(lanceDbInUse("C:\\Dev\\tally", false)).toBe(false)
+			expect(lanceDbInUse("C:\\Dev\\tally", true)).toBe(true)
+			expect(lanceDbInUse("C:\\Dev\\other", true)).toBe(false)
+		} finally {
+			host.settings = saved
+		}
 	})
 
 	it("makes a memory for the workspace, refuses the name twice, and answers with the status after", async () => {

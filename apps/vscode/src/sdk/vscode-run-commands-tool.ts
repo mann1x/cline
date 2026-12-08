@@ -57,6 +57,10 @@ export const FOREGROUND_COMMAND_AUTO_PROCEED_MS = 300 * 1000
 /** How long a stopped command gets to end after Ctrl+C before its terminal is closed. */
 const STOP_GRACE_MS = 3000
 
+/** What the model is told when a command left its terminal inside an interactive program. */
+export const FOREIGN_PROMPT_MESSAGE =
+	"[This command did not return to the shell. It left a program waiting at its own prompt for keyboard input: an interactive Python, node or shell, as `python -`, a bare `python` or `node`, or `python -i` start. Nothing can type into it from here, so the terminal is closed before the next command, which ends that program, and the next command runs in a fresh terminal. To run code, pass it as a script file or with `-c` / `-e`.]"
+
 /**
  * Cap on the "Proceed While Running" log file. A detached devserver can log
  * for days; once the cap is hit we stop appending and note the truncation.
@@ -578,6 +582,14 @@ export async function executeForeground(
 						? `[Command completion could not be observed; the command may still be running and must not be assumed to have succeeded. ${lifecycle}]\n${output}`
 						: `[Command completion could not be observed; the command may still be running and must not be assumed to have succeeded. ${lifecycle}]`
 				throw new CommandExitError(1, result)
+			}
+
+			// The command handed the terminal to an interactive program (see
+			// VscodeTerminalManager.judgePrompt). Whatever it printed is kept,
+			// but this is never a success: the program it started is still
+			// waiting, and what it printed last is its prompt, not a result.
+			if (completionDetails?.endedAtForeignPrompt) {
+				throw new CommandExitError(1, output.length > 0 ? `${FOREIGN_PROMPT_MESSAGE}\n${output}` : FOREIGN_PROMPT_MESSAGE)
 			}
 
 			// Plumb the exit code from onDidEndTerminalShellExecution through to the tool

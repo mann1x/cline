@@ -47,6 +47,7 @@ import {
 	TimeoutError,
 	withTimeout,
 } from "./helpers";
+import { describeInteractiveStart } from "./interactive-start-check";
 import {
 	createSecretRedactor,
 	describeQaCredentials,
@@ -320,16 +321,20 @@ async function executeShellCommands(
 	// All checked before any starts, so commands still start in the order given.
 	const shell = options.shell;
 	const refusals = await Promise.all(
-		commands.map(async (command) =>
-			shell && (typeof command === "string" || !("args" in command))
-				? describeSyntaxRefusal(
-						await checkShellSyntax(
-							shell,
-							typeof command === "string" ? command : command.command,
-						),
-					)
-				: undefined,
-		),
+		commands.map(async (command) => {
+			const text =
+				typeof command === "string"
+					? command
+					: "args" in command
+						? [command.command, ...(command.args ?? [])].join(" ")
+						: command.command;
+			const syntax =
+				shell && (typeof command === "string" || !("args" in command))
+					? describeSyntaxRefusal(await checkShellSyntax(shell, text))
+					: undefined;
+			// Parsed, and would then wait at an interpreter's prompt for ever.
+			return syntax ?? describeInteractiveStart(text);
+		}),
 	);
 
 	return Promise.all(

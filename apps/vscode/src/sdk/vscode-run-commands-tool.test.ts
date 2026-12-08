@@ -544,6 +544,26 @@ describe("executeForeground", () => {
 		}
 	})
 
+	it("fails a command that left the terminal at an interpreter's prompt, keeping what it printed", async () => {
+		// pandorum, 2026-12-08: `python - 'file.html'` came back as a finished,
+		// successful command whose output was Python's banner.
+		const process = createFakeTerminalProcess({
+			lines: ["Python 3.14.7 (main, Aug  8 2026, 21:15:19)"],
+			completionDetails: { exitCode: 0, endedAtForeignPrompt: true },
+		})
+
+		try {
+			await executeForeground("python - 'file.html'", "/workspace", createFakeTerminalManager(process), 1000)
+			expect.unreachable("expected executeForeground to reject a command left at a foreign prompt")
+		} catch (error) {
+			expect(error).toBeInstanceOf(CommandExitError)
+			const output = (error as InstanceType<typeof CommandExitError>).output
+			expect(output).toContain("This command did not return to the shell")
+			expect(output).toContain("the next command runs in a fresh terminal")
+			expect(output).toContain("Python 3.14.7")
+		}
+	})
+
 	it("says markerless terminals will be preserved when completion cannot be observed", async () => {
 		const process = createFakeTerminalProcess({
 			completionDetails: {
