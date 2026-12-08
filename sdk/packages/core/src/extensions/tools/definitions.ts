@@ -305,6 +305,8 @@ async function executeShellCommands(
 		waitSeconds?: unknown;
 		/** The call's `colors`: keep escape sequences, written out. */
 		colors?: boolean;
+		/** Commands run in a terminal with a screen (interactive-start-check.ts). */
+		terminal?: boolean;
 	},
 ): Promise<ToolOperationResult[]> {
 	const { executor, cwd, context, timeoutMs, timeoutSource, telemetry } =
@@ -332,8 +334,11 @@ async function executeShellCommands(
 				shell && (typeof command === "string" || !("args" in command))
 					? describeSyntaxRefusal(await checkShellSyntax(shell, text))
 					: undefined;
-			// Parsed, and would then wait at an interpreter's prompt for ever.
-			return syntax ?? describeInteractiveStart(text);
+			// Parsed, and would then wait for keyboard input for ever.
+			return (
+				syntax ??
+				describeInteractiveStart(text, { shell, terminal: options.terminal })
+			);
 		}),
 	);
 
@@ -1252,6 +1257,12 @@ export function createShellTool(
 		 * a screenshot request gets the screen as text instead.
 		 */
 		createRenderDriver?: () => RenderDriver | Promise<RenderDriver>;
+		/**
+		 * Commands run in a terminal with a screen (a VS Code terminal) rather
+		 * than as a process with pipes: a pager or a full-screen program would
+		 * hold it (interactive-start-check.ts).
+		 */
+		terminal?: boolean;
 	} = {},
 ): AgentTool<unknown, ToolOperationResult[]> {
 	const timeoutMs = config.bashTimeoutMs ?? 30000;
@@ -1385,6 +1396,7 @@ export function createShellTool(
 				shell: describedShell ?? resolveShell(),
 				waitSeconds: fields?.wait_seconds,
 				colors: fields?.colors === true,
+				terminal: config.terminal === true,
 			});
 			// A command still running with a window up says so.
 			return await noteCommandWindows(

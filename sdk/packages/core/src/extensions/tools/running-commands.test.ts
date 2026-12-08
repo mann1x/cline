@@ -206,7 +206,7 @@ describe.runIf(posix)("a command that outlives its call", () => {
 		const refused = await call(t, { commands: ["python3 - menu.py"] });
 		expect(refused.success).toBe(false);
 		expect(refused.error).toContain(
-			"`python3 -` starts an interactive interpreter",
+			"`python3 - menu.py` starts an interactive interpreter",
 		);
 		// Its input given another way, it runs.
 		const ran = await call(t, {

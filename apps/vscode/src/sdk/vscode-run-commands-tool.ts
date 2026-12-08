@@ -27,6 +27,7 @@ import { ClineTempManager } from "@services/temp"
 import * as fs from "fs"
 import { StateManager } from "@/core/storage/StateManager"
 import { createVscodeRenderDriver } from "@/hosts/vscode/browser-support"
+import { terminalHolders } from "@/hosts/vscode/terminal/terminal-holders"
 import { describeTerminalLimitFallback, TerminalLimitReachedError } from "@/hosts/vscode/terminal/terminal-limit"
 import type { VscodeTerminalManager } from "@/hosts/vscode/terminal/VscodeTerminalManager"
 import { MAX_UNRETRIEVED_LINES } from "@/integrations/terminal/constants"
@@ -555,7 +556,13 @@ export async function executeForeground(
 			})
 
 			if (detachedLog !== undefined) {
-				return formatDetachedResult(detachedLog.path, output, detachReason ?? "timeout")
+				const result = formatDetachedResult(detachedLog.path, output, detachReason ?? "timeout")
+				if (detachReason === "user") {
+					return result
+				}
+				// Still going at the timeout: a build, a server, or a program at its prompt.
+				const holders = await terminalHolders(terminalInfo.terminal.processId)
+				return holders ? `${result}\n${holders}` : result
 			}
 
 			const completionDetails = process.getCompletionDetails?.()
@@ -577,11 +584,10 @@ export async function executeForeground(
 					disposition === "disposeBeforeNextTerminalAcquisition"
 						? "The terminal remains open for now, but starting another foreground command will attempt to close it, stopping the command if it is still running."
 						: "The terminal has been left open and will not be closed automatically."
-				const result =
-					output.length > 0
-						? `[Command completion could not be observed; the command may still be running and must not be assumed to have succeeded. ${lifecycle}]\n${output}`
-						: `[Command completion could not be observed; the command may still be running and must not be assumed to have succeeded. ${lifecycle}]`
-				throw new CommandExitError(1, result)
+				// What is under the shell says whether it is still running, and what.
+				const holders = await terminalHolders(terminalInfo.terminal.processId)
+				const notice = `[Command completion could not be observed; the command may still be running and must not be assumed to have succeeded. ${lifecycle}${holders ? ` ${holders}` : ""}]`
+				throw new CommandExitError(1, output.length > 0 ? `${notice}\n${output}` : notice)
 			}
 
 			// The command handed the terminal to an interactive program (see
@@ -589,7 +595,9 @@ export async function executeForeground(
 			// but this is never a success: the program it started is still
 			// waiting, and what it printed last is its prompt, not a result.
 			if (completionDetails?.endedAtForeignPrompt) {
-				throw new CommandExitError(1, output.length > 0 ? `${FOREIGN_PROMPT_MESSAGE}\n${output}` : FOREIGN_PROMPT_MESSAGE)
+				const holders = await terminalHolders(terminalInfo.terminal.processId)
+				const notice = holders ? `${FOREIGN_PROMPT_MESSAGE}\n[${holders}]` : FOREIGN_PROMPT_MESSAGE
+				throw new CommandExitError(1, output.length > 0 ? `${notice}\n${output}` : notice)
 			}
 
 			// Plumb the exit code from onDidEndTerminalShellExecution through to the tool
@@ -668,6 +676,9 @@ export function createVscodeRunCommandsTool(options: VscodeRunCommandsToolOption
 		qaCredentials: options.qaCredentials,
 		// render_image's browser, for "screenshot": true.
 		createRenderDriver: createVscodeRenderDriver,
+		// A terminal has a screen, so a pager or a full-screen program holds
+		// it; a background process has pipes (interactive-start-check.ts).
+		terminal: (options.vscodeTerminalExecutionMode ?? "vscodeTerminal") === "vscodeTerminal",
 	})
 }
 

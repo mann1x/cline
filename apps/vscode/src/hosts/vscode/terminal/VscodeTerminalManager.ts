@@ -8,7 +8,7 @@ import {
 	type TerminalProcessResultPromise as ITerminalProcessResultPromise,
 } from "@/integrations/terminal/types"
 import { Logger } from "@/shared/services/Logger"
-import { isPowerShell, POWERSHELL_EXIT_CODE_REPORTER } from "./powershell-profile"
+import { exitCodeReporterFor } from "./shell-exit-markers"
 import { judgeEndedPrompt } from "./shell-prompt-verdict"
 import { DEFAULT_MAX_TERMINALS, normalizeMaxTerminals, TerminalLimitReachedError } from "./terminal-limit"
 import { mergePromise, VscodeTerminalProcess } from "./VscodeTerminalProcess"
@@ -97,16 +97,21 @@ export class VscodeTerminalManager {
 	}
 
 	/**
-	 * The command as sent: the first one in a PowerShell terminal carries the
-	 * real-exit-code reporter in front (powershell-profile.ts), once per
-	 * terminal. One line, so the command keeps its own line in the history.
+	 * The command as sent: the first one in a bash, zsh, fish or PowerShell
+	 * terminal carries the statement that makes the shell mark its own prompts
+	 * (shell-exit-markers.ts), once per terminal. One line, so the command
+	 * keeps its own line in the history.
 	 */
 	static withExitCodeReporter(terminalInfo: TerminalInfo, command: string): string {
-		if (terminalInfo.exitCodeReporter || !isPowerShell(VscodeTerminalManager.effectiveShellPath(terminalInfo.shellPath))) {
+		if (terminalInfo.exitCodeReporter) {
+			return command
+		}
+		const reporter = exitCodeReporterFor(VscodeTerminalManager.effectiveShellPath(terminalInfo.shellPath))
+		if (!reporter) {
 			return command
 		}
 		terminalInfo.exitCodeReporter = true
-		return `${POWERSHELL_EXIT_CODE_REPORTER}; ${command}`
+		return `${reporter}; ${command}`
 	}
 
 	/**

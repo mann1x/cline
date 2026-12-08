@@ -1,4 +1,5 @@
 import { imageSize, screenshotSizeNote } from "./image-size";
+import { describeInteractiveStart } from "./interactive-start-check";
 import { openPortForward, type PortForward } from "./remote-port-forward";
 /**
  * Remote terminals: Open Terminal machines, reached through Open WebUI.
@@ -73,6 +74,18 @@ export const REMOTE_TERMINAL_TOOL_NAMES = {
 
 /** The environment variable that marks every process a `remote_run` command starts. */
 export const RUN_MARKER_VARIABLE = "CEREBRILINE_RUN";
+
+/**
+ * Set for every command. Each one runs in a terminal whose TERM is
+ * `unknown`, where `less` stops at "terminal is not fully functional" even
+ * for one line, so `git log`, `git diff`, `git branch` and `man ls`, which
+ * page through it, waited until the timeout (solidpc-bench-app, 2026-12-08).
+ * `cat` as the pager prints and ends; man, systemd and psql read PAGER too.
+ */
+export const REMOTE_RUN_ENV: Readonly<Record<string, string>> = {
+	PAGER: "cat",
+	GIT_PAGER: "cat",
+};
 
 /**
  * A POSIX shell command that kills every process carrying `marker`, other
@@ -923,6 +936,16 @@ export function createRemoteTerminalTools(
 						"Give a `command` to run, or a `process_id` to wait for.",
 					);
 				}
+				// Open Terminal runs each command in a terminal of its own (a
+				// 24x80 pty with TERM=unknown, solidpc-bench-app 2026-12-08), in a
+				// POSIX shell: a REPL, a database prompt or a pager would wait
+				// there, with nobody to type, until the timeout.
+				const waits = describeInteractiveStart(input.command, {
+					terminal: true,
+					shell: "bash",
+					env: { ...REMOTE_RUN_ENV, TERM: "unknown" },
+				});
+				if (waits) throw new RemoteTerminalError(waits);
 				const marker = randomUUID().replace(/-/g, "");
 				emit({
 					type: "command",
@@ -937,7 +960,11 @@ export function createRemoteTerminalTools(
 						body: {
 							command: input.command,
 							cwd: inside(workspace, input.cwd),
-							env: { HOME: workspace, [RUN_MARKER_VARIABLE]: marker },
+							env: {
+								HOME: workspace,
+								...REMOTE_RUN_ENV,
+								[RUN_MARKER_VARIABLE]: marker,
+							},
 						},
 						signal: context.signal,
 					});

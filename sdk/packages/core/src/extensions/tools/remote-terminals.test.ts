@@ -197,6 +197,62 @@ describe("remote terminals: offering", () => {
 });
 
 describe("remote_run", () => {
+	it("refuses a command that would wait for keyboard input, and runs the forms that do not", async () => {
+		const { calls, fetchImpl } = fakeOpenWebUi(
+			withWorkspace(() => ({
+				json: {
+					id: "p1",
+					status: "done",
+					exit_code: 0,
+					output: [{ data: "42\r\n" }],
+				},
+			})),
+		);
+		const tools = createRemoteTerminalTools({
+			getConfig: () => CONFIG,
+			fetchImpl,
+		});
+		// Each command gets a terminal there (TERM=unknown): a pager waits, `-F` or not.
+		const refused = [
+			"python3",
+			"psql -U postgres",
+			"cd src && node",
+			"sqlite3 app.db",
+			"less README.md",
+			"less -F README.md",
+			"git log | less",
+			"top",
+		];
+		for (const command of refused) {
+			await expect(
+				tool(tools, "remote_run").execute(
+					{ terminal: "bench-app", command },
+					context(),
+				),
+			).rejects.toThrow(/^Not run: .*in a terminal it would hold the terminal/);
+		}
+		expect(
+			calls.some((call) => refused.includes(String(call.body?.command))),
+		).toBe(false);
+		// Pagers are off for every command, so what pages through them prints.
+		for (const command of [
+			"printf 'print(6*7)' | python3 -",
+			"git log",
+			"man ls",
+			"top -b -n 1",
+			"less README.md | cat",
+		]) {
+			await expect(
+				tool(tools, "remote_run").execute(
+					{ terminal: "bench-app", command },
+					context(),
+				),
+			).resolves.toContain("exit 0");
+		}
+		const run = calls.find((call) => call.body?.command === "git log") as Call;
+		expect(run.body?.env).toMatchObject({ PAGER: "cat", GIT_PAGER: "cat" });
+	});
+
 	it("goes through Open WebUI's machine proxy, in the session's workspace, with HOME there", async () => {
 		const records: RemoteWorkspaceRecord[] = [];
 		const { calls, fetchImpl } = fakeOpenWebUi(
