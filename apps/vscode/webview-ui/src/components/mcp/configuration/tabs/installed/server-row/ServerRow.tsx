@@ -15,7 +15,7 @@ import {
 	VSCodePanelTab,
 	VSCodePanelView,
 } from "@vscode/webview-ui-toolkit/react"
-import { RefreshCcwIcon, Trash2Icon } from "lucide-react"
+import { LogOutIcon, RefreshCcwIcon, Trash2Icon } from "lucide-react"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
@@ -60,6 +60,7 @@ const ServerRow = ({
 	const [isExpanded, setIsExpanded] = useState(false)
 	const [isDeleting, setIsDeleting] = useState(false)
 	const [isRestarting, setIsRestarting] = useState(false)
+	const [isSigningOut, setIsSigningOut] = useState(false)
 
 	// Check if user is managed by remote config and if this server is remote-managed.
 	// Remote MCP servers from enterprise config are always URL-based (SSE/HTTP).
@@ -250,6 +251,26 @@ const ServerRow = ({
 						title="Restart Server"
 						variant="icon">
 						<RefreshCcwIcon />
+					</Button>
+				)}
+				{/* Signed in with OAuth: sign out without opening the row
+				    (mann1x/cline#120 asked for it, not finding it under Account). */}
+				{!server.error && server.oauthRequired && server.oauthAuthStatus === "authenticated" && (
+					<Button
+						disabled={isSigningOut || server.status === "connecting"}
+						onClick={(e) => {
+							e.stopPropagation()
+							setIsSigningOut(true)
+							McpServiceClient.signOutMcpServer(StringRequest.create({ value: server.name }))
+								.catch(() => {
+									// The row shows the error the extension recorded.
+								})
+								.finally(() => setIsSigningOut(false))
+						}}
+						size="icon"
+						title="Sign out of this server (to sign in with other credentials)"
+						variant="icon">
+						<LogOutIcon />
 					</Button>
 				)}
 				{!server.error && hasTrashIcon && (
