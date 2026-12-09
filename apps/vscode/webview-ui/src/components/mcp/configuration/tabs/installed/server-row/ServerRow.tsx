@@ -24,6 +24,7 @@ import { useExtensionState } from "@/context/ExtensionStateContext"
 import { cn } from "@/lib/utils"
 import { McpServiceClient } from "@/services/grpc-client"
 import type { MarketplaceMcpMetadata } from "../ServersToggleList"
+import McpCredentialsEditor from "./McpCredentialsEditor"
 import McpOAuthAccountActions from "./McpOAuthAccountActions"
 import McpOAuthClientEditor from "./McpOAuthClientEditor"
 import McpPromptRow from "./McpPromptRow"
@@ -353,6 +354,10 @@ const ServerRow = ({
 					    rather than in the settings file (mann1x/cline#63). */}
 					{isRemoteServer && !isRemoteManagedServer && <McpOAuthClientEditor server={server} />}
 
+					{/* A wrong or expired API key fails here too, and the row
+					    cannot be opened while it does (mann1x/cline#120). */}
+					{!isRemoteManagedServer && <McpCredentialsEditor server={server} />}
+
 					{!isRemoteManagedServer && (
 						<Button
 							className="m-2.5 mt-0 max-w-[calc(100%-20px)]"
@@ -450,6 +455,12 @@ const ServerRow = ({
 							<div className="mx-1.5 mb-2.5">
 								<label className="block mb-1 text-[13px]">Account</label>
 								<McpOAuthAccountActions className="flex gap-2" server={server} />
+							</div>
+						)}
+						{!isRemoteManagedServer && (
+							<div className="mx-1.5 mb-2.5">
+								<label className="block mb-1 text-[13px]">Credentials</label>
+								<McpCredentialsEditor className="w-full" server={server} />
 							</div>
 						)}
 						<Button

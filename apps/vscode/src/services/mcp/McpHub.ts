@@ -42,6 +42,7 @@ import {
 	setVscodeMcpToolsAutoApproved,
 	VSCODE_MCP_SERVER_NAME,
 } from "@/sdk/vscode-lm-mcp-tools"
+import { applyCredentialChanges, type McpCredentialChange } from "@/shared/mcp-credentials"
 import { fetch } from "@/shared/net"
 import { ShowMessageType } from "@/shared/proto/host/window"
 import { Logger } from "@/shared/services/Logger"
@@ -2353,6 +2354,44 @@ export class McpHub {
 			HostProvider.window.showMessage({
 				type: ShowMessageType.ERROR,
 				message: `Failed to set the OAuth client: ${error instanceof Error ? error.message : String(error)}`,
+			})
+			throw error
+		}
+	}
+
+	/**
+	 * Set, remove or clear a server's credentials: its headers when it is
+	 * reached over the network, its environment when Cerebriline starts it
+	 * (shared/mcp-credentials.ts). Written to the settings file, then the
+	 * server reconnects with them. Nothing here logs or shows a value.
+	 */
+	public async updateServerCredentialsRPC(
+		serverName: string,
+		request: { changes: McpCredentialChange[]; clearAll?: boolean },
+	): Promise<McpServer[]> {
+		try {
+			const settingsPath = await getMcpSettingsFilePathHelper(await this.getSettingsDirectoryPath())
+			await updateMcpSettingsFile(settingsPath, (parsed) => {
+				const servers = parsed.mcpServers as Record<string, Record<string, unknown>>
+				if (!servers[serverName]) {
+					throw new Error(`Server "${serverName}" not found in settings`)
+				}
+				servers[serverName] = applyCredentialChanges(servers[serverName], request.changes, request.clearAll === true)
+				parsed.mcpServers = servers
+				return parsed
+			})
+
+			const config = await this.readPostWriteMcpSettings()
+			await this.updateServerConnectionsRPC(config.mcpServers as Record<string, McpServerConfig>)
+
+			const serverOrder = Object.keys(config.mcpServers || {})
+			return this.getSortedMcpServers(serverOrder)
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error)
+			Logger.error(`Failed to update the credentials of ${serverName}: ${message}`)
+			HostProvider.window.showMessage({
+				type: ShowMessageType.ERROR,
+				message: `Failed to update the credentials of ${serverName}: ${message}`,
 			})
 			throw error
 		}

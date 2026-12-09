@@ -8,6 +8,7 @@ import {
 	McpTool as ProtoMcpTool,
 } from "@shared/proto/cline/mcp"
 import { McpOAuthAuthStatus, McpPrompt, McpPromptArgument, McpResource, McpResourceTemplate, McpServer, McpTool } from "../../mcp"
+import { redactMcpServerConfig } from "../../mcp-credentials"
 
 // Helper to convert TS status to Proto enum
 function convertMcpStatusToProto(status: McpServer["status"]): McpServerStatus {
@@ -24,7 +25,9 @@ function convertMcpStatusToProto(status: McpServer["status"]): McpServerStatus {
 export function convertMcpServersToProtoMcpServers(mcpServers: McpServer[]): ProtoMcpServer[] {
 	const protoServers: ProtoMcpServer[] = mcpServers.map((server) => ({
 		name: server.name,
-		config: server.config,
+		// Never the credentials: the webview reads the URL, the timeout and
+		// the OAuth client id from it (shared/mcp-credentials.ts).
+		config: redactMcpServerConfig(server.config),
 		status: convertMcpStatusToProto(server.status),
 		error: server.error,
 

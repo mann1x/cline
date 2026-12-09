@@ -31,6 +31,7 @@ export default defineConfig({
 			"src/hosts/vscode/terminal/shell-prompt-verdict.test.ts",
 			"src/hosts/vscode/terminal/terminal-holders.test.ts",
 			"src/hosts/vscode/terminal/shell-exit-markers.test.ts",
+			"src/shared/mcp-credentials.test.ts",
 			"src/shared/vsCodeSelectorUtils.test.ts",
 			"src/shared/services/log-file-sink.test.ts",
 			"src/shared/api-config-snapshot.test.ts",
