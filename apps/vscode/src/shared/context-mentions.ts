@@ -43,6 +43,7 @@ Mention regex:
 	- The exact word 'problems'.
   - The exact word 'terminal'.
 	- The exact word 'git-changes'.
+	- The exact word 'debug'.
   - It ensures that any trailing punctuation marks (such as ',', '.', '!', etc.) are not included in the matched mention, allowing the punctuation to follow the mention naturally in the text.
 
 - **Global Regex**:
@@ -60,6 +61,7 @@ export const mentionRegex = new RegExp(
 		`|problems\\b` + // Exact word 'problems'
 		`|terminal\\b` + // Exact word 'terminal'
 		`|git-changes\\b` + // Exact word 'git-changes'
+		`|debug\\b` + // Exact word 'debug': the debug session's state
 		`)` +
 		`(?=[.,;:!?()]*(?=[\\s\\r\\n]|$))`, // Lookahead for trailing punctuation (multiple allowed)
 )

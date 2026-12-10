@@ -1457,6 +1457,20 @@ export {
 	formatCodeHits,
 	semanticSearchForAgent,
 } from "./extensions/tools/code-search";
+// The state of the program being debugged, read through the host's debug API.
+export {
+	createDebugSnapshotTool,
+	DEBUG_SNAPSHOT_MAX_CHARS,
+	DEBUG_SNAPSHOT_TOOL_DESCRIPTION,
+	DEBUG_SNAPSHOT_TOOL_INPUT_SCHEMA,
+	DEBUG_SNAPSHOT_TOOL_NAME,
+	type DebugSnapshot,
+	type DebugSnapshotRequest,
+	type DebugSnapshotToolOptions,
+	type DebugVariableNode,
+	formatDebugSnapshot,
+	parseDebugSnapshotRequest,
+} from "./extensions/tools/debug-snapshot";
 // The bracket scanner is host-independent and two hosts want it: the checker
 // above, and VS Code's own `check_file`, which pairs it with the language
 // servers this one has no access to.

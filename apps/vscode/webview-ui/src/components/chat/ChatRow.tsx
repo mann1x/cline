@@ -129,6 +129,7 @@ const GENERIC_TOOL_VERBS: Record<string, string> = {
 	// before the rename still renders its sentence rather than a bare name.
 	code_intel: "Cerebriline asked the language server:",
 	commit: "Cerebriline committed:",
+	debug_snapshot: "Cerebriline read the debug session:",
 	edit_image: "Cerebriline edited an image:",
 	generate_icon: "Cerebriline made an icon:",
 	generate_image: "Cerebriline generated an image:",

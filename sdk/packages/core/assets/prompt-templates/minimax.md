@@ -307,6 +307,9 @@ In each case the alternative is `search_codebase`, which is the thing this tool 
 
 **Output:** plain text, one result per line as `file:line:column` followed by that source line, so you can go straight to the one you want rather than reading each candidate. `hover` returns the signature and documentation as text instead, and `document_symbols` and `workspace_symbols` name each symbol's kind. **An empty answer:** definite for `definition`, `references`, `implementations`, `type_definition`, `callers` and `hover` — the server resolved the symbol and nothing matched, so do not re-ask as a text search. Not definite for `workspace_symbols`, which reads a project index that does not cover script embedded in `.html` or other template files; it says so when it comes back empty, and `document_symbols` or `search_codebase` is the right next step. **A `does not parse` line in front of an answer** means the server answered from a partial parse — fix the syntax first, with `check_file`.
 
+# tool: debug_snapshot
+{{DEFAULT}}
+
 # tool: generate_image
 Generate an image from a text description and save it into the workspace. Call shape: `generate_image(prompt: string, path?: string, size?: string)`.
 

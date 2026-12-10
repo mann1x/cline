@@ -84,6 +84,7 @@ export enum ContextMenuOptionType {
 	Folder = "folder",
 	Problems = "problems",
 	Terminal = "terminal",
+	Debug = "debug",
 	URL = "url",
 	Git = "git",
 	NoResults = "noResults",
@@ -106,7 +107,7 @@ function getContextMenuEntries(): ContextMenuOptionType[] {
 		ContextMenuOptionType.File,
 	]
 	if (PLATFORM_CONFIG.supportsTerminalMentions) {
-		entries.splice(2, 0, ContextMenuOptionType.Terminal)
+		entries.splice(2, 0, ContextMenuOptionType.Terminal, ContextMenuOptionType.Debug)
 	}
 	return entries
 }
@@ -190,6 +191,9 @@ export function getContextMenuOptions(
 	}
 	if ("problems".startsWith(lowerQuery)) {
 		suggestions.push({ type: ContextMenuOptionType.Problems })
+	}
+	if (PLATFORM_CONFIG.supportsTerminalMentions && "debug".startsWith(lowerQuery)) {
+		suggestions.push({ type: ContextMenuOptionType.Debug })
 	}
 	if (query.startsWith("http")) {
 		suggestions.push({ type: ContextMenuOptionType.URL, value: query })

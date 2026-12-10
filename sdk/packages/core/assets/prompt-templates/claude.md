@@ -443,6 +443,9 @@ Output: plain text, one result per line as `file:line:column` followed by that l
 
 It is the wrong tool for text that is not a symbol: strings, comments, config keys. Those go to `search_codebase`.
 
+# tool: debug_snapshot
+{{DEFAULT}}
+
 # tool: generate_image
 {{DEFAULT}}
 

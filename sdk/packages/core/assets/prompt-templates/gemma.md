@@ -227,6 +227,9 @@ Query the language servers for semantic information. Use this instead of `search
 - **Output:** Plain text. `hover` returns documentation; others return `file:line:column` and the source line.
 {{DEFAULT}}
 
+# tool: debug_snapshot
+{{DEFAULT}}
+
 # tool: generate_image
 {{DEFAULT}}
 

@@ -55,6 +55,7 @@ export const COMPUTED_TOOL_NAMES = ["run_commands", "skills", "task_plan"];
 export const HOST_TOOL_NAMES = [
 	"check_file",
 	"ask_lsp",
+	"debug_snapshot",
 	"switch_to_act_mode",
 	"browser",
 	"generate_image",

@@ -24,6 +24,10 @@ import {
 	TRANSCRIBE_AUDIO_TOOL_NAME,
 } from "../tools/audio-tools";
 import {
+	DEBUG_SNAPSHOT_TOOL_INPUT_SCHEMA,
+	DEBUG_SNAPSHOT_TOOL_NAME,
+} from "../tools/debug-snapshot";
+import {
 	createApplyPatchTool,
 	createAskQuestionTool,
 	createAwkTool,
@@ -138,6 +142,10 @@ export const HOST_TOOL_INPUT_SCHEMAS: readonly {
 	{
 		name: JEV_TOOL_NAME,
 		inputSchema: JEV_TOOL_INPUT_SCHEMA,
+	},
+	{
+		name: DEBUG_SNAPSHOT_TOOL_NAME,
+		inputSchema: DEBUG_SNAPSHOT_TOOL_INPUT_SCHEMA,
 	},
 	{
 		name: "check_file",

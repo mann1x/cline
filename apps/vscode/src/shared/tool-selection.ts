@@ -140,6 +140,13 @@ export const SELECTABLE_TOOLS: readonly SelectableTool[] = [
 		group: "check",
 	},
 	{
+		name: "debug_snapshot",
+		label: "debug_snapshot",
+		summary: "The paused program's call stack, variables, breakpoints and Debug Console. Reads only.",
+		tokens: 316,
+		group: "check",
+	},
+	{
 		name: "grep",
 		label: "grep",
 		summary: "Regex search across the workspace.",

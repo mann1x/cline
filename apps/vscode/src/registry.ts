@@ -39,6 +39,8 @@ const ClineCommands = {
 	WorktreesButton: prefix + ".worktreesButtonClicked",
 	TerminalOutput: prefix + ".addTerminalOutputToChat",
 	AddToChat: prefix + ".addToChat",
+	AddDebugSessionToChat: prefix + ".addDebugSessionToChat",
+	AddDebugVariableToChat: prefix + ".addDebugVariableToChat",
 	FixWithCline: prefix + ".fixWithCline",
 	ExplainCode: prefix + ".explainCode",
 	ImproveCode: prefix + ".improveCode",

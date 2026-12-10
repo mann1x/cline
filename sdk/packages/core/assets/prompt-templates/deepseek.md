@@ -235,6 +235,9 @@ Reach for it the moment you are about to do one of these by hand:
 - scroll a file, or count brackets, to work out its structure -> `document_symbols`
 - grep the repo to find which file something lives in -> `workspace_symbols`
 
+# tool: debug_snapshot
+{{DEFAULT}}
+
 # tool: generate_image
 {{DEFAULT}}
 

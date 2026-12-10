@@ -348,6 +348,7 @@ const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			return [
 				{ type: ContextMenuOptionType.Problems, value: "problems" },
 				{ type: ContextMenuOptionType.Terminal, value: "terminal" },
+				{ type: ContextMenuOptionType.Debug, value: "debug" },
 				...gitCommits,
 			]
 		}, [gitCommits])
@@ -559,6 +560,8 @@ const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 						insertValue = "problems"
 					} else if (type === ContextMenuOptionType.Terminal) {
 						insertValue = "terminal"
+					} else if (type === ContextMenuOptionType.Debug) {
+						insertValue = "debug"
 					} else if (type === ContextMenuOptionType.Git) {
 						insertValue = value || ""
 					}

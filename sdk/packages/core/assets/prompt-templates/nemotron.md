@@ -214,6 +214,9 @@ How to address a symbol:
 
 Output: plain text, one result per line as `file:line:column` followed by that source line, so you can go straight to the one you want rather than reading each candidate. `hover` returns the signature and documentation as text instead, and `document_symbols` and `workspace_symbols` name each symbol's kind. An empty answer is definite for `definition`, `references`, `implementations`, `type_definition`, `callers` and `hover`: the server resolved the symbol and found nothing within what it can see. Uses it cannot resolve statically (`obj[name]`, a name built in a string), files it does not load and other languages are invisible to it, so a text search can still find more — run one when the answer decides an edit. `workspace_symbols` is the one exception — it reads a project index that does not cover script embedded in `.html` or other template files, so an empty answer there is not proof. Ask `document_symbols` for the file if you know it, or `search_codebase` if you do not. If the answer opens with a line saying the file does not parse, the server is guessing past the fault: fix the syntax with `check_file` first.
 
+# tool: debug_snapshot
+{{DEFAULT}}
+
 # tool: generate_image
 {{DEFAULT}}
 

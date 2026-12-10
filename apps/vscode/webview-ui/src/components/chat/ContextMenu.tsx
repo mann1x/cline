@@ -97,6 +97,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
 	const SIMPLE_OPTION_LABELS: Partial<Record<ContextMenuOptionType, string>> = {
 		[ContextMenuOptionType.Problems]: "Problems",
 		[ContextMenuOptionType.Terminal]: "Terminal",
+		[ContextMenuOptionType.Debug]: "Debug session",
 		[ContextMenuOptionType.URL]: "Paste URL to fetch contents",
 		[ContextMenuOptionType.NoResults]: "No results found",
 	}
@@ -198,6 +199,8 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
 				return "warning"
 			case ContextMenuOptionType.Terminal:
 				return "terminal"
+			case ContextMenuOptionType.Debug:
+				return "debug-alt"
 			case ContextMenuOptionType.URL:
 				return "link"
 			case ContextMenuOptionType.Git:
@@ -342,6 +345,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
 								)}
 							{(option.type === ContextMenuOptionType.Problems ||
 								option.type === ContextMenuOptionType.Terminal ||
+								option.type === ContextMenuOptionType.Debug ||
 								((option.type === ContextMenuOptionType.File ||
 									option.type === ContextMenuOptionType.Folder ||
 									option.type === ContextMenuOptionType.Git) &&

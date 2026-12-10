@@ -232,6 +232,13 @@ Output: plain text, one result per line as `file:line:column` followed by that s
 
 An empty answer once the symbol resolved means the server understood the symbol and found nothing for it — within what it can see. It does not see uses it cannot resolve statically (`obj[name]`, a name built in a string, reflection), files it does not load, or other languages, so for `references` and `callers` above all, a text search can still find uses the server missed; run one when the answer decides an edit. `workspace_symbols` says so when it comes back empty too: it reads a project-wide index that covers the languages a server is installed for and does not index script embedded in `.html` or other template files, so nothing there is not proof of nothing anywhere. And when a JavaScript or HTML file does not parse, every answer about it opens with that line — while it is there, the server is answering from a partial parse and you are reading guesses. Other languages are not parsed here, so no such line is no promise for them.
 
+# tool: debug_snapshot
+Read the state of the program being debugged in VS Code: why it stopped, the call stack, the variables of a frame, the breakpoints, the exception if one was thrown, and the recent Debug Console output. Read-only: it never steps, continues or evaluates code. It needs a running debug session, and a paused one for the stack and variables.
+
+Call it when the user is debugging, mentions a breakpoint or a paused program, or asks why a value is wrong at runtime, instead of asking them to copy that state. Each call is a fresh snapshot: call again after the user steps or the program pauses somewhere else.
+
+Variables are shown one level deep. To see deeper, name the path in `expand`, scope first, e.g. `Locals.request.headers`.
+
 # tool: generate_image
 Generate an image from a text description and save it into the workspace. Use it for visual work you would otherwise have to ask the user to do elsewhere: an app icon, a placeholder texture or sprite, a logo, a background, an illustration or a photograph.
 

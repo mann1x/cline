@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises"
 import {
 	createAskLspTool,
 	createBrowserTool,
+	createDebugSnapshotTool,
 	createJevTool,
 	createLibraryTools,
 	createListFilesTool,
@@ -19,6 +20,7 @@ import type { AgentTool, AgentToolContext } from "@cline/shared"
 import { createVscodeBrowserDriver, createVscodeRenderDriver, isBrowserToolEnabled } from "@/hosts/vscode/browser-support"
 import { loadDocumentForDiagnostics, resolveLintCommand, runLintCommand } from "@/hosts/vscode/check-file-support"
 import { createVscodeCodeIntelProvider } from "@/hosts/vscode/code-intel-support"
+import { captureDebugSnapshot } from "@/hosts/vscode/debug/debug-support"
 import { writeGeneratedImage } from "@/hosts/vscode/image-generation-support"
 import { createVscodeWorkspaceLister } from "@/hosts/vscode/list-files-support"
 import { remoteTerminalMirror } from "@/hosts/vscode/remote-terminal-mirror"
@@ -188,6 +190,12 @@ export async function createVscodeExtraTools(mcpHub: McpHub, options?: VscodeExt
 			getReadPaths: options?.getReadPaths,
 		}),
 	)
+
+	// `debug_snapshot` reads the program being debugged. Unconditional like
+	// the three above: it costs nothing until called, answers "no debug
+	// session" when there is none, and a profile drops it in the Tools section
+	// like any other switchable tool.
+	tools.push(createDebugSnapshotTool({ cwd: options?.cwd ?? process.cwd(), capture: captureDebugSnapshot }))
 
 	// `browser` is on unless the user turned it off, and the reflex it displaces
 	// is asking the user whether the page works — so it is present by default,

@@ -11,6 +11,7 @@ import fs from "fs/promises"
 import { isBinaryFile } from "isbinaryfile"
 import * as path from "path"
 import { HostProvider } from "@/hosts/host-provider"
+import { debugSnapshotText } from "@/hosts/vscode/debug/debug-support"
 import { getLatestTerminalOutput } from "@/hosts/vscode/terminal/get-latest-output"
 import { ShowMessageType } from "@/shared/proto/host/window"
 import { DiagnosticSeverity } from "@/shared/proto/index.cline"
@@ -89,6 +90,9 @@ export async function parseMentions(
 		}
 		if (mention === "git-changes") {
 			return `Working directory changes (see below for details)`
+		}
+		if (mention === "debug") {
+			return `Debug session (see below for its state)`
 		}
 		if (/^[a-f0-9]{7,40}$/.test(mention)) {
 			return `Git commit '${mention}' (see below for commit info)`
@@ -294,6 +298,15 @@ export async function parseMentions(
 				parsedText += `\n\n<terminal_output>\nError fetching terminal output: ${error.message}\n</terminal_output>`
 				// Track failed terminal mention
 				telemetryService.captureMentionFailed("terminal", "unknown", error.message)
+			}
+		} else if (mention === "debug") {
+			try {
+				const state = await debugSnapshotText(cwd)
+				parsedText += `\n\n<debug_session>\n${state}\n</debug_session>`
+				telemetryService.captureMentionUsed("debug", state.length)
+			} catch (error) {
+				parsedText += `\n\n<debug_session>\nError reading the debug session: ${error.message}\n</debug_session>`
+				telemetryService.captureMentionFailed("debug", "unknown", error.message)
 			}
 		} else if (mention === "git-changes") {
 			try {

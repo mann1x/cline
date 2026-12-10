@@ -47,6 +47,7 @@ import { viewerCatalog } from "./hosts/vscode/board-viewer/catalog"
 import { type BoardViewerDeps, openBoardViewerPanel } from "./hosts/vscode/board-viewer/panel"
 import { findMatchingNotebookCell, getContextForCommand, showWebview } from "./hosts/vscode/commandUtils"
 import { abortCommitGeneration, generateCommitMsg } from "./hosts/vscode/commit-message-generator"
+import { describePickedVariable, registerDebugRecorder } from "./hosts/vscode/debug/debug-support"
 import { registerClineOutputChannel } from "./hosts/vscode/hostbridge/env/debugLog"
 import { approvePipelineCommand } from "./hosts/vscode/pipeline-approve"
 import { registerSshFsBridge } from "./hosts/vscode/remote/sshfs-bridge"
@@ -373,6 +374,23 @@ export async function activate(context: vscode.ExtensionContext) {
 				Logger.log(`[Cerebriline Dev] Failed to register dev commands: ${error}`)
 			})
 	}
+
+	// Debug sessions: the recorder must be listening before a session starts,
+	// since console output and stop reasons go past once (debug-support.ts).
+	registerDebugRecorder(context)
+	context.subscriptions.push(
+		// Call Stack right-click: `@debug` resolves to a snapshot when the message is sent.
+		vscode.commands.registerCommand(commands.AddDebugSessionToChat, async () => {
+			await showWebview(true)
+			await sendAddToInputEvent("@debug ")
+		}),
+		// Variables right-click: the variable itself, with its members.
+		vscode.commands.registerCommand(commands.AddDebugVariableToChat, async (arg: unknown) => {
+			const text = await describePickedVariable(arg)
+			await showWebview(true)
+			await sendAddToInputEvent(text ? `${text}\n` : "@debug ")
+		}),
+	)
 
 	context.subscriptions.push(
 		vscode.commands.registerCommand(commands.TerminalOutput, async () => {

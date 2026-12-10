@@ -210,6 +210,9 @@ Address a symbol three ways: usually `path` plus `symbol`, the name as it appear
 Output: plain text, one result per line as `file:line:column` followed by the source line itself, so you can go straight to the one you want instead of reading each candidate. `hover` returns the signature and documentation as text instead; `document_symbols` and `workspace_symbols` name each symbol's kind. Empty output is a definite answer for the symbol-addressed operations — `definition`, `references`, `implementations`, `type_definition`, `callers`, `hover`: the server understood the symbol and nothing matches, so do not fall back to a text search for the same question. `workspace_symbols` is the exception. It reads a project-wide index that does not cover script embedded in `.html` or other template files, and it says so when it comes back empty — ask `document_symbols` for the file, or `search_codebase`, rather than concluding the symbol does not exist. And when an answer opens with a line saying the file does not parse, everything below it came from a partial parse: fix the syntax first.
 {{DEFAULT}}
 
+# tool: debug_snapshot
+{{DEFAULT}}
+
 # tool: generate_image
 {{DEFAULT}}
 

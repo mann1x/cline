@@ -339,6 +339,9 @@ Reach for it the moment you are about to do one of these by hand:
 - **Empty results**: definite for `definition`, `references`, `implementations`, `type_definition`, `callers` and `hover` — the symbol resolved and nothing matched, so do not fall back to grep. NOT definite for `workspace_symbols`, which reads a project index that skips script embedded in `.html` and other template files; it says so when empty, and `document_symbols` on the file — or `search_codebase` — is the right next step.
 - **`does not parse` line in front of an answer**: the server answered from a partial parse and the result is a guess. Fix the syntax first, with `check_file`.
 
+# tool: debug_snapshot
+{{DEFAULT}}
+
 # tool: generate_image
 {{DEFAULT}}
 

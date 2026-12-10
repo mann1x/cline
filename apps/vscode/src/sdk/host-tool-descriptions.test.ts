@@ -7,6 +7,8 @@ import {
 	BROWSER_TOOL_DESCRIPTION,
 	BROWSER_TOOL_INPUT_SCHEMA,
 	BROWSER_TOOL_NAME,
+	DEBUG_SNAPSHOT_TOOL_DESCRIPTION,
+	DEBUG_SNAPSHOT_TOOL_NAME,
 	EDIT_IMAGE_TOOL_DESCRIPTION,
 	EDIT_IMAGE_TOOL_NAME,
 	GENERATE_ICON_TOOL_DESCRIPTION,
@@ -59,6 +61,10 @@ describe("host tool descriptions in default.md", () => {
 
 	it("reproduces ask_lsp verbatim", () => {
 		expect(shipped?.tools[ASK_LSP_TOOL_NAME]).toBe(ASK_LSP_TOOL_DESCRIPTION.trim())
+	})
+
+	it("reproduces debug_snapshot verbatim", () => {
+		expect(shipped?.tools[DEBUG_SNAPSHOT_TOOL_NAME]).toBe(DEBUG_SNAPSHOT_TOOL_DESCRIPTION.trim())
 	})
 
 	it("reproduces switch_to_act_mode verbatim", () => {

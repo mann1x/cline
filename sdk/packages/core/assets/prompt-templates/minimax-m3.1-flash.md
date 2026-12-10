@@ -403,6 +403,9 @@ Output: plain text. Most operations return one result per line as `file:line:col
 
 {{DEFAULT}}
 
+# tool: debug_snapshot
+{{DEFAULT}}
+
 # tool: generate_image
 
 {{DEFAULT}}

@@ -208,6 +208,17 @@
 				"category": "Cerebriline"
 			},
 			{
+				"command": "cerebriline.addDebugSessionToChat",
+				"title": "Add Debug Session to Cerebriline",
+				"category": "Cerebriline",
+				"enablement": "inDebugMode"
+			},
+			{
+				"command": "cerebriline.addDebugVariableToChat",
+				"title": "Add to Cerebriline",
+				"category": "Cerebriline"
+			},
+			{
 				"command": "cerebriline.focusChatInput",
 				"title": "Jump to Chat Input",
 				"category": "Cerebriline"
@@ -408,6 +419,18 @@
 					"group": "navigation"
 				}
 			],
+			"debug/callstack/context": [
+				{
+					"command": "cerebriline.addDebugSessionToChat",
+					"group": "z_cerebriline"
+				}
+			],
+			"debug/variables/context": [
+				{
+					"command": "cerebriline.addDebugVariableToChat",
+					"group": "z_cerebriline"
+				}
+			],
 			"scm/title": [
 				{
 					"command": "cerebriline.generateGitCommitMessage",
@@ -440,6 +463,10 @@
 				}
 			],
 			"commandPalette": [
+				{
+					"command": "cerebriline.addDebugVariableToChat",
+					"when": "false"
+				},
 				{
 					"command": "cerebriline.undockChat",
 					"when": "!cerebriline.chatUndocked"
