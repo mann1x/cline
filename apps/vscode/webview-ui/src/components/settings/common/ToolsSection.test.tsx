@@ -140,9 +140,10 @@ describe("the tools section", () => {
 		// read_files, ask_lsp and browser re-measured in 4.100.277, and so did
 		// sed at 686 in 4.100.289, and so did browser at 828 in 4.100.299 (its
 		// browser list), and in 4.100.317 restore_file and the task graph joined
-		// (both on by default) and run_commands and browser were re-measured.
+		// (both on by default) and run_commands and browser were re-measured,
+		// and debug_snapshot joined at 316.
 		const total = screen.getByTestId("tools-section-total").textContent ?? ""
-		expect(total).toContain("11.7k of 13.7k tokens")
+		expect(total).toContain("12.1k of 14.0k tokens")
 		// Nothing recorded yet: said to be an estimate on the header itself.
 		expect(total).toContain("(estimate)")
 		// On the collapsed header, deliberately: the price is the reason to
@@ -294,8 +295,8 @@ describe("the tools section, grouped", () => {
 		// editor is 1,987 of the write group's 3,415; sed (686) and
 		// restore_file (742) are the 1,428 left.
 		expect(screen.getByTestId("tool-group-total-write").textContent).toContain("1.4k of 3.4k")
-		// And a group it does not belong to is untouched.
-		expect(screen.getByTestId("tool-group-total-check").textContent).toContain("1.8k of 1.8k")
+		// And a group it does not belong to is untouched (check_file, ask_lsp, debug_snapshot).
+		expect(screen.getByTestId("tool-group-total-check").textContent).toContain("2.1k of 2.1k")
 	})
 
 	it("bands alternate rows inside a group, starting unshaded", () => {
