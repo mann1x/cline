@@ -193,6 +193,7 @@ export interface ExtensionState {
 	maxToolResultChars?: number
 	/** How tool results are written into the request; new conversations only. */
 	toolResultFormat?: "json" | "text"
+	resumeAfterRestart?: "off" | "restart" | "always"
 	terminalReuseEnabled?: boolean
 	/** How many Cerebriline terminals a window may hold; 0 means no limit. */
 	maxTerminals?: number

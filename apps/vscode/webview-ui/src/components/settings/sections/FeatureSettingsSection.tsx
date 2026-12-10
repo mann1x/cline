@@ -310,6 +310,7 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
 		compactionStrategy,
 		editVerificationSettings,
 		toolResultFormat,
+		resumeAfterRestart,
 		browserSettings,
 		atomicProtocolSettings,
 		webSearchEnabled,
@@ -470,6 +471,26 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
 									<SelectContent>
 										<SelectItem value="json">JSON</SelectItem>
 										<SelectItem value="text">Text</SelectItem>
+									</SelectContent>
+								</Select>
+							</div>
+							<div className="space-y-2 py-3">
+								<Label className="text-sm font-medium text-foreground">Resume after restart</Label>
+								<p className="text-xs text-muted-foreground">
+									A run interrupted by Reload Window, a VS Code update or a crash continues by itself when the
+									window comes back, as if you had pressed Resume Task. A run that was waiting for your approval
+									is reopened but not continued.
+								</p>
+								<Select
+									onValueChange={(value) => updateSetting("resumeAfterRestart", value)}
+									value={resumeAfterRestart ?? "restart"}>
+									<SelectTrigger className="w-full">
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value="restart">After a reload, update or crash</SelectItem>
+										<SelectItem value="always">Also after quitting VS Code</SelectItem>
+										<SelectItem value="off">Off</SelectItem>
 									</SelectContent>
 								</Select>
 							</div>

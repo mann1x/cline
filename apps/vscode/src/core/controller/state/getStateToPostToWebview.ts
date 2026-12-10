@@ -163,6 +163,7 @@ export async function getStateToPostToWebview(controller: {
 	const shellIntegrationTimeout = stateManager.getGlobalSettingsKey("shellIntegrationTimeout")
 	const maxToolResultChars = stateManager.getGlobalSettingsKey("maxToolResultChars")
 	const toolResultFormat = stateManager.getGlobalSettingsKey("toolResultFormat")
+	const resumeAfterRestart = stateManager.getGlobalSettingsKey("resumeAfterRestart")
 	const terminalReuseEnabled = stateManager.getGlobalStateKey("terminalReuseEnabled")
 	const maxTerminals = stateManager.getGlobalSettingsKey("maxTerminals")
 	const powershellNoProfile = stateManager.getGlobalSettingsKey("powershellNoProfile")
@@ -353,6 +354,7 @@ export async function getStateToPostToWebview(controller: {
 		shellIntegrationTimeout,
 		maxToolResultChars,
 		toolResultFormat,
+		resumeAfterRestart,
 		terminalReuseEnabled,
 		maxTerminals,
 		powershellNoProfile,

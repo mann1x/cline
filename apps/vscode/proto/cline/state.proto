@@ -386,6 +386,7 @@ message Settings {
   optional string start_skills = 260;
   optional bool powershell_no_profile = 261;
   optional bool task_graph_enabled = 262;
+  optional string resume_after_restart = 263;
 }
 
 message State {
@@ -554,6 +555,9 @@ message UpdateSettingsRequest {
   // "json" or "text": how a tool result is written into the request. Read
   // when a conversation starts; a resumed one keeps the format it began with.
   optional string tool_result_format = 118;
+  // "off", "restart" or "always": continue a run that a reload, update or
+  // crash interrupted (resume-after-restart.ts).
+  optional string resume_after_restart = 129;
   optional bool vision_model_enabled = 46;
   // JSON, not a message: these carry a snapshot of the API configuration panel,
   // whose field list is generated from `ApiHandlerSettingsKeys` and grows with

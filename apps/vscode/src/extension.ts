@@ -68,6 +68,13 @@ import { AuthService, LogoutReason } from "./sdk/auth-service"
 import { startMemoryLog } from "./sdk/extension-memory-log"
 import { resolveDataDir } from "./sdk/legacy-state-reader"
 import { installOllamaStreamDispatcher, reportOllamaStreamDispatcher } from "./sdk/ollama-stream-dispatcher"
+import {
+	type MarkerStore,
+	RUN_MARKER_KEY,
+	type RunMarker,
+	RunMarkerTracker,
+	resumeInterruptedRun,
+} from "./sdk/resume-after-restart"
 import { startAutoIndexing } from "./sdk/retrieval-status"
 import { startSessionBridge } from "./services/messaging/session-bridge-runtime"
 import { telemetryService } from "./services/telemetry"
@@ -147,6 +154,7 @@ export async function activate(context: vscode.ExtensionContext) {
 	// This window's conversation, reachable from the hub's chat bots.
 	const sessionBridge = startSessionBridge(webview.controller)
 	context.subscriptions.push({ dispose: () => sessionBridge.dispose() })
+	startResumeAfterRestart(context, webview)
 	// The Library carries on embedding by itself (Automatic indexing).
 	context.subscriptions.push(startAutoIndexing())
 	// What the last "Clear VS Code's webview cache" did while VS Code was closed.
@@ -868,6 +876,9 @@ async function getBinaryLocation(name: string): Promise<string> {
 
 // This method is called when your extension is deactivated
 export async function deactivate() {
+	// First, before the teardown moves the turn to "resumable": the run this
+	// window was doing must still be marked when the window comes back.
+	runMarkers?.freeze()
 	// Dispose Non-VSCode-specific services
 	try {
 		await tearDown()
@@ -875,6 +886,42 @@ export async function deactivate() {
 		// VSCode-specific services
 		disposeVscodeCommentReviewController()
 	}
+}
+
+let runMarkers: RunMarkerTracker | undefined
+
+/**
+ * Mark the running conversation in this window's workspace state, and act on
+ * the mark the previous activation left (sdk/resume-after-restart.ts).
+ */
+function startResumeAfterRestart(context: vscode.ExtensionContext, webview: VscodeWebviewProvider): void {
+	const controller = webview.controller
+	const store: MarkerStore = {
+		get: () => context.workspaceState.get<RunMarker>(RUN_MARKER_KEY),
+		set: (marker) => {
+			void context.workspaceState.update(RUN_MARKER_KEY, marker)
+		},
+	}
+	const tracker = new RunMarkerTracker(store)
+	runMarkers = tracker
+	// Acted on before the tracker follows anything, so the mark is read as
+	// the previous window left it.
+	const previous = store.get()
+	const unsubscribe = controller.onTurnPhase((state) => tracker.onPhase(state, controller.task?.taskId))
+	context.subscriptions.push({ dispose: unsubscribe }, { dispose: () => tracker.dispose() })
+	if (!previous) return
+	void resumeInterruptedRun({
+		controller,
+		store,
+		tracker,
+		mode: controller.stateManager.getGlobalSettingsKey("resumeAfterRestart") ?? "restart",
+		notify: (message) => {
+			void vscode.window.showInformationMessage(message, "Show").then((choice) => {
+				if (choice === "Show") void showWebview(false)
+			})
+		},
+		log: (message) => Logger.log(message),
+	}).catch((error) => Logger.error("[resume] failed:", error))
 }
 
 // TODO: Find a solution for automatically removing DEV related content from production builds.

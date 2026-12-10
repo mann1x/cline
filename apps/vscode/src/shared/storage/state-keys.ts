@@ -414,6 +414,10 @@ const USER_SETTINGS_FIELDS = {
 	// was, or `text`. Read when a conversation starts and fixed for it after;
 	// a resumed one keeps the format it began with.
 	toolResultFormat: { default: "text" as "json" | "text" },
+	// Continue the run a reload, update or crash interrupted
+	// (sdk/resume-after-restart.ts). `restart`: when the window comes back
+	// within ten minutes; `always`: also after quitting; `off`.
+	resumeAfterRestart: { default: "restart" as "off" | "restart" | "always" },
 	defaultTerminalProfile: { default: "default" as string },
 	hooksEnabled: { default: true as boolean },
 	useAutoCondense: { default: true as boolean },
