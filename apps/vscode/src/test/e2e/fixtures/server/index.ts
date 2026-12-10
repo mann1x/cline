@@ -9,6 +9,7 @@ import {
 	E2E_MOCK_EDITOR_TOOL_CALL,
 	E2E_MOCK_POWERSHELL_TOOL_CALL,
 	E2E_MOCK_READ_TOOL_CALL,
+	E2E_MULTIROOT_PROBE_TOOL_CALLS,
 	E2E_REGISTERED_MOCK_ENDPOINTS,
 } from "./api"
 import { ClineDataMock } from "./data"
@@ -36,6 +37,8 @@ export class ClineApiServerMock {
 	private checkpointProbeRelease: Promise<void> | undefined
 	private releaseCheckpointProbeGate: (() => void) | undefined
 	public generationCounter = 0
+	/** Every chat request of the multi-root probe, as sent (multiroot.test.ts reads them). */
+	public readonly multirootRequests: string[] = []
 
 	public readonly API_USER = new ClineDataMock("personal")
 
@@ -564,7 +567,17 @@ export class ClineApiServerMock {
 							hasToolResult,
 							toolResultCount,
 						})
-						if (body.includes("edit_request")) {
+						if (body.includes("multiroot_probe")) {
+							controller.multirootRequests.push(body)
+							const toolResults = Array.isArray(messages)
+								? messages.filter((m: { role?: string }) => m?.role === "tool").length
+								: 0
+							const next = E2E_MULTIROOT_PROBE_TOOL_CALLS[toolResults]
+							responseText = next
+								? E2E_MOCK_API_RESPONSES.MULTIROOT_PROBE_STEP
+								: E2E_MOCK_API_RESPONSES.MULTIROOT_PROBE_DONE
+							toolCall = next as unknown as typeof E2E_MOCK_READ_TOOL_CALL | undefined
+						} else if (body.includes("edit_request")) {
 							// Three turns, because the editor refuses a text-matched edit
 							// to a file nothing has read this session: read, then edit,
 							// then say what happened. Counting tool results is what tells

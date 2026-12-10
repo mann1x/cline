@@ -1,3 +1,4 @@
+import * as path from "node:path"
 export const E2E_REGISTERED_MOCK_ENDPOINTS = {
 	"/api/v1": {
 		GET: [
@@ -66,6 +67,24 @@ export const E2E_MOCK_EDITOR_TOOL_CALL = {
 	},
 }
 
+/**
+ * The multi-root probe: one tool call per turn into the second folder of
+ * `multiroots.code-workspace`, by absolute path, while the session's cwd is
+ * the first. The test reads what each call returned from the recorded
+ * requests, so it says what works across roots rather than assuming it.
+ */
+const SECOND_ROOT = path.resolve(__dirname, "..", "workspace_2")
+export const MULTIROOT_PROBE_CREATED_FILE = path.join(SECOND_ROOT, "created-by-multiroot-probe.txt")
+export const E2E_MULTIROOT_PROBE_TOOL_CALLS = [
+	{ id: "call_mr_read", name: "read_files", arguments: { files: [{ path: path.join(SECOND_ROOT, "README.md") }] } },
+	{ id: "call_mr_list", name: "list_files", arguments: { path: SECOND_ROOT } },
+	{
+		id: "call_mr_create",
+		name: "editor",
+		arguments: { path: MULTIROOT_PROBE_CREATED_FILE, new_text: "written by the multi-root probe\n" },
+	},
+] as const
+
 /** Windows PowerShell diagnostic executed by the real background shell tool. */
 export const E2E_MOCK_POWERSHELL_TOOL_CALL = {
 	id: "call_e2e_powershell_1",
@@ -87,6 +106,8 @@ The change has been applied and saved to the file.`
 
 export const E2E_MOCK_API_RESPONSES = {
 	DEFAULT: "Hello! I'm a mock Cline API response.",
+	MULTIROOT_PROBE_STEP: "Multi-root probe, next step.",
+	MULTIROOT_PROBE_DONE: "MULTIROOT_PROBE_DONE",
 	CHECKPOINT_REBUILD_PROBE: "Checkpoint rebuild probe remains in flight while settings change.",
 	CHECKPOINT_QUEUED: "Queued message answered after the checkpoint probe.",
 	CHECKPOINT_FOLLOWUP: "Checkpoint-enabled follow-up reached the rebuilt session.",

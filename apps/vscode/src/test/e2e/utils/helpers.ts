@@ -417,7 +417,9 @@ export const e2e = test
 	.extend<{ openVSCode: (workspacePath: string) => Promise<ElectronApplication> }>({
 		openVSCode: async ({ userDataDir, channel }, use, testInfo) => {
 			const executablePath = E2ETestHelper.resolveVSCodeExecutablePath(
-				await downloadAndUnzipVSCode(channel, undefined, new SilentReporter()),
+				// E2E_VSCODE_VERSION pins a build ("1.141.0"), to tell a VS Code
+				// release that breaks the harness from a change that does.
+				await downloadAndUnzipVSCode(process.env.E2E_VSCODE_VERSION || channel, undefined, new SilentReporter()),
 			)
 
 			await use(async (workspacePath: string) => {
@@ -442,9 +444,14 @@ export const e2e = test
 						// IS_DEV: "true",
 						// DEV_WORKSPACE_FOLDER: E2ETestHelper.CODEBASE_ROOT_DIR,
 					},
-					recordVideo: {
-						dir: E2ETestHelper.getResultsDir(testInfo.title, "recordings"),
-					},
+					// Recording needs Playwright's ffmpeg, which it does not ship for
+					// every distribution (Debian 11): without it the launch never shows
+					// its window and every test times out opening the sidebar. Link a
+					// system ffmpeg with VP8 into ~/.cache/ms-playwright/ffmpeg-<rev>/
+					// ffmpeg-linux, or set E2E_NO_VIDEO=1 to run without recordings.
+					...(process.env.E2E_NO_VIDEO === "1"
+						? {}
+						: { recordVideo: { dir: E2ETestHelper.getResultsDir(testInfo.title, "recordings") } }),
 					args: [
 						"--no-sandbox",
 						// Without this, Electron spawns a chrome_crashpad_handler
