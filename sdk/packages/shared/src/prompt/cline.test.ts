@@ -6,6 +6,7 @@ import {
 	PLAN_MODE_INSTRUCTIONS_MANUAL_SWITCH,
 	processWorkspaceInfo,
 } from "./cline";
+import { hoistPromptEnvironment } from "./environment";
 
 const BASE_OPTIONS = {
 	ide: "VS Code",
@@ -264,5 +265,47 @@ describe("the POSIX tools are announced to every template", () => {
 
 	it("is there in plan mode too", () => {
 		namesAllThree(buildClineSystemPrompt({ ...BASE_OPTIONS, mode: "plan" }));
+	});
+});
+
+describe("buildClineSystemPrompt workspaceFolders", () => {
+	const folders =
+		"This workspace has 2 folders, all in /workspace/: project (the working directory), lib.";
+
+	it("adds a section of its own, and nothing for a single folder", () => {
+		const prompt = buildClineSystemPrompt({
+			...BASE_OPTIONS,
+			workspaceFolders: folders,
+		});
+		expect(prompt.endsWith(`# Workspace folders\n\n${folders}`)).toBe(true);
+		expect(
+			buildClineSystemPrompt({ ...BASE_OPTIONS, workspaceFolders: "" }),
+		).toBe(buildClineSystemPrompt(BASE_OPTIONS));
+	});
+
+	it("keeps it with an override prompt", () => {
+		expect(
+			buildClineSystemPrompt({
+				...BASE_OPTIONS,
+				overridePrompt: "Custom.",
+				workspaceFolders: folders,
+			}),
+		).toBe(`Custom.\n\n# Workspace folders\n\n${folders}`);
+	});
+
+	it("is a span of the environment turn on opencoti, so the system turn stays shared", () => {
+		const single = hoistPromptEnvironment(
+			buildClineSystemPrompt({ ...BASE_OPTIONS, providerId: "opencoti" }),
+		);
+		const multi = hoistPromptEnvironment(
+			buildClineSystemPrompt({
+				...BASE_OPTIONS,
+				providerId: "opencoti",
+				workspaceFolders: folders,
+			}),
+		);
+		expect(multi?.system).toBe(single?.system);
+		expect(multi?.system).not.toContain("Workspace folders");
+		expect(multi?.environment).toContain(`## Workspace folders\n${folders}`);
 	});
 });

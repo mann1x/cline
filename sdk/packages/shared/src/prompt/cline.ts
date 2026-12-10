@@ -229,6 +229,14 @@ export interface ClineSystemPromptOptions
 	 * runner did -- sent opencoti a system turn that differed per session.
 	 */
 	environmentTurn?: boolean;
+	/**
+	 * The other folders of a multi-root workspace, as text without a heading
+	 * (the host formats it; empty or unset for a single folder). In place it
+	 * becomes a `# Workspace folders` section at the end; with
+	 * `environmentTurn` it is a span like the working directory, so a
+	 * multi-root session still shares the system turn.
+	 */
+	workspaceFolders?: string;
 }
 
 export function buildClineSystemPrompt(
@@ -245,6 +253,10 @@ export function buildClineSystemPrompt(
 		providerId,
 		planModeSwitchTool = true,
 	} = options;
+	const workspaceFolders = options.workspaceFolders?.trim();
+	const foldersSection = workspaceFolders
+		? `\n\n# Workspace folders\n\n${workspaceFolders}`
+		: "";
 	const workspaceRoot = options.workspaceRoot ?? options.rootPath ?? "";
 	const isCline = isClineProvider(providerId || "");
 
@@ -255,9 +267,9 @@ export function buildClineSystemPrompt(
 			metadata?.trim() &&
 			!trimmed.includes(WORKSPACE_CONFIGURATION_MARKER)
 		) {
-			return `${trimmed}\n\n${buildWorkspaceMetadata(workspaceRoot, workspaceName, metadata)}`.trim();
+			return `${`${trimmed}\n\n${buildWorkspaceMetadata(workspaceRoot, workspaceName, metadata)}`.trim()}${foldersSection}`;
 		}
-		return trimmed;
+		return `${trimmed}${foldersSection}`;
 	}
 
 	const templatePrompt = options.basePrompt?.trim();
@@ -310,6 +322,7 @@ export function buildClineSystemPrompt(
 			markPromptEnvironment("Date", new Date().toLocaleDateString()),
 			markPromptEnvironment("IDE", ide),
 			markPromptEnvironment("Working Directory", workspaceRoot),
+			markPromptEnvironment("Workspace folders", workspaceFolders),
 			markPromptEnvironment("Rules", rules),
 			markPromptEnvironment("Mode", modeContract),
 			markPromptEnvironment("Workspace", metadataBlock),
@@ -325,7 +338,7 @@ export function buildClineSystemPrompt(
 		return `${staticPrompt}\n\n${spans}`;
 	}
 
-	return basePrompt
+	return `${basePrompt
 		.replace("{{PLATFORM_NAME}}", platform)
 		.replace("{{CWD}}", workspaceRoot)
 		.replace("{{CURRENT_DATE}}", new Date().toLocaleDateString())
@@ -337,5 +350,5 @@ export function buildClineSystemPrompt(
 				: "",
 		)
 		.replace("{{CLINE_RULES}}", effectiveRules)
-		.trim();
+		.trim()}${foldersSection}`;
 }

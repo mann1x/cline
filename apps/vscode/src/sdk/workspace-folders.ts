@@ -61,8 +61,11 @@ export function sharedParent(folders: readonly string[]): string | undefined {
 }
 
 /**
- * The prompt section naming a multi-root workspace's folders, or "" for a
- * single folder. `primary` is the session's working directory.
+ * The text naming a multi-root workspace's folders, without a heading, or ""
+ * for a single folder. `primary` is the session's working directory. It goes
+ * to `buildClineSystemPrompt({ workspaceFolders })`, which places it: a
+ * section of its own, or on opencoti a span of the environment turn, so a
+ * multi-root session keeps the shared system turn.
  */
 export function formatWorkspaceFolders(folders: readonly string[], primary: string): string {
 	const unique: string[] = []
@@ -76,7 +79,7 @@ export function formatWorkspaceFolders(folders: readonly string[], primary: stri
 	const more = unique.length - listed.length
 	const parent = sharedParent(listed)
 	const label = (folder: string, shown: string) => (isPrimary(folder) ? `${shown} (the working directory)` : shown)
-	const lines = ["# Workspace folders", ""]
+	const lines: string[] = []
 	if (parent) {
 		const names = listed.map((folder) => label(folder, folder.slice(parent.length).replace(/[\\/]+$/, "")))
 		lines.push(

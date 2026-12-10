@@ -1986,6 +1986,11 @@ export async function buildSessionConfig(input: SessionConfigInput): Promise<Cor
 		}
 	}
 
+	// The other folders of a multi-root workspace: one line in the prompt (a
+	// span of the environment turn on opencoti), and their rules only once a
+	// tool goes into them (workspace-folders.ts).
+	const workspaceFolders = await resolveWorkspaceFolders()
+
 	let systemPrompt = ""
 	try {
 		const workspaceName = resolveWorkspaceName(cwd)
@@ -2002,6 +2007,7 @@ export async function buildSessionConfig(input: SessionConfigInput): Promise<Cor
 			// every conversation on the server opens with the same system turn
 			// and shares one prefix (sdk polykv-lead.ts).
 			environmentTurn: providerId === "opencoti",
+			workspaceFolders: formatWorkspaceFolders(workspaceFolders, workspaceRoot),
 		})
 		Logger.log(`[SessionFactory] Built system prompt: ${systemPrompt.length} chars`)
 	} catch (error) {
@@ -2021,13 +2027,6 @@ export async function buildSessionConfig(input: SessionConfigInput): Promise<Cor
 		Logger.warn("[SessionFactory] Failed to inject preferredLanguage instructions:", error)
 	}
 
-	// The other folders of a multi-root workspace: one line, and their rules
-	// only once a tool goes into them (workspace-folders.ts).
-	const workspaceFolders = await resolveWorkspaceFolders()
-	const workspaceFoldersSection = formatWorkspaceFolders(workspaceFolders, workspaceRoot)
-	if (workspaceFoldersSection) {
-		systemPrompt = `${systemPrompt}\n\n${workspaceFoldersSection}`
-	}
 	const folderRules = createFolderRulesHooks({
 		folders: workspaceFolders,
 		primary: workspaceRoot,
