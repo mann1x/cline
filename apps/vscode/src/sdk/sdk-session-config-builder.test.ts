@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./cline-session-factory", () => ({
 	buildSessionConfig: mocks.buildSessionConfig,
 	composeSessionHooks: mocks.composeSessionHooks,
+	sessionHookExtrasOf: () => ({ rendered: { name: "qwen" } }),
 }))
 
 vi.mock("./hooks-adapter", () => ({
@@ -145,8 +146,10 @@ describe("SdkSessionConfigBuilder", () => {
 		const config = await builder.build({ cwd: "/workspace", mode: "act" })
 
 		expect(mocks.composeSessionHooks).toHaveBeenCalledOnce()
-		const [fileHooks, cwd] = mocks.composeSessionHooks.mock.calls[0]
+		const [fileHooks, cwd, extras] = mocks.composeSessionHooks.mock.calls[0] as unknown as [unknown, string, unknown]
 		expect(cwd).toBe("/workspace")
+		// The factory's own layers (template, workspace folders) are kept.
+		expect(extras).toEqual({ rendered: { name: "qwen" } })
 		// The layer handed to the assembler is the emitter-aware one this class
 		// builds, not the one the factory used.
 		expect(typeof (fileHooks as { beforeModel?: unknown }).beforeModel).toBe("function")

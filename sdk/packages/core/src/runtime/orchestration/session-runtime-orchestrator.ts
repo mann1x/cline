@@ -452,7 +452,17 @@ function mergeRuntimeHooks(
 				const next = await hook.afterTool?.({ ...ctx, result });
 				if (!next) continue;
 				if (next.stop) return next;
-				aggregate = { ...aggregate, ...next };
+				// Joined, as beforeRun does: a later layer returning
+				// `appendContext: undefined` (mergeAgentHooks always sets the
+				// key) must not erase an earlier layer's context.
+				const appendContext = [aggregate?.appendContext, next.appendContext]
+					.filter((value): value is string => Boolean(value?.trim()))
+					.join("\n\n");
+				aggregate = {
+					...aggregate,
+					...next,
+					appendContext: appendContext || undefined,
+				};
 				if (next.result) {
 					result = next.result;
 				}

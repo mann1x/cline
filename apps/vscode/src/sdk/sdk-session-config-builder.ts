@@ -2,7 +2,7 @@ import type { CorePipelineControl, CorePipelinesConfig, CoreSessionConfig, CoreT
 import { type AgentHooks, type AgentTool, createSwitchToActModeTool, withSwitchToActModeTool } from "@cline/shared"
 import type { StateManager } from "@/core/storage/StateManager"
 import { offerAgentProfileRepair } from "./agent-profile-repair"
-import { buildSessionConfig, composeSessionHooks, type SessionConfigInput } from "./cline-session-factory"
+import { buildSessionConfig, composeSessionHooks, type SessionConfigInput, sessionHookExtrasOf } from "./cline-session-factory"
 import { createEscalationApprover } from "./escalation-approval"
 import { buildAgentHooks, type HookMessageEmitter } from "./hooks-adapter"
 import type { AskUser } from "./user-choice"
@@ -87,7 +87,9 @@ export class SdkSessionConfigBuilder {
 				return baseControl
 			},
 		}
-		config.hooks = composeSessionHooks(fileHooks, input.cwd)
+		// With the layers the factory derived (prompt template, workspace
+		// folders), which a rebuild without them silently dropped.
+		config.hooks = composeSessionHooks(fileHooks, input.cwd, sessionHookExtrasOf(config))
 		// The task graph, when Features → Tasks has it on (the factory's
 		// answer, kept here). Core owns the board; every change reaches the task
 		// panel as a `task_graph` row carrying the snapshot, persisted with the

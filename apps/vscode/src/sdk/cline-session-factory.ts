@@ -16,11 +16,14 @@ import {
 	type CoreSessionConfig,
 	createLibraryRecaller,
 	createPromptTemplateHooks,
+	createUserInstructionConfigService,
 	type DelegatedAgentConnectionOverride,
 	getProviderAuthHandler,
+	loadRulesForSystemPromptFromRecords,
 	mergeAgentHooks,
 	type ProviderSettings,
 	parseOcrLanguages,
+	type RuleConfig,
 	readCompactionStrategyGlobally,
 	resolveProviderApiKeyFromSettings,
 	resolveSessionOutputCap,
@@ -116,6 +119,7 @@ import { getProviderSettingsManager } from "./provider-migration"
 import { buildSapProviderConfig, type SapProviderConfig } from "./sap-config"
 import type { SdkSessionHost } from "./session-host"
 import { buildScopedApiConfiguration, buildVisionApiConfiguration, createVisionImageDescriber } from "./vision-model"
+import { createFolderRulesHooks, formatWorkspaceFolders, mentionsFolder } from "./workspace-folders"
 
 // ---------------------------------------------------------------------------
 // Types
@@ -200,6 +204,36 @@ async function resolveHostIdentity() {
 	} catch (error) {
 		Logger.debug("Failed to resolve host version for client identity", error)
 		return undefined
+	}
+}
+
+/** Every folder of the window's workspace, in VS Code's order; [] when it cannot be asked. */
+async function resolveWorkspaceFolders(): Promise<string[]> {
+	try {
+		const { paths } = await HostProvider.workspace.getWorkspacePaths({})
+		return paths.filter((folder) => folder.trim().length > 0)
+	} catch {
+		return []
+	}
+}
+
+/**
+ * A workspace folder's own rules (.clinerules, AGENTS.md, ...) as prompt text.
+ * The loader also scans the global rule directories, which the session's
+ * prompt already carries, so only files inside the folder are kept.
+ */
+async function loadFolderRules(folder: string): Promise<string> {
+	const service = createUserInstructionConfigService({
+		rules: { workspacePath: folder },
+		skills: { directories: [] },
+		workflows: { directories: [] },
+	})
+	try {
+		await service.start()
+		const records = service.listRecords<RuleConfig>("rule").filter((record) => mentionsFolder(record.filePath, folder))
+		return loadRulesForSystemPromptFromRecords(records)
+	} finally {
+		service.stop()
 	}
 }
 
@@ -1230,6 +1264,27 @@ export function resolveApiLine(providerId: string, config: ApiConfiguration): Pr
 // ---------------------------------------------------------------------------
 
 /**
+ * The hook layers `buildSessionConfig` derives from what it resolved -- the
+ * prompt template and the workspace folders -- kept with the config it
+ * returns, so a caller that rebuilds the hook stack (SdkSessionConfigBuilder,
+ * which has the message emitter this file lacks) builds it with them.
+ *
+ * Without this the rebuild dropped them: from f07eea8948 on, a template's tool
+ * descriptions were applied in the unit tests and in no live session (pandorum,
+ * 78 sessions resolved a template in a week, 0 rewrote a description).
+ */
+export interface SessionHookExtras {
+	rendered?: RenderedPromptTemplate
+	folderRules?: AgentHooks
+}
+
+const sessionHookExtras = new WeakMap<object, SessionHookExtras>()
+
+export function sessionHookExtrasOf(config: object): SessionHookExtras {
+	return sessionHookExtras.get(config) ?? {}
+}
+
+/**
  * Assemble the session's hook stack.
  *
  * Every layer a session runs with is listed here and nowhere else. It used to
@@ -1247,11 +1302,13 @@ export function resolveApiLine(providerId: string, config: ApiConfiguration): Pr
 export function composeSessionHooks(
 	fileHooks: AgentHooks | undefined,
 	cwd: string,
-	rendered?: RenderedPromptTemplate,
+	extras: SessionHookExtras = {},
 ): AgentHooks | undefined {
+	const { rendered, folderRules } = extras
 	return mergeAgentHooks([
 		fileHooks,
 		createEditorDiagnosticsHooks({ cwd }),
+		folderRules,
 		createPromptTemplateHooks({
 			rendered,
 			ideName: HOST_IDE_NAME,
@@ -1963,6 +2020,20 @@ export async function buildSessionConfig(input: SessionConfigInput): Promise<Cor
 	} catch (error) {
 		Logger.warn("[SessionFactory] Failed to inject preferredLanguage instructions:", error)
 	}
+
+	// The other folders of a multi-root workspace: one line, and their rules
+	// only once a tool goes into them (workspace-folders.ts).
+	const workspaceFolders = await resolveWorkspaceFolders()
+	const workspaceFoldersSection = formatWorkspaceFolders(workspaceFolders, workspaceRoot)
+	if (workspaceFoldersSection) {
+		systemPrompt = `${systemPrompt}\n\n${workspaceFoldersSection}`
+	}
+	const folderRules = createFolderRulesHooks({
+		folders: workspaceFolders,
+		primary: workspaceRoot,
+		loadRules: loadFolderRules,
+		log: (message) => Logger.log(message),
+	})
 
 	// When to reach for `jev`, only in a session that has it. Its description
 	// says how to call it; this says when, which is the part a model skips.
@@ -2925,7 +2996,7 @@ export async function buildSessionConfig(input: SessionConfigInput): Promise<Cor
 			},
 			logger: sdkLogger,
 		},
-		hooks: composeSessionHooks(buildAgentHooks(StateManager.get()), cwd, renderedTemplate),
+		hooks: composeSessionHooks(buildAgentHooks(StateManager.get()), cwd, { rendered: renderedTemplate, folderRules }),
 		// Memory's automatic recall. Always installed: it reads the Memory
 		// panel on every message, so turning Memory on takes effect in a
 		// running task, and it does nothing while Memory is off.
@@ -2960,6 +3031,7 @@ export async function buildSessionConfig(input: SessionConfigInput): Promise<Cor
 			: {}),
 	}
 
+	sessionHookExtras.set(config, { rendered: renderedTemplate, folderRules })
 	return config
 }
 

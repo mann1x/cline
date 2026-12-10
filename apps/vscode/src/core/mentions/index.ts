@@ -155,6 +155,12 @@ export async function parseMentions(
 			const workspaceHint = getWorkspaceHintFromMention(mention)
 
 			const isMultiRoot = workspaceManager && workspaceManager.getRoots().length > 1
+			// Outside the working directory the path has to say which folder it
+			// is in: the model's tools resolve a relative path against the
+			// working directory, so a follow-up read of "providers/xai.py" from
+			// the second folder would look in the first.
+			const shownPath = (rootPath: string) =>
+				path.resolve(rootPath) === path.resolve(cwd) ? mentionPath : path.join(rootPath, mentionPath)
 			if (isMultiRoot && !workspaceHint) {
 				// Parallel search across all workspaces
 				const workspaceRoots = workspaceManager.getRoots()
@@ -163,12 +169,14 @@ export async function parseMentions(
 						const content = await getFileOrFolderContent(mentionPath, root.path)
 						return {
 							workspaceName: root.name || path.basename(root.path),
+							rootPath: root.path,
 							content,
 							success: true,
 						}
 					} catch (error) {
 						return {
 							workspaceName: root.name || path.basename(root.path),
+							rootPath: root.path,
 							content: null,
 							success: false,
 							error: error.message,
@@ -191,9 +199,9 @@ export async function parseMentions(
 					// Found in exactly one workspace
 					const result = successfulResults[0]
 					if (mention.endsWith("/")) {
-						parsedText += `\n\n<folder_content path="${mentionPath}" workspace="${result.workspaceName}">\n${result.content}\n</folder_content>`
+						parsedText += `\n\n<folder_content path="${shownPath(result.rootPath)}" workspace="${result.workspaceName}">\n${result.content}\n</folder_content>`
 					} else {
-						parsedText += `\n\n<file_content path="${mentionPath}" workspace="${result.workspaceName}">\n${result.content}\n</file_content>`
+						parsedText += `\n\n<file_content path="${shownPath(result.rootPath)}" workspace="${result.workspaceName}">\n${result.content}\n</file_content>`
 						if (fileContextTracker) {
 							await fileContextTracker.trackFileContext(mentionPath, "file_mentioned")
 						}
@@ -203,9 +211,9 @@ export async function parseMentions(
 					// Found in multiple workspaces - include all candidates with workspace name
 					for (const result of successfulResults) {
 						if (mention.endsWith("/")) {
-							parsedText += `\n\n<folder_content path="${mentionPath}" workspace="${result.workspaceName}">\n${result.content}\n</folder_content>`
+							parsedText += `\n\n<folder_content path="${shownPath(result.rootPath)}" workspace="${result.workspaceName}">\n${result.content}\n</folder_content>`
 						} else {
-							parsedText += `\n\n<file_content path="${mentionPath}" workspace="${result.workspaceName}">\n${result.content}\n</file_content>`
+							parsedText += `\n\n<file_content path="${shownPath(result.rootPath)}" workspace="${result.workspaceName}">\n${result.content}\n</file_content>`
 						}
 					}
 					const totalLength = successfulResults.reduce((sum, r) => sum + (r.content?.length || 0), 0)
@@ -226,9 +234,9 @@ export async function parseMentions(
 					try {
 						const content = await getFileOrFolderContent(mentionPath, targetRoot.path)
 						if (mention.endsWith("/")) {
-							parsedText += `\n\n<folder_content path="${mentionPath}" workspace="${workspaceHint}">\n${content}\n</folder_content>`
+							parsedText += `\n\n<folder_content path="${shownPath(targetRoot.path)}" workspace="${workspaceHint}">\n${content}\n</folder_content>`
 						} else {
-							parsedText += `\n\n<file_content path="${mentionPath}" workspace="${workspaceHint}">\n${content}\n</file_content>`
+							parsedText += `\n\n<file_content path="${shownPath(targetRoot.path)}" workspace="${workspaceHint}">\n${content}\n</file_content>`
 							if (fileContextTracker) {
 								await fileContextTracker.trackFileContext(mentionPath, "file_mentioned")
 							}

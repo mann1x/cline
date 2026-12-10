@@ -663,6 +663,49 @@ describe("SessionRuntime message preparation", () => {
 		});
 	});
 
+	it("keeps an earlier afterTool layer's appendContext when a later layer returns it undefined", async () => {
+		// mergeAgentHooks always sets the key, so a merged layer with nothing
+		// to add returns `appendContext: undefined` -- which used to erase the
+		// context of the layer before it (a workspace folder's rules).
+		const extension: AgentExtension = {
+			name: "after-tool-ext",
+			manifest: { capabilities: ["hooks"] },
+			hooks: {
+				afterTool: () => ({ appendContext: undefined }),
+			},
+		};
+		const { deps } = makeRecordingRuntimeFactory();
+		const session = new SessionRuntime(
+			makeAgentConfig({
+				extensions: [extension],
+				hooks: {
+					afterTool: () => ({ appendContext: "folder-rules" }),
+				},
+			}),
+			deps,
+		);
+		await (
+			session as unknown as {
+				ensureExtensionsInitialized(): Promise<void>;
+			}
+		).ensureExtensionsInitialized();
+		const hooks = (
+			session as unknown as {
+				createRuntimeHooks(): AgentRuntimeConfig["hooks"];
+			}
+		).createRuntimeHooks();
+		const result = await hooks?.afterTool?.({
+			tool: { name: "read_files" },
+			toolCall: { toolCallId: "tc1", toolName: "read_files" },
+			input: {},
+			result: { output: "ok", isError: false },
+			snapshot: makeSnapshot(),
+		} as unknown as Parameters<
+			NonNullable<NonNullable<AgentRuntimeConfig["hooks"]>["afterTool"]>
+		>[0]);
+		expect(result?.appendContext).toBe("folder-rules");
+	});
+
 	it("returns a stopping beforeRun result without aggregating context into it", async () => {
 		const { deps } = makeRecordingRuntimeFactory();
 		const session = new SessionRuntime(

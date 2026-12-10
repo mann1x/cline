@@ -13,13 +13,12 @@ import { e2e } from "./utils/helpers"
  * file -- and the requests it receives carry each call's result, so this
  * reports what actually happens rather than what the code suggests.
  *
- * Asserted (2026-12-10): reading, listing and creating files in the second
- * folder by absolute path work; the @ menu finds its files and a mention of
- * one is inlined with `workspace="workspace_2"`; the first folder's rules
- * reach the prompt. Reported, not asserted, because they are gaps to close
- * rather than behaviour to keep: the system prompt names only the first
- * folder, and the second folder's rules (.clinerules) are not loaded. Set
- * MULTIROOT_PROBE_OUT to a path to get the full report as JSON.
+ * Asserted: reading, listing and creating files in the second folder by
+ * absolute path work; the @ menu finds its files and a mention of one is
+ * inlined with its absolute path; the first folder's rules reach the prompt;
+ * the prompt names the second folder (workspace-folders.ts), and the second
+ * folder's rules arrive once, after the first tool call into it, not in the
+ * prompt. Set MULTIROOT_PROBE_OUT to a path to get the full report as JSON.
  */
 
 interface ChatMessage {
@@ -78,7 +77,24 @@ e2e.extend({ workspaceType: "multi" })(
 				requests: requests.length,
 				systemPromptMentionsSecondRoot: /workspace_2|Workspace 2/.test(system),
 				rulesFromFirstFolder: system.includes("MULTIROOT_RULE_FIRST"),
-				rulesFromSecondFolder: system.includes("MULTIROOT_RULE_SECOND"),
+				// Not in the prompt: they arrive after the first tool call into
+				// the folder, as hook context in a later request.
+				rulesFromSecondFolderInPrompt: system.includes("MULTIROOT_RULE_SECOND"),
+				rulesFromSecondFolder: last.some(
+					(m) => m.role !== "system" && textOf(m.content).includes("MULTIROOT_RULE_SECOND"),
+				),
+				rulesFromSecondFolderTimes:
+					last
+						.filter((m) => m.role !== "system")
+						.map((m) => textOf(m.content))
+						.join("\n")
+						.split("MULTIROOT_RULE_SECOND").length - 1,
+				secondFolderRulesMessage: (
+					last
+						.filter((m) => m.role !== "system")
+						.map((m) => textOf(m.content))
+						.find((text) => text.includes("MULTIROOT_RULE_SECOND")) ?? ""
+				).slice(0, 800),
 				systemPromptWorkspaceLines: system
 					.split("\n")
 					.filter((line) => /workspace|working directory|cwd/i.test(line))
@@ -139,8 +155,18 @@ e2e.extend({ workspaceType: "multi" })(
 			expect(findings.createdFileExists).toBe(true)
 			expect(mentionFindsSecondRoot).toBe(true)
 			expect(mentionResolved).toContain('workspace="workspace_2"')
+			// The path says which folder: a follow-up read by it must not land in the first.
+			expect(mentionResolved).toContain(
+				`path="${path.join(path.dirname(MULTIROOT_PROBE_CREATED_FILE), "providers", "xai.py")}"`,
+			)
 			expect(mentionResolved).toContain("xai_sdk")
 			expect(findings.rulesFromFirstFolder).toBe(true)
+			// The other folder is named in the prompt, and its rules arrive once a
+			// tool goes into it, and only once.
+			expect(findings.systemPromptMentionsSecondRoot).toBe(true)
+			expect(findings.rulesFromSecondFolderInPrompt).toBe(false)
+			expect(findings.rulesFromSecondFolder).toBe(true)
+			expect(findings.rulesFromSecondFolderTimes).toBe(1)
 		} finally {
 			// Only what this test created.
 			if (existsSync(MULTIROOT_PROBE_CREATED_FILE)) rmSync(MULTIROOT_PROBE_CREATED_FILE)
